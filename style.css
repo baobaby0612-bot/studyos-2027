@@ -1288,3 +1288,4 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .ev-resize-handle { position: absolute; left: 0; right: 0; bottom: 0; height: 7px; cursor: ns-resize; }
 .ev-resize-handle::after { content: ''; position: absolute; left: 50%; bottom: 2px; width: 18px; height: 2px; margin-left: -9px; border-radius: 2px; background: currentColor; opacity: 0; transition: opacity 0.15s; }
 .cal-event.task-card:hover .ev-resize-handle::after { opacity: 0.45; }
+.ev-focus-done { font-size: 10px; font-weight: 600; opacity: 0.9; margin-left: 4px; }

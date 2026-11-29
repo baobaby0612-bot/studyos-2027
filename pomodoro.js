@@ -169,6 +169,7 @@
     if (!p.dailyLogs) p.dailyLogs = {};
     if (!p.challenges) p.challenges = {};
     if (p.settings.alarmEnabled === undefined) p.settings.alarmEnabled = true;
+    if (p.settings.autoStart === undefined) p.settings.autoStart = false;
     if (p.settings.alarmVolume === undefined) p.settings.alarmVolume = 75;
     if (p.settings.desktopNotifications === undefined) p.settings.desktopNotifications = false;
     if (p.settings.bgDim === undefined) p.settings.bgDim = 35;
@@ -453,6 +454,10 @@
     if (p.activeFocus) {
       const t = p.tasks.find(x => x.id === p.activeFocus.taskId);
       if (t) {
+        if (t.calTaskId) {
+          const calT = (state.tasks || []).find(x => x.id === t.calTaskId);
+          if (calT) calT.focusedSeconds = (calT.focusedSeconds || 0) + secToAdd;
+        }
         if (p.activeFocus.subtaskId) {
           const st = (t.subtasks || []).find(s => s.id === p.activeFocus.subtaskId);
           if (st) st.seconds = (st.seconds || 0) + secToAdd;
@@ -643,6 +648,11 @@
     clockEl.textContent = str;
     clockEl.classList.toggle('long-fmt', Math.ceil(pomoRuntime.remainingSeconds) > 3600);
 
+    if (!window.__origDocTitle) window.__origDocTitle = document.title;
+    document.title = pomoRuntime.running
+      ? `${str} · ${isExam ? 'Thi' : (pomoRuntime.mode === 'focus' ? 'Focus' : 'Nghỉ')} — StudyOS`
+      : window.__origDocTitle;
+
     const badge = document.getElementById('nav-pomo-badge');
     if (badge) {
       if (pomoRuntime.running) {
@@ -765,6 +775,13 @@
     updatePomoTimerUI();
   }
 
+  function autoStartNext() {
+    const p = ensurePomoState();
+    if (!p.settings.autoStart) return;
+    showToast('Tự động bắt đầu phiên tiếp theo sau 3 giây…');
+    setTimeout(() => { if (!pomoRuntime.running && pomoRuntime.appMode !== 'exam') togglePomoTimer(); }, 3000);
+  }
+
   async function togglePomoTimer() {
     const p = ensurePomoState();
     const isExam = pomoRuntime.appMode === 'exam';
@@ -849,10 +866,12 @@
             showToast('Hoàn thành phiên Focus! (Chế độ không nghỉ)');
             sendDesktopNotification('Hoàn thành phiên Focus!', 'Đã lưu thời gian học. Sẵn sàng cho phiên tiếp theo.');
             resetPomoToMode('focus');
+            autoStartNext();
           } else {
             showToast('Hoàn thành phiên Focus! Chuyển sang Break.');
             sendDesktopNotification('Hoàn thành phiên Focus!', 'Nghỉ ngơi một chút trước phiên tiếp theo nhé.');
             resetPomoToMode('break');
+            autoStartNext();
           }
         } else {
           p.breakCount += 1;
@@ -860,6 +879,7 @@
           showToast('Hết giờ nghỉ! Sẵn sàng quay lại Focus.');
           sendDesktopNotification('Hết giờ nghỉ!', 'Quay lại tập trung thôi.');
           resetPomoToMode('focus');
+          autoStartNext();
         }
         return;
       }
@@ -1392,6 +1412,16 @@
           ↺ Reset current counters
         </button>
 
+        <div style="border-top:1px solid var(--border);padding-top:14px;">
+          <div class="pomo-toggle-row">
+            <span>⏭ Tự chuyển & bắt đầu phiên kế tiếp</span>
+            <label class="pomo-switch">
+              <input type="checkbox" id="set-autostart-cb" ${p.settings.autoStart ? 'checked' : ''} />
+              <span class="pomo-slider"></span>
+            </label>
+          </div>
+        </div>
+
         <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:12px;">
           <div class="pomo-toggle-row">
             <span>🔔 Alarm (Soft Chime dịu tai)</span>
@@ -1462,6 +1492,11 @@
         saveState();
         updatePomoTimerUI();
         showToast('Đã đặt lại bộ đếm phiên.');
+      });
+
+      drawer.querySelector('#set-autostart-cb').addEventListener('change', (e) => {
+        p.settings.autoStart = e.target.checked;
+        saveState();
       });
 
       drawer.querySelector('#set-alarm-cb').addEventListener('change', (e) => {
@@ -2723,6 +2758,33 @@
     const chPop = document.querySelector('.pomo-challenge-pop');
     if (chPop) chPop.remove();
   });
+
+  // Focus từ việc trên Lịch tuần
+  window.startFocusForCalendarTask = function (calTaskId) {
+    const p = ensurePomoState();
+    const calT = (state.tasks || []).find(x => x.id === calTaskId);
+    if (!calT) return;
+    if (pomoRuntime.appMode === 'exam') {
+      showToast('Đang ở chế độ Thi thật — hãy chuyển về Học bình thường trước.');
+      return;
+    }
+    let pt = p.tasks.find(x => x.calTaskId === calTaskId);
+    if (!pt) {
+      pt = { id: 'pt_cal_' + calTaskId, calTaskId, title: calT.title, status: 'todo', priority: 'none', dueDate: calT.date || '', labels: [], notes: '', directSeconds: 0, subtasks: [] };
+      p.tasks.unshift(pt);
+    }
+    flushUnsavedSeconds();
+    p.activeFocus = { taskId: pt.id, subtaskId: null };
+    saveState();
+    if (typeof switchTab === 'function') switchTab('pomodoro');
+    if (!pomoRuntime.running) {
+      if (pomoRuntime.mode !== 'focus') resetPomoToMode('focus');
+      togglePomoTimer();
+    }
+    updatePomoTimerUI();
+    renderPomoTasksPanel();
+    showToast(`Đang Focus: ${calT.title}`);
+  };
 
   document.addEventListener('DOMContentLoaded', () => {
     cleanupLegacyExamTimerTab();

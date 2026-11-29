@@ -929,6 +929,7 @@ function renderCalendar() {
           ${height >= 36 ? `
             <div class="ev-meta-row">
               <span class="ev-time">${minToTimeStr(t.startMin)}–${minToTimeStr(t.endMin)}</span>
+              ${t.focusedSeconds ? `<span class="ev-focus-done" title="Thời gian Focus thực tế">⏱${formatFocusMin(t.focusedSeconds)}</span>` : ''}
               ${extraIcons ? `<span class="ev-extra-icons">${extraIcons}</span>` : ''}
             </div>` : ''}
           <div class="ev-resize-handle" data-resize-task="${t.id}" title="Kéo để đổi thời lượng"></div>
@@ -977,6 +978,14 @@ function openTaskViewModal(taskId) {
         <select class="tv-status-select" id="tv-inline-status">
           ${STATUS_ORDER.map(st => `<option value="${st}" ${t.status === st ? 'selected' : ''}>${STATUS_LABELS[st]}</option>`).join('')}
         </select>
+      </div>
+    </div>
+
+    <div class="tv-row">
+      <div class="tv-icon">⏱</div>
+      <div class="tv-body" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <button type="button" class="btn-primary btn-sm" id="btn-focus-cal-task">▶ Focus việc này</button>
+        <span style="font-size:12px;color:var(--text-muted);">Đã học: ${formatFocusMin(t.focusedSeconds)} / ${t.endMin - t.startMin}'</span>
       </div>
     </div>
 
@@ -1030,6 +1039,15 @@ function openTaskViewModal(taskId) {
   `;
 
   document.getElementById('modal-task-view').classList.remove('hidden');
+  document.getElementById('btn-focus-cal-task')?.addEventListener('click', () => {
+    document.getElementById('modal-task-view').classList.add('hidden');
+    if (window.startFocusForCalendarTask) window.startFocusForCalendarTask(taskId);
+  });
+}
+
+function formatFocusMin(sec) {
+  if (sec > 0 && sec < 60) return "<1'";
+  return `${Math.round((sec || 0) / 60)}'`;
 }
 
 // ================= OVERLAP LAYOUT (chia cột việc trùng giờ) =================
