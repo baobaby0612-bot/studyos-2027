@@ -70,6 +70,35 @@
     return j.title || '';
   }
 
+  // Âm lượng: đường cong bình phương cho cảm giác cân bằng với tai người
+  function applyVolume() {
+    try {
+      const m = music();
+      if (player && player.setVolume) player.setVolume(Math.round(100 * Math.pow(m.volume / 100, 2)));
+    } catch (e) { /* ignore */ }
+  }
+
+  // ---------- timeline ----------
+  let seeking = false;
+  const fmtTime = (t) => {
+    t = Math.max(0, Math.floor(t || 0));
+    const h = Math.floor(t / 3600), mi = Math.floor((t % 3600) / 60), se = t % 60;
+    return (h ? h + ':' + String(mi).padStart(2, '0') : mi) + ':' + String(se).padStart(2, '0');
+  };
+  function updateTimeline() {
+    if (!panelEl || seeking || !player || !player.getDuration) return;
+    const range = panelEl.querySelector('#music-seek');
+    if (!range) return;
+    let cur = 0, dur = 0;
+    try { cur = player.getCurrentTime() || 0; dur = player.getDuration() || 0; } catch (e) { return; }
+    range.disabled = !(dur > 0);
+    range.max = dur > 0 ? Math.floor(dur) : 0;
+    range.value = Math.floor(cur);
+    panelEl.querySelector('#music-cur').textContent = fmtTime(cur);
+    panelEl.querySelector('#music-dur').textContent = dur > 0 ? fmtTime(dur) : '--:--';
+  }
+  setInterval(() => { if (panelEl && isPlaying) updateTimeline(); }, 500);
+
   // ---------- YouTube player ----------
   let apiPromise = null;
   function loadApi() {
@@ -101,7 +130,7 @@
         height: '1', width: '1',
         playerVars: { playsinline: 1, controls: 0, disablekb: 1, rel: 0 },
         events: {
-          onReady: () => { player.setVolume(music().volume); resolve(player); },
+          onReady: () => { applyVolume(); resolve(player); },
           onStateChange: onPlayerState,
           onError: onPlayerError
         }
@@ -119,6 +148,7 @@
         const t = player.getVideoData().title;
         if (t) nowTitle = t;
       } catch (err) { /* ignore */ }
+      fillTracksFromPlayer();
     }
     if (e.data === S.ENDED) onEnded();
     refreshNowPlaying();
@@ -142,80 +172,29 @@
   }
 
   // ---------- danh sách bài trong playlist ----------
-  let metaPlayer = null;
-  let metaQueue = [];
-  let metaBusy = false;
+  // Dùng chính player chính để lấy danh sách bài (không tạo player phụ nên tải nhanh hơn)
   const loadingTitles = new Set();
   const expanded = new Set();
-  const scrollMem = {};
   let renderTimer = null;
-  const renderSoon = () => { clearTimeout(renderTimer); renderTimer = setTimeout(renderPanel, 250); };
+  const renderSoon = () => { clearTimeout(renderTimer); renderTimer = setTimeout(renderPanel, 500); };
 
-  function ensureMetaPlayer() {
-    return loadApi().then(() => new Promise((resolve) => {
-      if (metaPlayer) return resolve(metaPlayer);
-      let host = document.getElementById('yt-meta-host');
-      if (!host) {
-        host = document.createElement('div');
-        host.id = 'yt-meta-host';
-        host.style.cssText = 'position:fixed;width:1px;height:1px;left:-10px;top:-10px;opacity:0;pointer-events:none;overflow:hidden';
-        host.innerHTML = '<div id="yt-meta"></div>';
-        document.body.appendChild(host);
-      }
-      metaPlayer = new YT.Player('yt-meta', {
-        height: '1', width: '1',
-        playerVars: { playsinline: 1, controls: 0 },
-        events: {
-          onReady: () => { metaPlayer.mute(); resolve(metaPlayer); },
-          onStateChange: onMetaState
-        }
-      });
-    }));
-  }
-
-  let metaCurrent = null;
-  let metaTimeout = null;
-  function onMetaState(e) {
-    if (!metaCurrent) return;
-    if (e.data === YT.PlayerState.CUED || e.data === YT.PlayerState.PLAYING) {
-      const ids = (metaPlayer.getPlaylist && metaPlayer.getPlaylist()) || [];
-      if (ids.length) finishMeta(ids);
-    }
-  }
-  function finishMeta(ids) {
-    clearTimeout(metaTimeout);
-    const it = metaCurrent;
-    metaCurrent = null;
-    if (it) {
-      const old = new Map((it.items || []).map(x => [x.vid, x.title]));
-      it.items = ids.map(v => ({ vid: v, title: old.get(v) || '' }));
-      persist();
-      fetchTrackTitles(it);
-      renderSoon();
-    }
-    try { metaPlayer.stopVideo(); } catch (e) { /* ignore */ }
-    metaBusy = false;
-    nextMeta();
-  }
-  function nextMeta() {
-    if (metaBusy || !metaQueue.length) return;
-    const it = metaQueue.shift();
-    if (it.items && it.items.length) return nextMeta();
-    metaBusy = true;
-    metaCurrent = it;
-    ensureMetaPlayer().then(() => {
-      metaPlayer.cuePlaylist({ list: it.ytId, listType: 'playlist', index: 0 });
-      metaTimeout = setTimeout(() => {
-        // quá hạn: bỏ qua
-        metaCurrent = null; metaBusy = false; nextMeta();
-      }, 12000);
-    }).catch(() => { metaCurrent = null; metaBusy = false; });
+  function fillTracksFromPlayer() {
+    const it = currentItem();
+    if (!it || it.type !== 'playlist' || !player || !player.getPlaylist) return;
+    let ids = [];
+    try { ids = player.getPlaylist() || []; } catch (e) { return; }
+    if (!ids.length) return;
+    if (it.items && it.items.length === ids.length) { fetchTrackTitles(it); return; }
+    const old = new Map((it.items || []).map(x => [x.vid, x.title]));
+    it.items = ids.map(v => ({ vid: v, title: old.get(v) || '' }));
+    persist();
+    fetchTrackTitles(it);
+    renderSoon();
   }
   function ensureTracks(it) {
     if (it.type !== 'playlist') return;
-    if (it.items && it.items.length) { fetchTrackTitles(it); return; }
-    if (!metaQueue.includes(it) && metaCurrent !== it) metaQueue.push(it);
-    nextMeta();
+    if (it.items && it.items.length) fetchTrackTitles(it);
+    else if (it.id === music().currentLibId) fillTracksFromPlayer();
   }
   async function fetchTrackTitles(it) {
     const todo = (it.items || []).filter(x => !x.title && !loadingTitles.has(x.vid));
@@ -261,7 +240,7 @@
     } else {
       player.loadVideoById(it.ytId);
     }
-    player.setVolume(m.volume);
+    applyVolume();
     setMsg('', true);
   }
 
@@ -356,7 +335,7 @@
 
   function trackListHtml(x, curVid) {
     if (!expanded.has(x.id)) return '';
-    if (!x.items || !x.items.length) return '<div class="music-tracks"><div class="music-empty">Đang tải danh sách bài...</div></div>';
+    if (!x.items || !x.items.length) return '<div class="music-tracks"><div class="music-empty">Phát playlist này để hiện danh sách bài.</div></div>';
     const rows = x.items.map((t, i) => `
       <div class="music-track ${t.vid === curVid && x.id === music().currentLibId ? 'active' : ''}" data-track="${x.id}" data-idx="${i}">
         <span class="n">${i + 1}</span>
@@ -408,12 +387,14 @@
         <button id="music-next" title="Bài sau">${IC.next}</button>
         <button id="music-loop" class="${m.loop !== 'off' ? 'on' : ''}" title="Lặp lại">${m.loop === 'one' ? IC.loopOne : IC.loop}</button>
       </div>
-      <div class="music-vol"><input id="music-volume" type="range" min="0" max="100" value="${m.volume}" /></div>
+      <div class="music-seek"><span id="music-cur">0:00</span><input id="music-seek" type="range" min="0" max="0" value="0" step="1" disabled /><span id="music-dur">--:--</span></div>
+      <div class="music-vol"><input id="music-volume" type="range" min="0" max="100" value="${m.volume}" /><span id="music-vol-label">${m.volume}%</span></div>
       <div class="music-lib">${lib}</div>
     `;
     const libEl = panelEl.querySelector('.music-lib');
     if (libEl) libEl.scrollTop = libScroll;
     bindPanel();
+    updateTimeline();
   }
 
   function bindPanel() {
@@ -438,9 +419,16 @@
       try { const it = currentItem(); if (player && it && it.type === 'playlist') player.setLoop(m.loop !== 'off'); } catch (e) { /* ignore */ }
       renderPanel();
     };
+    const seek = q('#music-seek');
+    seek.oninput = () => { seeking = true; q('#music-cur').textContent = fmtTime(Number(seek.value)); };
+    seek.onchange = () => {
+      try { player.seekTo(Number(seek.value), true); } catch (e) { /* ignore */ }
+      seeking = false;
+    };
     q('#music-volume').oninput = (e) => {
       m.volume = Number(e.target.value);
-      if (player && player.setVolume) player.setVolume(m.volume);
+      applyVolume();
+      const vl = panelEl.querySelector('#music-vol-label'); if (vl) vl.textContent = m.volume + '%';
       persist();
     };
     panelEl.querySelectorAll('[data-play]').forEach(el => {
@@ -538,6 +526,11 @@
 
   setInterval(refreshNowPlaying, 1000);
   window.addEventListener('pomo:zen', refreshNowPlaying);
+
+  // Tải sẵn YouTube player lúc rảnh để bấm phát là có tiếng nhanh
+  const preload = () => { if (music() && music().library.length) ensurePlayer().catch(() => {}); };
+  const idle = window.requestIdleCallback || ((f) => setTimeout(f, 1500));
+  window.addEventListener('load', () => idle(() => setTimeout(preload, 1000)));
 
   window.StudyMusic = {
     toggle,
