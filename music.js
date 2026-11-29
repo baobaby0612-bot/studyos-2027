@@ -74,7 +74,7 @@
   function applyVolume() {
     try {
       const m = music();
-      if (player && player.setVolume) player.setVolume(Math.round(100 * Math.pow(m.volume / 100, 2)));
+      if (player && player.setVolume) player.setVolume(m.muted ? 0 : Math.round(100 * Math.pow(m.volume / 100, 2)));
     } catch (e) { /* ignore */ }
   }
 
@@ -304,6 +304,21 @@
     if (!isPlaying) playItem(item.id);
   }
 
+  let pendingDelete = null;
+  function confirmHtml() {
+    const x = music().library.find(i => i.id === pendingDelete);
+    if (!x) { pendingDelete = null; return ''; }
+    const extra = x.type === 'playlist' && x.items && x.items.length ? ` (${x.items.length} bài)` : '';
+    return `<div class="music-confirm" data-cf-bg><div class="music-confirm-box">
+      <div class="music-confirm-t">Xóa ${x.type === 'playlist' ? 'playlist' : 'video'} này?</div>
+      <div class="music-confirm-n">${esc(x.title)}${extra}</div>
+      <div class="music-confirm-b"><button id="music-cf-cancel">Hủy</button><button id="music-cf-ok" class="danger">Xóa</button></div>
+    </div></div>`;
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && pendingDelete) { pendingDelete = null; renderPanel(); }
+  });
+
   function removeItem(id) {
     const m = music();
     const wasCurrent = m.currentLibId === id;
@@ -330,6 +345,8 @@
     pause: '<svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor"/></svg>',
     loop: '<svg viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>',
     loopOne: '<svg viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><path d="M11 10h1v4"/></svg>',
+    vol: '<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>',
+    mute: '<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>',
     chevron: '<svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>'
   };
 
@@ -388,8 +405,9 @@
         <button id="music-loop" class="${m.loop !== 'off' ? 'on' : ''}" title="Lặp lại">${m.loop === 'one' ? IC.loopOne : IC.loop}</button>
       </div>
       <div class="music-seek"><span id="music-cur">0:00</span><input id="music-seek" type="range" min="0" max="0" value="0" step="1" disabled /><span id="music-dur">--:--</span></div>
-      <div class="music-vol"><input id="music-volume" type="range" min="0" max="100" value="${m.volume}" /><span id="music-vol-label">${m.volume}%</span></div>
+      <div class="music-vol"><button id="music-mute" class="${m.muted ? 'muted' : ''}" title="Tắt / bật tiếng">${m.muted ? IC.mute : IC.vol}</button><input id="music-volume" type="range" min="0" max="100" value="${m.volume}" /><span id="music-vol-label">${m.volume}%</span></div>
       <div class="music-lib">${lib}</div>
+      ${pendingDelete ? confirmHtml() : ''}
     `;
     const libEl = panelEl.querySelector('.music-lib');
     if (libEl) libEl.scrollTop = libScroll;
@@ -405,6 +423,11 @@
     q('#music-add-btn').onclick = doAdd;
     input.onkeydown = (e) => { if (e.key === 'Enter') doAdd(); e.stopPropagation(); };
     q('[data-close]').onclick = closePanel;
+    if (q('#music-cf-ok')) {
+      q('#music-cf-cancel').onclick = () => { pendingDelete = null; renderPanel(); };
+      q('[data-cf-bg]').onclick = (e) => { if (e.target.hasAttribute('data-cf-bg')) { pendingDelete = null; renderPanel(); } };
+      q('#music-cf-ok').onclick = () => { const id = pendingDelete; pendingDelete = null; removeItem(id); };
+    }
     q('#music-play').onclick = togglePlay;
     q('#music-next').onclick = () => step(1, false);
     q('#music-prev').onclick = () => step(-1, false);
@@ -425,8 +448,10 @@
       try { player.seekTo(Number(seek.value), true); } catch (e) { /* ignore */ }
       seeking = false;
     };
+    q('#music-mute').onclick = () => { m.muted = !m.muted; applyVolume(); persist(); renderPanel(); };
     q('#music-volume').oninput = (e) => {
       m.volume = Number(e.target.value);
+      if (m.muted) { m.muted = false; const mb = q('#music-mute'); mb.classList.remove('muted'); mb.innerHTML = IC.vol; }
       applyVolume();
       const vl = panelEl.querySelector('#music-vol-label'); if (vl) vl.textContent = m.volume + '%';
       persist();
@@ -438,7 +463,7 @@
       };
     });
     panelEl.querySelectorAll('[data-del]').forEach(el => {
-      el.onclick = (e) => { e.stopPropagation(); removeItem(el.dataset.del); };
+      el.onclick = (e) => { e.stopPropagation(); pendingDelete = el.dataset.del; renderPanel(); };
     });
     panelEl.querySelectorAll('[data-expand]').forEach(el => {
       el.onclick = (e) => {
