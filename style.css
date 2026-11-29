@@ -1282,3 +1282,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .btn-expand-note:hover {
   text-decoration: underline;
 }
+/* TASK CARD: kéo-thả & resize */
+.cal-event.task-card { cursor: grab; }
+.cal-event.task-card.dragging { cursor: grabbing; opacity: 0.85; z-index: 40; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6); transition: none; }
+.ev-resize-handle { position: absolute; left: 0; right: 0; bottom: 0; height: 7px; cursor: ns-resize; }
+.ev-resize-handle::after { content: ''; position: absolute; left: 50%; bottom: 2px; width: 18px; height: 2px; margin-left: -9px; border-radius: 2px; background: currentColor; opacity: 0; transition: opacity 0.15s; }
+.cal-event.task-card:hover .ev-resize-handle::after { opacity: 0.45; }

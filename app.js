@@ -905,6 +905,7 @@ function renderCalendar() {
     }
 
     const dayTasks = state.tasks.filter(t => t.date === iso);
+    const overlapLayout = computeOverlapLayout(dayTasks);
     dayTasks.forEach(t => {
       const s = Math.max(t.startMin, START_MIN);
       const e = Math.min(t.endMin, END_MIN);
@@ -913,9 +914,14 @@ function renderCalendar() {
       const linksCount = getTaskLinks(t).length;
       const filesCount = (t.attachments || []).length;
       const extraIcons = `${linksCount ? '🔗' : ''}${filesCount ? '📎' : ''}`;
+      const lay = overlapLayout[t.id] || { col: 0, cols: 1 };
+      const widthPct = 100 / lay.cols;
+      const horiz = lay.cols > 1
+        ? `left:calc(${lay.col * widthPct}% + 2px); right:auto; width:calc(${widthPct}% - 4px);`
+        : '';
       eventsHtml += `
-        <div class="cal-event sub-${t.subject} status-${t.status}" data-task-id="${t.id}"
-             style="top:${top}px; height:${height}px;" title="Nhấn để xem chi tiết">
+        <div class="cal-event task-card sub-${t.subject} status-${t.status}" data-task-id="${t.id}"
+             style="top:${top}px; height:${height}px; ${horiz}" title="Nhấn để xem chi tiết · Kéo để dời · Kéo cạnh dưới để đổi giờ">
           <div class="ev-header">
             <span class="status-dot ${t.status}" data-cycle-status="${t.id}" title="Nhấn để đổi trạng thái">${STATUS_SYMBOL[t.status] || ''}</span>
             <span class="ev-title">${escapeHtml(t.title)}</span>
@@ -925,6 +931,7 @@ function renderCalendar() {
               <span class="ev-time">${minToTimeStr(t.startMin)}–${minToTimeStr(t.endMin)}</span>
               ${extraIcons ? `<span class="ev-extra-icons">${extraIcons}</span>` : ''}
             </div>` : ''}
+          <div class="ev-resize-handle" data-resize-task="${t.id}" title="Kéo để đổi thời lượng"></div>
         </div>`;
     });
 
@@ -1023,6 +1030,153 @@ function openTaskViewModal(taskId) {
   `;
 
   document.getElementById('modal-task-view').classList.remove('hidden');
+}
+
+// ================= OVERLAP LAYOUT (chia cột việc trùng giờ) =================
+function computeOverlapLayout(tasks) {
+  const items = tasks
+    .map(t => ({ id: t.id, s: Math.max(t.startMin, START_MIN), e: Math.min(t.endMin, END_MIN) }))
+    .sort((a, b) => a.s - b.s || a.e - b.e);
+  const result = {};
+  let cluster = [];
+  let clusterEnd = -1;
+
+  const flush = () => {
+    if (!cluster.length) return;
+    const colEnds = [];
+    cluster.forEach(it => {
+      let c = colEnds.findIndex(end => end <= it.s);
+      if (c === -1) { c = colEnds.length; colEnds.push(it.e); } else { colEnds[c] = it.e; }
+      result[it.id] = { col: c, cols: 1 };
+    });
+    cluster.forEach(it => { result[it.id].cols = colEnds.length; });
+    cluster = [];
+  };
+
+  items.forEach(it => {
+    if (cluster.length && it.s >= clusterEnd) { flush(); clusterEnd = -1; }
+    cluster.push(it);
+    clusterEnd = Math.max(clusterEnd, it.e);
+  });
+  flush();
+  return result;
+}
+
+// ================= DRAG TO MOVE / RESIZE TASK ON CALENDAR =================
+let calSuppressNextClick = false;
+
+function initCalendarMoveResize() {
+  const colsContainer = document.getElementById('cal-columns-container');
+  const SNAP = 15;
+  const THRESHOLD = 5;
+
+  // Chặn click mở modal ngay sau khi vừa kéo
+  colsContainer.addEventListener('click', (e) => {
+    if (calSuppressNextClick) {
+      calSuppressNextClick = false;
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }, true);
+
+  colsContainer.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    if (e.target.closest('[data-cycle-status]')) return;
+    const card = e.target.closest('.task-card[data-task-id]');
+    if (!card) return;
+    const task = state.tasks.find(x => x.id === card.dataset.taskId);
+    if (!task) return;
+
+    const isResize = !!e.target.closest('[data-resize-task]');
+    const cols = Array.from(colsContainer.querySelectorAll('[data-col-date]'));
+    const colRects = cols.map(c => c.getBoundingClientRect());
+    const startY = e.clientY;
+    const startX = e.clientX;
+    const origStart = task.startMin;
+    const origEnd = task.endMin;
+    const origDate = task.date;
+    const duration = origEnd - origStart;
+    let active = false;
+    let newDate = origDate, newStart = origStart, newEnd = origEnd;
+
+    e.preventDefault();
+
+    const snap = (m) => Math.round(m / SNAP) * SNAP;
+
+    function onMove(ev) {
+      const dy = ev.clientY - startY;
+      const dx = ev.clientX - startX;
+      if (!active) {
+        if (Math.abs(dy) < THRESHOLD && Math.abs(dx) < THRESHOLD) return;
+        active = true;
+        card.classList.add('dragging');
+        document.body.style.cursor = isResize ? 'ns-resize' : 'grabbing';
+        if (!isResize) { card.style.left = '4px'; card.style.right = '4px'; card.style.width = ''; }
+      }
+      const deltaMin = snap((dy / HOUR_HEIGHT) * 60);
+
+      if (isResize) {
+        newEnd = Math.max(origStart + SNAP, Math.min(END_MIN, snap(origEnd + deltaMin)));
+        newStart = origStart;
+        card.style.height = `${Math.max(24, ((newEnd - newStart) / 60) * HOUR_HEIGHT)}px`;
+      } else {
+        newStart = Math.max(START_MIN, Math.min(END_MIN - duration, snap(origStart + deltaMin)));
+        newEnd = newStart + duration;
+        card.style.top = `${((newStart - START_MIN) / 60) * HOUR_HEIGHT}px`;
+        const idx = colRects.findIndex(r => ev.clientX >= r.left && ev.clientX < r.right);
+        if (idx !== -1 && cols[idx].dataset.colDate !== newDate) {
+          newDate = cols[idx].dataset.colDate;
+          cols[idx].appendChild(card);
+        }
+      }
+      const timeEl = card.querySelector('.ev-time');
+      if (timeEl) timeEl.textContent = `${minToTimeStr(newStart)}–${minToTimeStr(newEnd)}`;
+    }
+
+    function onUp() {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      document.body.style.cursor = '';
+      if (!active) return;
+      calSuppressNextClick = true;
+      setTimeout(() => { calSuppressNextClick = false; }, 0);
+      task.date = newDate;
+      task.startMin = newStart;
+      task.endMin = newEnd;
+      saveState();
+      renderCalendar();
+    }
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  });
+}
+
+// ================= AUTO SCROLL TO NOW + LIVE NOW-LINE =================
+function scrollCalendarToNow(smooth = false) {
+  const scroller = document.getElementById('cal-grid-scroll');
+  if (!scroller) return;
+  const now = new Date();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const target = Math.max(0, ((Math.max(nowMin, START_MIN) - START_MIN) / 60) * HOUR_HEIGHT - scroller.clientHeight / 3);
+  scroller.scrollTo({ top: target, behavior: smooth ? 'smooth' : 'auto' });
+}
+
+function updateNowLine() {
+  const now = new Date();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const line = document.querySelector('.cal-col.today-col .now-line');
+  if (!line) return;
+  if (nowMin < START_MIN || nowMin > END_MIN) { line.style.display = 'none'; return; }
+  line.style.display = '';
+  line.style.top = `${((nowMin - START_MIN) / 60) * HOUR_HEIGHT}px`;
+}
+
+function initCalendarLiveNow() {
+  scrollCalendarToNow(false);
+  setInterval(updateNowLine, 60000);
+  const todayBtn = document.getElementById('btn-today-week');
+  if (todayBtn) todayBtn.addEventListener('click', () => setTimeout(() => scrollCalendarToNow(true), 0));
 }
 
 // ================= DRAG-TO-CREATE TASK ON CALENDAR =================
@@ -3082,14 +3236,14 @@ function init() {
   initTimeCombos();
   initSchoolSubjectPicker();
   initCalendarDragToCreate();
+  initCalendarMoveResize();
   renderTimeLabels();
   renderCountdowns();
   renderCalendar();
   renderExamsTable();
   bindEvents();
 
-  const scrollWrap = document.getElementById('cal-grid-scroll');
-  if (scrollWrap) scrollWrap.scrollTop = 120;
+  initCalendarLiveNow();
 }
 
 document.addEventListener('DOMContentLoaded', init);
