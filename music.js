@@ -15,22 +15,59 @@
   let msg = { text: '', ok: false };
   let isPlaying = false;
   let nowTitle = '';
-  let lastShownTitle = null;
-  let lastShownPlaying = null;
+  let playerLoadedLibId = null;
+  let activePlaylistIndex = 0;
+  let activeVideoId = '';
+  let hasPlayedCurrent = false;
 
   // ---------- state ----------
   function music() {
     if (typeof state === 'undefined' || !state) return null;
     if (!state.pomodoro) state.pomodoro = {};
     const p = state.pomodoro;
-    if (!p.music) p.music = { library: [], currentLibId: null, currentIndex: 0, volume: 60, shuffle: false, loop: 'all' };
+    if (!p.music) p.music = { library: [], currentLibId: null, currentIndex: 0, currentVid: '', currentTime: 0, currentDuration: 0, nowTitle: '', volume: 60, shuffle: false, loop: 'all' };
     const m = p.music;
     if (!Array.isArray(m.library)) m.library = [];
+    if (typeof m.currentIndex !== 'number') m.currentIndex = 0;
+    if (typeof m.currentVid !== 'string') m.currentVid = '';
+    if (typeof m.currentTime !== 'number') m.currentTime = 0;
+    if (typeof m.currentDuration !== 'number') m.currentDuration = 0;
+    if (typeof m.nowTitle !== 'string') m.nowTitle = '';
     if (typeof m.volume !== 'number') m.volume = 60;
     if (!m.loop) m.loop = 'all';
+    if (!nowTitle && m.nowTitle) nowTitle = m.nowTitle;
     return m;
   }
   function persist() { try { saveState(); } catch (e) { /* ignore */ } }
+  function persistLocalOnly() {
+    try {
+      if (typeof STORAGE_KEY !== 'undefined' && typeof state !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      }
+    } catch (e) { /* ignore */ }
+  }
+  function savePlaybackProgress(syncCloud) {
+    const m = music();
+    const it = currentItem();
+    if (!m || !it || !player || !playerLoadedLibId || !hasPlayedCurrent) return;
+    try {
+      const cur = Math.floor(player.getCurrentTime ? (player.getCurrentTime() || 0) : 0);
+      const dur = Math.floor(player.getDuration ? (player.getDuration() || 0) : 0);
+      if (dur > 0) {
+        m.currentTime = Math.min(cur, dur);
+        m.currentDuration = dur;
+      }
+      const vid = currentVideoId();
+      if (vid) m.currentVid = vid;
+      if (it.type === 'playlist' && player.getPlaylistIndex) {
+        const idx = player.getPlaylistIndex();
+        if (idx >= 0) m.currentIndex = idx;
+      }
+      if (nowTitle) m.nowTitle = nowTitle;
+      if (syncCloud) persist();
+      else persistLocalOnly();
+    } catch (e) { /* ignore */ }
+  }
   function currentItem() {
     const m = music();
     return m ? m.library.find(x => x.id === m.currentLibId) || null : null;
@@ -86,11 +123,20 @@
     return (h ? h + ':' + String(mi).padStart(2, '0') : mi) + ':' + String(se).padStart(2, '0');
   };
   function updateTimeline() {
-    if (!panelEl || seeking || !player || !player.getDuration) return;
+    if (!panelEl || seeking) return;
     const range = panelEl.querySelector('#music-seek');
     if (!range) return;
+    const m = music();
     let cur = 0, dur = 0;
-    try { cur = player.getCurrentTime() || 0; dur = player.getDuration() || 0; } catch (e) { return; }
+    if (player && player.getDuration && playerLoadedLibId) {
+      try { cur = player.getCurrentTime() || 0; dur = player.getDuration() || 0; } catch (e) { /* ignore */ }
+    }
+    if (dur <= 0 && m && currentItem() && m.currentDuration > 0) {
+      cur = m.currentTime || 0;
+      dur = m.currentDuration || 0;
+    } else if (!hasPlayedCurrent && m && m.currentTime > 0 && cur === 0) {
+      cur = m.currentTime;
+    }
     range.disabled = !(dur > 0);
     range.max = dur > 0 ? Math.floor(dur) : 0;
     range.value = Math.floor(cur);
@@ -98,6 +144,7 @@
     panelEl.querySelector('#music-dur').textContent = dur > 0 ? fmtTime(dur) : '--:--';
   }
   setInterval(() => { if (panelEl && isPlaying) updateTimeline(); }, 500);
+  setInterval(() => { if (isPlaying) savePlaybackProgress(false); }, 3000);
 
   // ---------- YouTube player ----------
   let apiPromise = null;
@@ -116,6 +163,31 @@
     return apiPromise;
   }
 
+  function cueSavedTrack() {
+    const m = music();
+    const it = currentItem();
+    if (!m || !it || !player || playerLoadedLibId) return;
+    playerLoadedLibId = it.id;
+    hasPlayedCurrent = false;
+    const startSec = Math.max(0, Math.floor(m.currentTime || 0));
+    try {
+      if (it.type === 'playlist') {
+        let idx = m.currentIndex || 0;
+        if (m.currentVid && Array.isArray(it.items)) {
+          const found = it.items.findIndex(t => t.vid === m.currentVid);
+          if (found >= 0) idx = found;
+        }
+        activePlaylistIndex = idx;
+        player.cuePlaylist({ list: it.ytId, listType: 'playlist', index: idx, startSeconds: startSec });
+        player.setShuffle(!!m.shuffle);
+        player.setLoop(m.loop === 'all');
+      } else {
+        player.cueVideoById({ videoId: it.ytId, startSeconds: startSec });
+      }
+      applyVolume();
+    } catch (e) { /* ignore */ }
+  }
+
   function ensurePlayer() {
     if (playerReady) return playerReady;
     playerReady = loadApi().then(() => new Promise((resolve) => {
@@ -130,7 +202,7 @@
         height: '1', width: '1',
         playerVars: { playsinline: 1, controls: 0, disablekb: 1, rel: 0 },
         events: {
-          onReady: () => { applyVolume(); resolve(player); },
+          onReady: () => { applyVolume(); cueSavedTrack(); resolve(player); },
           onStateChange: onPlayerState,
           onError: onPlayerError
         }
@@ -142,15 +214,39 @@
 
   function onPlayerState(e) {
     const S = YT.PlayerState;
+    const m = music();
+    const it = currentItem();
     isPlaying = e.data === S.PLAYING || e.data === S.BUFFERING;
     if (e.data === S.PLAYING) {
+      hasPlayedCurrent = true;
       try {
-        const t = player.getVideoData().title;
-        if (t) nowTitle = t;
+        const data = player.getVideoData ? player.getVideoData() : null;
+        if (data && data.title) {
+          nowTitle = data.title;
+          if (m) m.nowTitle = data.title;
+        }
+        if (data && data.video_id) {
+          if (activeVideoId && activeVideoId !== data.video_id && m) {
+            m.currentTime = 0;
+          }
+          activeVideoId = data.video_id;
+          if (m) m.currentVid = data.video_id;
+        }
+        if (it && it.type === 'playlist' && player.getPlaylistIndex) {
+          const pIdx = player.getPlaylistIndex();
+          if (pIdx >= 0) {
+            activePlaylistIndex = pIdx;
+            if (m) m.currentIndex = pIdx;
+          }
+        }
       } catch (err) { /* ignore */ }
       fillTracksFromPlayer();
+      savePlaybackProgress(false);
+    } else if (e.data === S.PAUSED) {
+      savePlaybackProgress(true);
+    } else if (e.data === S.ENDED) {
+      onEnded();
     }
-    if (e.data === S.ENDED) onEnded();
     refreshNowPlaying();
     renderPanel();
   }
@@ -166,8 +262,26 @@
   function onEnded() {
     const it = currentItem();
     const m = music();
-    if (!it || it.type === 'playlist') return; // playlist tự chuyển bài
-    if (m.loop === 'one') { player.seekTo(0); player.playVideo(); return; }
+    if (!it || !m) return;
+    if (m.loop === 'one') {
+      if (it.type === 'playlist') {
+        try {
+          if (activePlaylistIndex >= 0 && typeof player.playVideoAt === 'function') {
+            player.playVideoAt(activePlaylistIndex);
+          } else {
+            player.seekTo(0, true);
+            player.playVideo();
+          }
+        } catch (e) { /* ignore */ }
+      } else {
+        try {
+          player.seekTo(0, true);
+          player.playVideo();
+        } catch (e) { /* ignore */ }
+      }
+      return;
+    }
+    if (it.type === 'playlist') return; // playlist tự chuyển bài khi loop === 'all' hoặc 'off'
     step(1, true);
   }
 
@@ -218,12 +332,24 @@
   }
 
   // ---------- phát ----------
-  async function playItem(id, index) {
+  async function playItem(id, index, startSeconds) {
     const m = music();
     const it = m.library.find(x => x.id === id);
     if (!it) return;
+    const startSec = Math.max(0, Math.floor(startSeconds || 0));
+    const idx = index || 0;
     m.currentLibId = id;
-    nowTitle = it.title || '';
+    m.currentIndex = idx;
+    m.currentTime = startSec;
+    if (startSec === 0) {
+      m.currentDuration = 0;
+      m.currentVid = '';
+      activeVideoId = '';
+    }
+    activePlaylistIndex = idx;
+    hasPlayedCurrent = false;
+    nowTitle = (startSec > 0 && m.nowTitle) ? m.nowTitle : (it.title || '');
+    m.nowTitle = nowTitle;
     persist();
     setMsg('Đang tải...', true);
     renderPanel();
@@ -233,12 +359,13 @@
       setMsg('Không tải được trình phát YouTube. Kiểm tra kết nối mạng hoặc trình chặn quảng cáo.', false);
       return;
     }
+    playerLoadedLibId = id;
     if (it.type === 'playlist') {
-      player.loadPlaylist({ list: it.ytId, listType: 'playlist', index: index || 0 });
+      player.loadPlaylist({ list: it.ytId, listType: 'playlist', index: idx, startSeconds: startSec });
       player.setShuffle(!!m.shuffle);
-      player.setLoop(m.loop !== 'off');
+      player.setLoop(m.loop === 'all');
     } else {
-      player.loadVideoById(it.ytId);
+      player.loadVideoById({ videoId: it.ytId, startSeconds: startSec });
     }
     applyVolume();
     setMsg('', true);
@@ -249,6 +376,8 @@
     const it = currentItem();
     if (!m.library.length) return;
     if (it && it.type === 'playlist' && player && typeof player.nextVideo === 'function') {
+      m.currentTime = 0;
+      hasPlayedCurrent = false;
       dir > 0 ? player.nextVideo() : player.previousVideo();
       return;
     }
@@ -263,13 +392,23 @@
         idx = (idx + m.library.length) % m.library.length;
       }
     }
-    playItem(m.library[idx].id);
+    playItem(m.library[idx].id, 0, 0);
   }
 
   function togglePlay() {
     const m = music();
     if (!m.library.length) { setMsg('Hãy dán một link YouTube để thêm nhạc trước.', false); renderPanel(); return; }
-    if (!player || !currentItem()) { playItem(m.currentLibId && currentItem() ? m.currentLibId : m.library[0].id); return; }
+    const cur = currentItem();
+    if (!cur) { playItem(m.library[0].id, 0, 0); return; }
+    if (!player || playerLoadedLibId !== cur.id) {
+      let resumeIdx = m.currentIndex || 0;
+      if (cur.type === 'playlist' && m.currentVid && Array.isArray(cur.items)) {
+        const found = cur.items.findIndex(t => t.vid === m.currentVid);
+        if (found >= 0) resumeIdx = found;
+      }
+      playItem(cur.id, resumeIdx, m.currentTime || 0);
+      return;
+    }
     if (isPlaying) player.pauseVideo(); else player.playVideo();
   }
 
@@ -325,6 +464,14 @@
     m.library = m.library.filter(x => x.id !== id);
     if (wasCurrent) {
       m.currentLibId = null;
+      m.currentIndex = 0;
+      m.currentVid = '';
+      m.currentTime = 0;
+      m.currentDuration = 0;
+      m.nowTitle = '';
+      playerLoadedLibId = null;
+      hasPlayedCurrent = false;
+      activeVideoId = '';
       nowTitle = '';
       isPlaying = false;
       try { player && player.stopVideo(); } catch (e) { /* ignore */ }
@@ -367,7 +514,7 @@
     const it = currentItem();
     const typedValue = panelEl.querySelector('#music-url')?.value || '';
     const libScroll = panelEl.querySelector('.music-lib')?.scrollTop || 0;
-    const curVid = currentVideoId();
+    const curVid = currentVideoId() || m.currentVid || '';
 
     const lib = m.library.length
       ? m.library.map(x => `
@@ -439,13 +586,16 @@
     q('#music-loop').onclick = () => {
       m.loop = m.loop === 'all' ? 'one' : m.loop === 'one' ? 'off' : 'all';
       persist();
-      try { const it = currentItem(); if (player && it && it.type === 'playlist') player.setLoop(m.loop !== 'off'); } catch (e) { /* ignore */ }
+      try { const it = currentItem(); if (player && it && it.type === 'playlist') player.setLoop(m.loop === 'all'); } catch (e) { /* ignore */ }
       renderPanel();
     };
     const seek = q('#music-seek');
     seek.oninput = () => { seeking = true; q('#music-cur').textContent = fmtTime(Number(seek.value)); };
     seek.onchange = () => {
-      try { player.seekTo(Number(seek.value), true); } catch (e) { /* ignore */ }
+      const targetSec = Number(seek.value);
+      try { if (player && player.seekTo) player.seekTo(targetSec, true); } catch (e) { /* ignore */ }
+      m.currentTime = Math.max(0, Math.floor(targetSec || 0));
+      persist();
       seeking = false;
     };
     q('#music-mute').onclick = () => { m.muted = !m.muted; applyVolume(); persist(); renderPanel(); };
@@ -459,7 +609,7 @@
     panelEl.querySelectorAll('[data-play]').forEach(el => {
       el.onclick = (e) => {
         if (e.target.closest('[data-del]') || e.target.closest('[data-expand]')) return;
-        playItem(el.dataset.play);
+        playItem(el.dataset.play, 0, 0);
       };
     });
     panelEl.querySelectorAll('[data-del]').forEach(el => {
@@ -488,9 +638,15 @@
           // đang ở đúng playlist: phát bài này (index theo thứ tự hiện tại của player)
           const ids = (player.getPlaylist && player.getPlaylist()) || [];
           const pi = ids.indexOf(it.items[idx].vid);
-          if (pi >= 0) { player.playVideoAt(pi); return; }
+          if (pi >= 0) {
+            m.currentTime = 0;
+            activePlaylistIndex = pi;
+            hasPlayedCurrent = false;
+            player.playVideoAt(pi);
+            return;
+          }
         }
-        playItem(id, idx);
+        playItem(id, idx, 0);
       };
     });
   }
@@ -551,6 +707,11 @@
 
   setInterval(refreshNowPlaying, 1000);
   window.addEventListener('pomo:zen', refreshNowPlaying);
+  window.addEventListener('pagehide', () => savePlaybackProgress(true));
+  window.addEventListener('beforeunload', () => savePlaybackProgress(false));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') savePlaybackProgress(true);
+  });
 
   // Tải sẵn YouTube player lúc rảnh để bấm phát là có tiếng nhanh
   const preload = () => { if (music() && music().library.length) ensurePlayer().catch(() => {}); };
