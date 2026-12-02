@@ -2428,6 +2428,11 @@
 
     // Exam meta bar inputs
     document.getElementById('pomo-exam-name').addEventListener('input', (e) => {
+      if (e.isComposing) return;
+      pomoRuntime.examName = e.target.value;
+      updatePomoTimerUI();
+    });
+    document.getElementById('pomo-exam-name').addEventListener('compositionend', (e) => {
       pomoRuntime.examName = e.target.value;
       updatePomoTimerUI();
     });

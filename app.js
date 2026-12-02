@@ -715,7 +715,8 @@ function initSchoolSubjectPicker() {
 
   input.addEventListener('focus', () => renderDropdown(''));
   input.addEventListener('click', () => renderDropdown(''));
-  input.addEventListener('input', () => renderDropdown(input.value));
+  input.addEventListener('input', (e) => { if (!e.isComposing) renderDropdown(input.value); });
+  input.addEventListener('compositionend', () => renderDropdown(input.value));
   input.addEventListener('blur', () => setTimeout(() => dropdown.classList.add('hidden'), 140));
 
   dropdown.addEventListener('mousedown', (e) => {
@@ -2876,8 +2877,14 @@ function bindEvents() {
     renderExamsTable();
   });
 
-  document.getElementById('exam-search-input').addEventListener('input', renderExamsTable);
-  document.getElementById('btn-open-exam-modal').addEventListener('click', () => openExamModal());
+  document.getElementById('exam-search-input').addEventListener('input', (e) => {
+    if (!e.isComposing) renderExamsTable();
+  });
+  document.getElementById('exam-search-input').addEventListener('compositionend', renderExamsTable);
+  document.getElementById('btn-open-exam-modal').addEventListener('click', () => {
+    const activeSub = SUBJECTS[examFilterSubject] ? examFilterSubject : 'hsg';
+    openExamModal(null, { subject: activeSub });
+  });
 
   document.getElementById('exams-table-body').addEventListener('click', async (e) => {
     const toggleNote = e.target.closest('[data-toggle-note]');
@@ -3149,7 +3156,10 @@ function bindEvents() {
   ['mistake-filter-subject', 'mistake-filter-reason', 'mistake-filter-level'].forEach(id => {
     document.getElementById(id).addEventListener('change', renderMistakes);
   });
-  document.getElementById('mistake-search-input').addEventListener('input', renderMistakes);
+  document.getElementById('mistake-search-input').addEventListener('input', (e) => {
+    if (!e.isComposing) renderMistakes();
+  });
+  document.getElementById('mistake-search-input').addEventListener('compositionend', renderMistakes);
 
   // Analytics controls (Subject, Split/Combined Mode, Error Filters)
   document.getElementById('analytics-subject-pills')?.addEventListener('click', (e) => {
