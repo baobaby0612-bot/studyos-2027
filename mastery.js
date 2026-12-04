@@ -149,6 +149,346 @@
     return { hasSubs: true, totalSubs, strongSubCount, weakSubCount, weight, pct, derivedLevel };
   }
 
+  let autoReviewPlan = [];
+  let autoReviewUnscheduled = [];
+  let autoReviewTotalWeak = 0;
+
+  // ================= PHASE 4: MATCHING, MISTAKE STATS & AUTO-SCHEDULER =================
+  function normalizeTopicToken(raw) {
+    return String(raw || '')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .replace(/^[.,;:!?\-–—•*+()[\]{}"'`]+|[.,;:!?\-–—•*+()[\]{}"'`]+$/g, '')
+      .trim();
+  }
+
+  function stripSubtopicPrefix(norm) {
+    return String(norm || '')
+      .replace(/^(?:dạng|dang|bài|bai|phần|phan|chương|chuong|chuyên\s*đề|chuyen\s*de)\s*\d+[a-z]?\s*[:.\-–—]\s*/i, '')
+      .trim();
+  }
+
+  function examHasLostPoints(exam) {
+    if (!exam || exam.pending) return false;
+    const total = Number(exam.totalScore);
+    const max = Number(exam.maxScore);
+    const lostPoints = Number.isFinite(total) && Number.isFinite(max) && max > 0 && total < max;
+    const wrongs = typeof extractWrongItemsFromExam === 'function' ? extractWrongItemsFromExam(exam) : [];
+    return lostPoints || wrongs.length > 0;
+  }
+
+  function buildExamMatchContext(exam) {
+    const rawTopics = String(exam.topics || '')
+      .split(/[,;\n]+/)
+      .map(s => normalizeTopicToken(s))
+      .filter(s => s.length >= 2);
+    const topicPairs = rawTopics.map(tok => ({
+      full: tok,
+      stripped: stripSubtopicPrefix(tok)
+    }));
+    const wrongs = typeof extractWrongItemsFromExam === 'function' ? extractWrongItemsFromExam(exam) : [];
+    const noteParts = [exam.mistakes || '', ...wrongs.map(w => w.note || '')];
+    const noteCorpus = normalizeTopicToken(noteParts.join(' | '));
+    return { topicPairs, noteCorpus };
+  }
+
+  function isNameMatchedInExam(name, ctx) {
+    const norm = normalizeTopicToken(name);
+    if (!norm || norm.length < 3) return false;
+    const stripped = stripSubtopicPrefix(norm);
+
+    for (let i = 0; i < ctx.topicPairs.length; i++) {
+      const tok = ctx.topicPairs[i];
+      if (tok.full === norm) return true;
+      if (stripped.length >= 3 && tok.stripped === stripped) return true;
+      if (norm.length >= 4 && tok.full.includes(norm)) return true;
+      if (stripped.length >= 4 && tok.stripped.includes(stripped)) return true;
+      if (tok.full.length >= 4 && norm.includes(tok.full)) return true;
+      if (tok.stripped.length >= 4 && stripped.includes(tok.stripped)) return true;
+    }
+
+    if (ctx.noteCorpus) {
+      if (norm.length >= 4 && ctx.noteCorpus.includes(norm)) return true;
+      if (stripped.length >= 4 && ctx.noteCorpus.includes(stripped)) return true;
+    }
+    return false;
+  }
+
+  function computeMasteryMistakeStats() {
+    const topicStats = new Map();
+    const subtopicStats = new Map();
+    if (typeof state === 'undefined' || !state || !Array.isArray(state.exams) || !Array.isArray(state.mastery)) {
+      return { topicStats, subtopicStats };
+    }
+
+    const examsBySub = new Map();
+    state.exams.forEach(ex => {
+      if (!examHasLostPoints(ex)) return;
+      const list = examsBySub.get(ex.subject) || [];
+      list.push({ exam: ex, ctx: buildExamMatchContext(ex) });
+      examsBySub.set(ex.subject, list);
+    });
+
+    state.mastery.forEach(sub => {
+      const subExams = examsBySub.get(sub.id);
+      if (!subExams || !subExams.length) return;
+
+      (sub.topics || []).forEach(tp => {
+        const topicExamMap = new Map();
+        subExams.forEach(({ exam, ctx }) => {
+          if (isNameMatchedInExam(tp.name, ctx)) {
+            topicExamMap.set(exam.id, { id: exam.id, name: exam.name || 'Đề thi', date: exam.date || '' });
+          }
+        });
+
+        (tp.subtopics || []).forEach(st => {
+          const stExams = [];
+          subExams.forEach(({ exam, ctx }) => {
+            if (isNameMatchedInExam(st.name, ctx)) {
+              const info = { id: exam.id, name: exam.name || 'Đề thi', date: exam.date || '' };
+              stExams.push(info);
+              topicExamMap.set(exam.id, info);
+            }
+          });
+          if (stExams.length) {
+            stExams.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+            subtopicStats.set(st.id, { count: stExams.length, exams: stExams });
+          }
+        });
+
+        if (topicExamMap.size > 0) {
+          const list = Array.from(topicExamMap.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+          topicStats.set(tp.id, { count: list.length, exams: list });
+        }
+      });
+    });
+
+    return { topicStats, subtopicStats };
+  }
+
+  function buildMistakeTooltip(stat) {
+    if (!stat || !stat.count) return '';
+    const lines = stat.exams.slice(0, 6).map(ex => `• ${ex.name}${ex.date ? ' (' + formatDateVN(ex.date) + ')' : ''}`);
+    if (stat.exams.length > 6) lines.push(`• ...và ${stat.exams.length - 6} đề khác`);
+    return `Sai trong ${stat.count} đề:\n${lines.join('\n')}`;
+  }
+
+  function getSafeBusyIntervalsForDate(isoDate) {
+    if (window.StudyOSAuto && typeof window.StudyOSAuto.getBusyIntervalsForDate === 'function') {
+      return window.StudyOSAuto.getBusyIntervalsForDate(isoDate);
+    }
+    if (!isoDate || typeof state === 'undefined') return [];
+    const date = parseDateISO(isoDate);
+    if (!date || isNaN(date.getTime())) return [];
+    const dow = date.getDay();
+    const intervals = [];
+    if (state.settings?.showSchoolTkb && dow >= 1 && dow <= 5 && Array.isArray(SCHOOL_PERIODS)) {
+      SCHOOL_PERIODS.forEach(p => {
+        if (p.onlyMonday && dow !== 1) return;
+        const cfg = state.schoolSchedule?.[`${dow}_${p.id}`];
+        const dayTasks = state.schoolDayTasks?.[`${isoDate}_${p.id}`];
+        if ((cfg && cfg.name && cfg.name.trim()) || (Array.isArray(dayTasks) && dayTasks.length)) {
+          intervals.push({ startMin: p.startMin, endMin: p.endMin, label: cfg?.name || p.label, source: 'school' });
+        }
+      });
+    }
+    if (state.settings?.showFixedTkb && Array.isArray(state.fixedTkb)) {
+      state.fixedTkb.forEach(f => {
+        if (Number(f.dayOfWeek) === dow && f.endMin > f.startMin) {
+          intervals.push({ startMin: f.startMin, endMin: f.endMin, label: f.title || 'TKB cố định', source: 'fixed' });
+        }
+      });
+    }
+    (state.tasks || []).forEach(t => {
+      if (t.date === isoDate && t.status !== 'canceled' && t.endMin > t.startMin) {
+        intervals.push({ startMin: t.startMin, endMin: t.endMin, label: t.title || 'Nhiệm vụ', source: 'task' });
+      }
+    });
+    intervals.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+    return intervals;
+  }
+
+  function collectWeakReviewQueue(scope) {
+    ensureMasteryState();
+    const { topicStats, subtopicStats } = computeMasteryMistakeStats();
+    const todayISO = formatDateISO(new Date());
+    const upcomingTitles = (state.tasks || [])
+      .filter(t => t.status !== 'canceled' && t.date >= todayISO && typeof t.title === 'string')
+      .map(t => normalizeTopicToken(t.title));
+
+    const queue = [];
+    const subjects = scope === 'current'
+      ? state.mastery.filter(s => s.id === activeMasterySubId)
+      : state.mastery;
+
+    subjects.forEach(sub => {
+      const taskSubjectId = (typeof SUBJECTS !== 'undefined' && SUBJECTS[sub.id]) ? sub.id : 'other';
+      (sub.topics || []).forEach(tp => {
+        const subs = Array.isArray(tp.subtopics) ? tp.subtopics : [];
+        if (subs.length > 0) {
+          subs.forEach(st => {
+            if (Number(st.level) === 1) {
+              const normName = normalizeTopicToken(st.name);
+              const recentlyScheduled = normName.length >= 3 && upcomingTitles.some(tt => tt.includes(normName));
+              const stat = subtopicStats.get(st.id);
+              queue.push({
+                id: st.id,
+                type: 'subtopic',
+                subjectId: taskSubjectId,
+                masterySubId: sub.id,
+                subjectName: sub.name,
+                subjectColor: sub.color,
+                topicName: tp.name,
+                name: st.name,
+                note: st.note || '',
+                link: st.link || '',
+                errCount: stat ? stat.count : 0,
+                recentlyScheduled
+              });
+            }
+          });
+        } else if (Number(tp.level) === 1) {
+          const normName = normalizeTopicToken(tp.name);
+          const recentlyScheduled = normName.length >= 3 && upcomingTitles.some(tt => tt.includes(normName));
+          const stat = topicStats.get(tp.id);
+          queue.push({
+            id: tp.id,
+            type: 'topic',
+            subjectId: taskSubjectId,
+            masterySubId: sub.id,
+            subjectName: sub.name,
+            subjectColor: sub.color,
+            topicName: '',
+            name: tp.name,
+            note: tp.note || '',
+            link: '',
+            errCount: stat ? stat.count : 0,
+            recentlyScheduled
+          });
+        }
+      });
+    });
+
+    queue.sort((a, b) => {
+      if (b.errCount !== a.errCount) return b.errCount - a.errCount;
+      if (a.recentlyScheduled !== b.recentlyScheduled) return a.recentlyScheduled ? 1 : -1;
+      return 0;
+    });
+
+    return queue;
+  }
+
+  function mergeIntervals(intervals) {
+    if (!intervals.length) return [];
+    const sorted = intervals
+      .map(iv => ({ start: iv.start, end: iv.end }))
+      .sort((a, b) => a.start - b.start || a.end - b.end);
+    const merged = [sorted[0]];
+    for (let i = 1; i < sorted.length; i++) {
+      const prev = merged[merged.length - 1];
+      if (sorted[i].start <= prev.end) {
+        prev.end = Math.max(prev.end, sorted[i].end);
+      } else {
+        merged.push(sorted[i]);
+      }
+    }
+    return merged;
+  }
+
+  function findFreeSlotsForWeakReview(weakQueue, config) {
+    const daysAhead = Math.max(1, Number(config.daysAhead) || 7);
+    const duration = Math.max(30, Number(config.sessionDuration) || 60);
+    const maxPerDay = Math.max(1, Number(config.maxPerDay) || 2);
+    const bufferMin = Number.isFinite(config.bufferMin) ? config.bufferMin : 15;
+
+    const now = new Date();
+    const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const minTodayStart = Math.ceil((nowMin + 15) / 15) * 15;
+
+    const plan = [];
+    let qIdx = 0;
+
+    for (let d = 0; d < daysAhead && qIdx < weakQueue.length; d++) {
+      const dateObj = addDays(todayMidnight, d);
+      const isoDate = formatDateISO(dateObj);
+      const dow = dateObj.getDay();
+
+      const windows = [];
+      if (config.earlyMorning && dow >= 1 && dow <= 5) {
+        windows.push([300, 390]); // 05:00 - 06:30
+      }
+      if (config.weekendDay && (dow === 0 || dow === 6)) {
+        windows.push([480, 690]);  // 08:00 - 11:30
+        windows.push([840, 1050]); // 14:00 - 17:30
+      }
+      if (config.evening) {
+        windows.push([1140, 1380]); // 19:00 - 23:00
+      }
+      if (!windows.length) continue;
+
+      const rawBusy = getSafeBusyIntervalsForDate(isoDate);
+      const dayBusy = rawBusy.map(b => ({ startMin: b.startMin, endMin: b.endMin }));
+      let assignedToday = 0;
+
+      for (let w = 0; w < windows.length && assignedToday < maxPerDay && qIdx < weakQueue.length; w++) {
+        const [wStart, wEnd] = windows[w];
+        const effStart = d === 0 ? Math.max(wStart, minTodayStart) : wStart;
+        if (wEnd - effStart < duration) continue;
+
+        const bufferedBusy = mergeIntervals(
+          dayBusy.map(b => ({
+            start: Math.max(0, b.startMin - bufferMin),
+            end: Math.min(1440, b.endMin + bufferMin)
+          }))
+        );
+
+        let cursor = effStart;
+        for (let bi = 0; bi <= bufferedBusy.length && assignedToday < maxPerDay && qIdx < weakQueue.length; bi++) {
+          const bStart = bi < bufferedBusy.length ? bufferedBusy[bi].start : wEnd;
+          const bEnd = bi < bufferedBusy.length ? bufferedBusy[bi].end : wEnd;
+
+          if (bEnd <= cursor) continue;
+          const gapEnd = Math.min(bStart, wEnd);
+
+          while (gapEnd - cursor >= duration && assignedToday < maxPerDay && qIdx < weakQueue.length) {
+            const item = weakQueue[qIdx];
+            const slotStart = cursor;
+            const slotEnd = cursor + duration;
+            plan.push({
+              selected: true,
+              date: isoDate,
+              startMin: slotStart,
+              endMin: slotEnd,
+              title: `[Ôn tập] ${item.name}`,
+              itemName: item.name,
+              subjectId: item.subjectId,
+              subjectName: item.subjectName,
+              subjectColor: item.subjectColor,
+              topicName: item.topicName,
+              note: item.note,
+              link: item.link,
+              errCount: item.errCount,
+              recentlyScheduled: item.recentlyScheduled
+            });
+            dayBusy.push({ startMin: slotStart, endMin: slotEnd });
+            cursor = slotEnd + bufferMin;
+            assignedToday++;
+            qIdx++;
+          }
+
+          if (bEnd > cursor) cursor = bEnd;
+          if (cursor >= wEnd) break;
+        }
+      }
+    }
+
+    return {
+      plan,
+      unscheduled: weakQueue.slice(qIdx)
+    };
+  }
+
   // ================= 1. INJECT NAV ITEMS & VIEWS =================
   function injectViewsAndNav() {
     const nav = document.querySelector('.nav-menu');
@@ -203,6 +543,7 @@
             <h1>Bản đồ làm chủ chuyên đề</h1>
           </div>
           <div class="header-right">
+            <button type="button" class="btn-ghost btn-sm accent-outline" id="btn-mastery-auto-schedule">⚡ Xếp lịch ôn dạng yếu</button>
             <button type="button" class="btn-ghost btn-sm" id="btn-mastery-add-sub">+ Thêm môn</button>
           </div>
         </header>
@@ -393,6 +734,90 @@
                 <button type="button" class="btn-primary" id="btn-bridge-grade-now">✓ Nhập điểm ngay</button>
                 <button type="button" class="btn-ghost accent-outline" id="btn-bridge-pending">⏳ Lưu Chờ chấm</button>
                 <button type="button" class="btn-ghost" id="btn-bridge-cancel">Chỉ đóng</button>
+              </div>
+            </div>
+          </div>
+        </div>`;
+      document.body.appendChild(wrap.firstElementChild);
+    }
+
+    if (!document.getElementById('modal-auto-review')) {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = `
+        <div class="modal-backdrop hidden" id="modal-auto-review">
+          <div class="modal-box modal-lg">
+            <div class="modal-header">
+              <h2>⚡ Xếp lịch ôn dạng yếu tự động</h2>
+              <button type="button" class="btn-icon" id="btn-close-auto-review">✕</button>
+            </div>
+            <div class="modal-body auto-review-body">
+              <div class="auto-review-summary" id="auto-review-summary"></div>
+
+              <div class="auto-review-config" id="auto-review-config">
+                <div class="auto-review-config-grid">
+                  <div class="form-group">
+                    <label for="auto-rev-days">Xếp trong</label>
+                    <select id="auto-rev-days">
+                      <option value="3">3 ngày tới</option>
+                      <option value="5">5 ngày tới</option>
+                      <option value="7" selected>7 ngày tới</option>
+                      <option value="14">14 ngày tới</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="auto-rev-duration">Thời lượng / buổi</label>
+                    <select id="auto-rev-duration">
+                      <option value="45">45 phút</option>
+                      <option value="60" selected>60 phút</option>
+                      <option value="90">90 phút</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="auto-rev-max-day">Tối đa / ngày</label>
+                    <select id="auto-rev-max-day">
+                      <option value="1">1 buổi / ngày</option>
+                      <option value="2" selected>2 buổi / ngày</option>
+                      <option value="3">3 buổi / ngày</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="auto-rev-scope">Phạm vi môn</label>
+                    <select id="auto-rev-scope">
+                      <option value="all" selected>Tất cả các môn</option>
+                      <option value="current">Chỉ môn đang xem</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="auto-review-windows-row">
+                  <div class="auto-review-windows">
+                    <label class="auto-rev-window-chk">
+                      <input type="checkbox" id="auto-rev-slot-evening" checked />
+                      <span>Tối (19:00–23:00)</span>
+                    </label>
+                    <label class="auto-rev-window-chk">
+                      <input type="checkbox" id="auto-rev-slot-weekend" checked />
+                      <span>T7 &amp; CN (08:00–11:30, 14:00–17:30)</span>
+                    </label>
+                    <label class="auto-rev-window-chk">
+                      <input type="checkbox" id="auto-rev-slot-morning" />
+                      <span>Sáng sớm T2–T6 (05:00–06:30)</span>
+                    </label>
+                  </div>
+                  <button type="button" class="btn-ghost btn-sm" id="btn-auto-rev-recalc">↻ Tính lại lịch trống</button>
+                </div>
+              </div>
+
+              <div class="auto-review-preview-head">
+                <span class="auto-review-preview-label">Xem trước lịch ôn (tránh TKB 12A2, lịch cố định &amp; việc đã có · đệm 15p)</span>
+                <button type="button" class="btn-link-muted" id="btn-auto-rev-toggle-all">Bỏ chọn tất cả</button>
+              </div>
+              <div class="auto-review-preview-list" id="auto-review-preview-list"></div>
+              <div class="auto-review-overflow-note hidden" id="auto-review-overflow-note"></div>
+
+              <div class="modal-footer auto-review-footer">
+                <button type="button" class="btn-ghost" id="btn-cancel-auto-review">Hủy</button>
+                <button type="button" class="btn-primary" id="btn-auto-rev-apply">✓ Đẩy 0 buổi vào Lịch tuần</button>
               </div>
             </div>
           </div>
@@ -776,6 +1201,8 @@
       return;
     }
 
+    const { topicStats, subtopicStats } = computeMasteryMistakeStats();
+
     listWrap.innerHTML = filtered.map(t => {
       const realIdx = topics.findIndex(x => x.id === t.id);
       const subs = Array.isArray(t.subtopics) ? t.subtopics : [];
@@ -784,6 +1211,10 @@
       const hasMatchingSub = isFiltered && m.hasSubs && subs.some(st => Number(st.level || 0) === filterVal);
       const isExpanded = expandedTopicIds.has(t.id) || hasMatchingSub;
       const isBulkOpen = openBulkPasteIds.has(t.id);
+      const tErr = topicStats.get(t.id);
+      const tErrHtml = tErr && tErr.count > 0
+        ? `<span class="mastery-err-badge" data-err-tip="${escapeHtml(buildMistakeTooltip(tErr))}" title="${escapeHtml(buildMistakeTooltip(tErr))}" data-stop-prop="1">⚠ Sai ${tErr.count} đề</span>`
+        : '';
 
       const subMetaHtml = m.hasSubs ? `
         <div class="mastery-topic-submeta">
@@ -808,6 +1239,10 @@
           const sLvl = MASTERY_LEVELS[Number(st.level) || 0] || MASTERY_LEVELS[0];
           const isSubMatch = isFiltered && Number(st.level || 0) === filterVal;
           const safeLink = st.link ? normalizeUrl(st.link) : '';
+          const stErr = subtopicStats.get(st.id);
+          const stErrHtml = stErr && stErr.count > 0
+            ? `<span class="mastery-err-badge" data-err-tip="${escapeHtml(buildMistakeTooltip(stErr))}" title="${escapeHtml(buildMistakeTooltip(stErr))}" data-stop-prop="1">⚠ Sai ${stErr.count} đề</span>`
+            : '';
           return `
             <div class="mastery-sub-row lvl-${sLvl.key} ${isSubMatch ? 'is-filter-match' : ''}">
               <div class="mastery-order-btns">
@@ -817,6 +1252,7 @@
               <div class="mastery-sub-info" data-ms-edit="${t.id}|${st.id}">
                 <div class="mastery-sub-name-row">
                   <span class="mastery-sub-name">${escapeHtml(st.name)}</span>
+                  ${stErrHtml}
                   ${safeLink ? `<a class="mastery-sub-link" href="${escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer" title="Mở bài giảng / tài liệu" data-stop-prop="1">↗</a>` : ''}
                 </div>
                 ${st.note ? `<div class="mastery-sub-note">${escapeHtml(st.note)}</div>` : ''}
@@ -870,7 +1306,10 @@
               <span>${isExpanded ? '▾' : '▸'}</span>${m.hasSubs ? `<span class="m-sub-cnt">${m.totalSubs}</span>` : ''}
             </button>
             <div class="mastery-topic-info" data-m-toggle="${t.id}" title="Chạm để mở/thu gọn các dạng toán nhỏ">
-              <div class="mastery-topic-name">${escapeHtml(t.name)}</div>
+              <div class="mastery-topic-name-row">
+                <span class="mastery-topic-name">${escapeHtml(t.name)}</span>
+                ${tErrHtml}
+              </div>
               ${subMetaHtml}
               ${t.note ? `<div class="mastery-topic-note">${escapeHtml(t.note)}</div>` : ''}
             </div>
@@ -889,6 +1328,7 @@
   function renderExamTopicSuggestions() {
     const wrap = document.getElementById('exam-mastery-chips');
     const subSel = document.getElementById('exam-subject');
+    const topicsInp = document.getElementById('exam-topics');
     if (!wrap || !subSel) return;
     ensureMasteryState();
     const subObj = state.mastery.find(s => s.id === subSel.value);
@@ -896,12 +1336,285 @@
       wrap.innerHTML = '';
       return;
     }
+
+    const pickedSet = new Set(
+      String(topicsInp?.value || '')
+        .split(/[,;]+/)
+        .map(s => normalizeTopicToken(s))
+        .filter(Boolean)
+    );
+
+    const topicChipsHtml = subObj.topics.map(t => {
+      const picked = pickedSet.has(normalizeTopicToken(t.name));
+      return `<button type="button" class="exam-topic-chip ${picked ? 'is-picked' : ''}" data-pick-topic="${escapeHtml(t.name)}">${picked ? '✓' : '+'} ${escapeHtml(t.name)}</button>`;
+    }).join('');
+
+    const topicsWithSubs = subObj.topics.filter(t => Array.isArray(t.subtopics) && t.subtopics.length > 0);
+    let subchipsHtml = '';
+    if (topicsWithSubs.length > 0) {
+      const groupsHtml = topicsWithSubs.map(t => `
+        <span class="exam-chip-group">
+          <span class="exam-chip-group-title">${escapeHtml(t.name)}:</span>
+          ${t.subtopics.map(st => {
+            const picked = pickedSet.has(normalizeTopicToken(st.name));
+            return `<button type="button" class="exam-topic-chip subchip ${picked ? 'is-picked' : ''}" data-pick-topic="${escapeHtml(st.name)}">${picked ? '✓' : '+'} ${escapeHtml(st.name)}</button>`;
+          }).join('')}
+        </span>
+      `).join('');
+      subchipsHtml = `
+        <div class="exam-subchips-wrap">
+          <span class="exam-chips-label">Dạng toán nhỏ:</span>
+          ${groupsHtml}
+        </div>
+      `;
+    }
+
     wrap.innerHTML = `
-      <span class="exam-chips-label">Gợi ý chuyên đề:</span>
-      ${subObj.topics.map(t => `
-        <button type="button" class="exam-topic-chip" data-pick-topic="${escapeHtml(t.name)}">+ ${escapeHtml(t.name)}</button>
-      `).join('')}
+      <div class="exam-chips-row">
+        <span class="exam-chips-label">Gợi ý chuyên đề:</span>
+        ${topicChipsHtml}
+      </div>
+      ${subchipsHtml}
     `;
+  }
+
+  // ================= PHASE 4 UI: AUTO-REVIEW MODAL & EXAM-SAVED HOOK =================
+  function getAutoReviewConfigFromUI() {
+    return {
+      daysAhead: Number(document.getElementById('auto-rev-days')?.value) || 7,
+      sessionDuration: Number(document.getElementById('auto-rev-duration')?.value) || 60,
+      maxPerDay: Number(document.getElementById('auto-rev-max-day')?.value) || 2,
+      scope: document.getElementById('auto-rev-scope')?.value || 'all',
+      evening: Boolean(document.getElementById('auto-rev-slot-evening')?.checked),
+      weekendDay: Boolean(document.getElementById('auto-rev-slot-weekend')?.checked),
+      earlyMorning: Boolean(document.getElementById('auto-rev-slot-morning')?.checked),
+      bufferMin: 15
+    };
+  }
+
+  function updateAutoReviewApplyButton() {
+    const applyBtn = document.getElementById('btn-auto-rev-apply');
+    const toggleBtn = document.getElementById('btn-auto-rev-toggle-all');
+    const selectedCount = autoReviewPlan.filter(s => s.selected).length;
+    if (applyBtn) {
+      applyBtn.textContent = `✓ Đẩy ${selectedCount} buổi vào Lịch tuần`;
+      applyBtn.disabled = selectedCount === 0;
+    }
+    if (toggleBtn) {
+      const allSelected = autoReviewPlan.length > 0 && selectedCount === autoReviewPlan.length;
+      toggleBtn.textContent = allSelected ? 'Bỏ chọn tất cả' : 'Chọn tất cả';
+      toggleBtn.style.visibility = autoReviewPlan.length > 0 ? 'visible' : 'hidden';
+    }
+  }
+
+  function checkAutoReviewRowConflicts(idx) {
+    const slot = autoReviewPlan[idx];
+    if (!slot || !slot.date || !Number.isFinite(slot.startMin) || !Number.isFinite(slot.endMin) || slot.endMin <= slot.startMin) {
+      return [];
+    }
+    if (window.StudyOSAuto && typeof window.StudyOSAuto.findConflicts === 'function') {
+      return window.StudyOSAuto.findConflicts(slot.date, slot.startMin, slot.endMin);
+    }
+    const busy = getSafeBusyIntervalsForDate(slot.date);
+    return busy.filter(b => slot.startMin < b.endMin && slot.endMin > b.startMin);
+  }
+
+  function renderAutoReviewPreviewList() {
+    const sumEl = document.getElementById('auto-review-summary');
+    const listEl = document.getElementById('auto-review-preview-list');
+    const overflowEl = document.getElementById('auto-review-overflow-note');
+    if (!sumEl || !listEl || !overflowEl) return;
+
+    const cfg = getAutoReviewConfigFromUI();
+    if (autoReviewTotalWeak === 0) {
+      sumEl.innerHTML = `<span class="auto-rev-sum-ok">✓ Tuyệt vời! Hiện chưa có dạng toán hay chuyên đề nào ở mức <strong>Còn yếu</strong>.</span><div class="auto-rev-sum-sub">Khi bạn đánh dấu mục nào là <strong>Còn yếu</strong> (hoặc lưu đề thi bị mất điểm), công cụ này sẽ tự tìm khe giờ trống để xếp lịch ôn tập.</div>`;
+      listEl.innerHTML = `<div class="empty-state" style="padding:20px 12px;">Không có mục nào cần xếp lịch ôn.</div>`;
+      overflowEl.classList.add('hidden');
+      updateAutoReviewApplyButton();
+      return;
+    }
+
+    sumEl.innerHTML = `Tìm thấy <strong>${autoReviewTotalWeak}</strong> dạng toán / chuyên đề đang ở mức <strong style="color:#f28b82;">Còn yếu</strong> · Đã tìm được <strong>${autoReviewPlan.length}</strong> khe giờ trống hợp lệ.`;
+
+    if (!autoReviewPlan.length) {
+      listEl.innerHTML = `<div class="empty-state" style="padding:20px 12px;">Chưa tìm thấy khe giờ trống phù hợp trong ${cfg.daysAhead} ngày tới. Hãy thử bật thêm khung giờ hoặc tăng số ngày!</div>`;
+    } else {
+      listEl.innerHTML = autoReviewPlan.map((slot, idx) => {
+        const conflicts = checkAutoReviewRowConflicts(idx);
+        const conflictHtml = conflicts.length
+          ? `<span class="auto-rev-conflict-badge" title="${escapeHtml(conflicts.map(c => `${c.label} (${minToTimeStr(c.startMin)}–${minToTimeStr(c.endMin)})`).join(', '))}">⚠ Trùng: ${escapeHtml(conflicts[0].label)}</span>`
+          : '';
+        const errBadge = slot.errCount > 0
+          ? `<span class="mastery-err-badge">⚠ Sai ${slot.errCount} đề</span>`
+          : '';
+        const linkBadge = slot.link
+          ? `<span class="auto-rev-link-badge" title="${escapeHtml(slot.link)}">🔗 Có link bài học</span>`
+          : '';
+        const dowLabel = (() => {
+          const d = parseDateISO(slot.date);
+          return d && !isNaN(d.getTime()) ? DAY_NAMES_FULL[d.getDay()] : '';
+        })();
+
+        return `
+          <div class="auto-review-row ${slot.selected ? '' : 'is-unchecked'} ${conflicts.length ? 'has-conflict' : ''}" data-ar-idx="${idx}">
+            <div class="auto-review-row-top">
+              <input type="checkbox" class="auto-rev-check" data-ar-idx="${idx}" ${slot.selected ? 'checked' : ''} />
+              <input type="text" class="auto-rev-title" data-ar-idx="${idx}" value="${escapeHtml(slot.title)}" />
+            </div>
+            <div class="auto-review-row-meta">
+              <span class="auto-rev-sub-pill">
+                <span class="cat-dot" style="background:${slot.subjectColor};display:inline-block;"></span>
+                ${escapeHtml(slot.subjectName)}
+              </span>
+              ${slot.topicName ? `<span class="auto-rev-topic-hint">${escapeHtml(slot.topicName)}</span>` : ''}
+              ${errBadge}
+              ${linkBadge}
+              ${slot.recentlyScheduled ? `<span class="auto-rev-sched-hint">Đã có lịch gần đây</span>` : ''}
+              ${conflictHtml}
+            </div>
+            <div class="auto-review-row-controls">
+              <div class="auto-rev-date-wrap">
+                <span class="auto-rev-dow">${escapeHtml(dowLabel)}</span>
+                <input type="date" class="auto-rev-date" data-ar-idx="${idx}" value="${escapeHtml(slot.date)}" />
+              </div>
+              <div class="auto-rev-time-pair">
+                <input type="text" class="auto-rev-start" data-ar-idx="${idx}" value="${minToTimeStr(slot.startMin)}" placeholder="19:00" />
+                <span>–</span>
+                <input type="text" class="auto-rev-end" data-ar-idx="${idx}" value="${minToTimeStr(slot.endMin)}" placeholder="20:00" />
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    if (autoReviewUnscheduled.length > 0) {
+      overflowEl.textContent = `Còn ${autoReviewUnscheduled.length} mục chưa đủ khe trống trong ${cfg.daysAhead} ngày — có thể tăng số ngày, số buổi/ngày hoặc bật thêm khung giờ.`;
+      overflowEl.classList.remove('hidden');
+    } else {
+      overflowEl.classList.add('hidden');
+    }
+
+    updateAutoReviewApplyButton();
+  }
+
+  function recalcAndRenderAutoReview() {
+    const cfg = getAutoReviewConfigFromUI();
+    const queue = collectWeakReviewQueue(cfg.scope);
+    autoReviewTotalWeak = queue.length;
+    const { plan, unscheduled } = findFreeSlotsForWeakReview(queue, cfg);
+    autoReviewPlan = plan;
+    autoReviewUnscheduled = unscheduled;
+    renderAutoReviewPreviewList();
+  }
+
+  function openAutoReviewModal() {
+    ensureMasteryState();
+    const modal = document.getElementById('modal-auto-review');
+    if (!modal) return;
+    recalcAndRenderAutoReview();
+    modal.classList.remove('hidden');
+  }
+
+  function applyAutoReviewToCalendar() {
+    const selected = autoReviewPlan.filter(s => s.selected);
+    if (!selected.length) return;
+
+    for (let i = 0; i < selected.length; i++) {
+      const s = selected[i];
+      if (!s.date) {
+        showToast(`Thiếu ngày ở mục "${s.title}".`);
+        return;
+      }
+      if (!Number.isFinite(s.startMin) || !Number.isFinite(s.endMin) || s.endMin <= s.startMin) {
+        showToast(`Khung giờ không hợp lệ ở mục "${s.title}".`);
+        return;
+      }
+    }
+
+    let earliestDate = null;
+    selected.forEach(s => {
+      if (!earliestDate || s.date < earliestDate) earliestDate = s.date;
+      const safeLink = s.link ? normalizeUrl(s.link) : '';
+      const lessonLinks = safeLink
+        ? [{ id: uid(), title: `Bài giảng: ${s.itemName}`, url: safeLink }]
+        : [];
+      const noteParts = [];
+      if (s.topicName) noteParts.push(`Chuyên đề: ${s.topicName}`);
+      if (s.errCount > 0) noteParts.push(`Từng sai trong ${s.errCount} đề thi`);
+      if (s.note) noteParts.push(s.note);
+
+      state.tasks.push({
+        id: uid(),
+        title: (s.title || `[Ôn tập] ${s.itemName}`).trim(),
+        date: s.date,
+        startMin: s.startMin,
+        endMin: s.endMin,
+        subject: s.subjectId,
+        status: 'todo',
+        notes: noteParts.join('\n'),
+        lessonLinks,
+        attachments: []
+      });
+    });
+
+    saveState();
+    document.getElementById('modal-auto-review')?.classList.add('hidden');
+    window.switchTab('calendar');
+    if (earliestDate && typeof window.jumpCalendarToDate === 'function') {
+      window.jumpCalendarToDate(earliestDate);
+    } else if (typeof renderCalendar === 'function') {
+      renderCalendar();
+    }
+    showToast(`Đã đẩy ${selected.length} buổi ôn dạng yếu vào Lịch tuần!`);
+  }
+
+  function handleExamSavedForMastery(exam) {
+    ensureMasteryState();
+    if (document.getElementById('view-mastery')?.classList.contains('active')) {
+      renderMastery();
+    }
+    if (!exam || exam.pending || !examHasLostPoints(exam)) return;
+
+    const sub = state.mastery.find(s => s.id === exam.subject);
+    if (!sub || !Array.isArray(sub.topics)) return;
+
+    const ctx = buildExamMatchContext(exam);
+    const candidates = [];
+    const seenIds = new Set();
+
+    sub.topics.forEach(tp => {
+      const subs = Array.isArray(tp.subtopics) ? tp.subtopics : [];
+      if (subs.length > 0) {
+        subs.forEach(st => {
+          if (Number(st.level) !== 1 && isNameMatchedInExam(st.name, ctx) && !seenIds.has(st.id)) {
+            seenIds.add(st.id);
+            candidates.push({ ref: st, name: st.name });
+          }
+        });
+      } else if (Number(tp.level) !== 1 && isNameMatchedInExam(tp.name, ctx) && !seenIds.has(tp.id)) {
+        seenIds.add(tp.id);
+        candidates.push({ ref: tp, name: tp.name });
+      }
+    });
+
+    if (!candidates.length) return;
+
+    const previewNames = candidates.slice(0, 4).map(c => `"${c.name}"`).join(', ');
+    const moreText = candidates.length > 4 ? ` và ${candidates.length - 4} mục khác` : '';
+
+    setTimeout(async () => {
+      const ok = await askConfirm({
+        title: 'Đánh dấu dạng bài còn yếu?',
+        message: `Đề "${exam.name || 'vừa lưu'}" có nhắc tới ${previewNames}${moreText}. Chuyển các mục này sang trạng thái "Còn yếu" để ưu tiên ôn tập?`,
+        confirmText: 'Đánh dấu Còn yếu'
+      });
+      if (!ok) return;
+      candidates.forEach(c => { c.ref.level = 1; });
+      saveState();
+      renderMastery();
+      showToast(`Đã chuyển ${candidates.length} mục sang trạng thái "Còn yếu".`);
+    }, 150);
   }
 
   // ================= 4. NỘP BÀI 1 CHẠM TỪ TAB THI THỬ =================
@@ -1211,6 +1924,12 @@
     });
 
     topicListEl?.addEventListener('click', async (e) => {
+      const errBadge = e.target.closest('.mastery-err-badge');
+      if (errBadge && errBadge.dataset.errTip) {
+        e.stopPropagation();
+        showToast(errBadge.dataset.errTip.replace(/\n/g, ' '));
+        return;
+      }
       if (e.target.closest('[data-stop-prop="1"]')) return;
 
       const curSub = state.mastery.find(s => s.id === activeMasterySubId);
@@ -1507,21 +2226,105 @@
       closeSubtopicModal();
     });
 
-    // Quick-pick chuyên đề trong Modal Đề thi
+    // Quick-pick chuyên đề & dạng toán nhỏ trong Modal Đề thi
+    const origOpenExamModal = window.openExamModal;
+    if (typeof origOpenExamModal === 'function') {
+      window.openExamModal = function (exam, preset) {
+        const res = origOpenExamModal.apply(this, arguments);
+        renderExamTopicSuggestions();
+        return res;
+      };
+    }
+
     document.getElementById('exam-subject')?.addEventListener('change', renderExamTopicSuggestions);
     document.getElementById('btn-open-exam-modal')?.addEventListener('click', () => setTimeout(renderExamTopicSuggestions, 30));
+    document.getElementById('exam-topics')?.addEventListener('input', (e) => {
+      if (!e.isComposing) renderExamTopicSuggestions();
+    });
+    document.getElementById('exam-topics')?.addEventListener('compositionend', renderExamTopicSuggestions);
     document.getElementById('exam-mastery-chips')?.addEventListener('click', (e) => {
       const chip = e.target.closest('[data-pick-topic]');
       if (!chip) return;
       const inp = document.getElementById('exam-topics');
       if (!inp) return;
       const val = chip.dataset.pickTopic;
+      const normVal = normalizeTopicToken(val);
       const parts = inp.value.split(',').map(s => s.trim()).filter(Boolean);
-      if (!parts.includes(val)) {
+      const exists = parts.some(p => normalizeTopicToken(p) === normVal);
+      if (!exists) {
         parts.push(val);
         inp.value = parts.join(', ');
+        renderExamTopicSuggestions();
       }
     });
+
+    // Modal Xếp lịch ôn dạng yếu tự động (Phase 4)
+    document.getElementById('btn-mastery-auto-schedule')?.addEventListener('click', openAutoReviewModal);
+
+    const closeAutoReview = () => document.getElementById('modal-auto-review')?.classList.add('hidden');
+    document.getElementById('btn-close-auto-review')?.addEventListener('click', closeAutoReview);
+    document.getElementById('btn-cancel-auto-review')?.addEventListener('click', closeAutoReview);
+    document.getElementById('modal-auto-review')?.addEventListener('click', (e) => {
+      if (e.target.id === 'modal-auto-review') closeAutoReview();
+    });
+
+    document.getElementById('btn-auto-rev-recalc')?.addEventListener('click', recalcAndRenderAutoReview);
+    ['auto-rev-days', 'auto-rev-duration', 'auto-rev-max-day', 'auto-rev-scope',
+      'auto-rev-slot-evening', 'auto-rev-slot-weekend', 'auto-rev-slot-morning'
+    ].forEach(id => {
+      document.getElementById(id)?.addEventListener('change', recalcAndRenderAutoReview);
+    });
+
+    document.getElementById('btn-auto-rev-toggle-all')?.addEventListener('click', () => {
+      const allSelected = autoReviewPlan.length > 0 && autoReviewPlan.every(s => s.selected);
+      autoReviewPlan.forEach(s => { s.selected = !allSelected; });
+      renderAutoReviewPreviewList();
+    });
+
+    document.getElementById('btn-auto-rev-apply')?.addEventListener('click', applyAutoReviewToCalendar);
+
+    const autoRevList = document.getElementById('auto-review-preview-list');
+    if (autoRevList) {
+      autoRevList.addEventListener('change', (e) => {
+        const idx = parseInt(e.target.dataset.arIdx, 10);
+        if (isNaN(idx) || !autoReviewPlan[idx]) return;
+        const slot = autoReviewPlan[idx];
+
+        if (e.target.classList.contains('auto-rev-check')) {
+          slot.selected = e.target.checked;
+          e.target.closest('.auto-review-row')?.classList.toggle('is-unchecked', !slot.selected);
+          updateAutoReviewApplyButton();
+        } else if (e.target.classList.contains('auto-rev-date')) {
+          slot.date = e.target.value;
+          renderAutoReviewPreviewList();
+        } else if (e.target.classList.contains('auto-rev-start')) {
+          const parsed = typeof parseFlexibleTime === 'function' ? parseFlexibleTime(e.target.value) : null;
+          if (parsed !== null) {
+            const dur = Math.max(30, (Number.isFinite(slot.endMin) && Number.isFinite(slot.startMin) && slot.endMin > slot.startMin)
+              ? (slot.endMin - slot.startMin)
+              : (Number(document.getElementById('auto-rev-duration')?.value) || 60));
+            slot.startMin = parsed;
+            slot.endMin = Math.min(1440, parsed + dur);
+          } else {
+            slot.startMin = NaN;
+          }
+          renderAutoReviewPreviewList();
+        } else if (e.target.classList.contains('auto-rev-end')) {
+          const parsed = typeof parseFlexibleTime === 'function' ? parseFlexibleTime(e.target.value) : null;
+          slot.endMin = parsed !== null ? parsed : NaN;
+          renderAutoReviewPreviewList();
+        }
+      });
+
+      autoRevList.addEventListener('input', (e) => {
+        if (e.target.classList.contains('auto-rev-title')) {
+          const idx = parseInt(e.target.dataset.arIdx, 10);
+          if (!isNaN(idx) && autoReviewPlan[idx]) {
+            autoReviewPlan[idx].title = e.target.value;
+          }
+        }
+      });
+    }
 
     // Bridge Modal actions (Nộp bài -> Bảng luyện đề)
     const closeBridge = () => document.getElementById('modal-exam-submit-bridge')?.classList.add('hidden');
@@ -1549,6 +2352,10 @@
 
     document.getElementById('btn-bridge-grade-now')?.addEventListener('click', () => launchExamFromBridge(false));
     document.getElementById('btn-bridge-pending')?.addEventListener('click', () => launchExamFromBridge(true));
+
+    window.addEventListener('studyos:exam-saved', (e) => {
+      handleExamSavedForMastery(e.detail?.exam);
+    });
 
     window.addEventListener('studyos:synced', () => {
       ensureMasteryState();

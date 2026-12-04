@@ -3142,6 +3142,7 @@ function bindEvents() {
     renderExamsTable();
     renderMistakes();
     renderAnalytics();
+    window.dispatchEvent(new CustomEvent('studyos:exam-saved', { detail: { exam: payload } }));
     showToast(isPending
       ? 'Đã lưu đề ở trạng thái Chờ chấm!'
       : `Đã lưu kết quả: ${payload.totalScore}/${payload.maxScore} điểm!`

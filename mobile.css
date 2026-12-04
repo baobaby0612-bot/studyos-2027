@@ -794,4 +794,63 @@
     flex: 1 1 auto;
     min-width: 0;
   }
+
+  /* Phase 4: Auto-Review Weak Topics Modal & Mastery Header */
+  #view-mastery .header-right {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  #view-mastery .header-right button {
+    font-size: 11.5px;
+    padding: 5px 8px;
+  }
+  .auto-review-config-grid {
+    grid-template-columns: 1fr 1fr !important;
+    gap: 7px;
+  }
+  .auto-review-windows-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .auto-review-windows-row > button {
+    width: 100%;
+  }
+  .auto-review-preview-list {
+    max-height: 240px;
+  }
+  .auto-review-row-meta,
+  .auto-review-row-controls {
+    padding-left: 0 !important;
+  }
+  .auto-review-row-controls {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .auto-rev-date-wrap {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .auto-rev-date {
+    flex: 1;
+    min-width: 0;
+  }
+  .auto-rev-time-pair {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .auto-rev-start,
+  .auto-rev-end {
+    flex: 1;
+    width: 0 !important;
+    min-width: 0;
+  }
+  .auto-review-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .auto-review-footer > button {
+    width: 100%;
+  }
 }
