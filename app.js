@@ -1332,27 +1332,29 @@ function addFilesToDraft(fileList) {
   });
 }
 
-function openTaskModal(task = null, presetDate = null, presetStartMin = null, presetEndMin = null) {
+function openTaskModal(task = null, presetDate = null, presetStartMin = null, presetEndMin = null, presetExtra = null) {
   const modal = document.getElementById('modal-task');
   document.getElementById('modal-task-title').textContent = task ? 'Chỉnh sửa nhiệm vụ' : 'Thêm nhiệm vụ học tập';
   document.getElementById('btn-delete-task').classList.toggle('hidden', !task);
 
   document.getElementById('task-id').value = task ? task.id : '';
-  document.getElementById('task-title').value = task ? task.title : '';
+  document.getElementById('task-title').value = task ? task.title : (presetExtra?.title || '');
   document.getElementById('task-date').value = task ? task.date : (presetDate || formatDateISO(new Date()));
 
   const sMin = task ? task.startMin : (presetStartMin ?? 19 * 60);
   const eMin = task ? task.endMin : (presetEndMin ?? Math.min(END_MIN, sMin + 90));
   document.getElementById('task-start').value = minToTimeStr(sMin);
   document.getElementById('task-end').value = minToTimeStr(eMin);
-  document.getElementById('task-subject').value = task ? task.subject : 'toan';
+  document.getElementById('task-subject').value = task ? task.subject : (presetExtra?.subject || 'toan');
   document.getElementById('task-status').value = task ? task.status : 'todo';
-  document.getElementById('task-notes').value = task ? (task.notes || '') : '';
+  document.getElementById('task-notes').value = task ? (task.notes || '') : (presetExtra?.notes || '');
 
   document.getElementById('task-new-link-title').value = '';
   document.getElementById('task-new-link-url').value = '';
 
-  draftTaskLinks = JSON.parse(JSON.stringify(getTaskLinks(task)));
+  draftTaskLinks = task
+    ? JSON.parse(JSON.stringify(getTaskLinks(task)))
+    : (Array.isArray(presetExtra?.lessonLinks) ? JSON.parse(JSON.stringify(presetExtra.lessonLinks)) : []);
   draftTaskAttachments = task && Array.isArray(task.attachments)
     ? JSON.parse(JSON.stringify(task.attachments))
     : [];
@@ -3233,7 +3235,8 @@ function bindEvents() {
             settings: { ...def.settings, ...(imported.settings || {}), migrated12A2: true },
             schoolSchedule: imported.schoolSchedule || getDefault12A2Schedule(),
             schoolDayTasks: imported.schoolDayTasks || {},
-            examCategories: cats
+            examCategories: cats,
+            resources: Array.isArray(imported.resources) ? imported.resources : state.resources
           };
           state.exams.forEach(ex => {
             if (!ex.categoryId) ex.categoryId = getDefaultCategoryIdForSubject(ex.subject, cats);
@@ -3245,6 +3248,7 @@ function bindEvents() {
           renderExamsTable();
           renderMistakes();
           renderAnalytics();
+          window.dispatchEvent(new CustomEvent('studyos:synced'));
           showToast('Khôi phục dữ liệu thành công!');
         }
       } catch {

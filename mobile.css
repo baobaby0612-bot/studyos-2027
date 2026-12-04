@@ -676,4 +676,40 @@
     gap: 6px;
     flex-wrap: wrap;
   }
+
+  /* Modal Quản lý Tài nguyên & Quick-Clip (Phase 1) */
+  .res-tab-bar,
+  .clip-dest-tabs {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .res-manage-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .res-row-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .res-sublink-edit-row {
+    grid-template-columns: 1fr !important;
+    gap: 6px;
+    padding: 8px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .res-sublink-row-btns {
+    justify-content: flex-end;
+  }
+  .bml-actions-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .bml-actions-row > * {
+    width: 100%;
+    text-align: center;
+    justify-content: center;
+  }
 }

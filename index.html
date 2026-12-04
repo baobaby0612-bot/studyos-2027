@@ -11,9 +11,9 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="style.css?v=8" />
+  <link rel="stylesheet" href="style.css?v=9" />
   <link rel="stylesheet" href="pomodoro.css?v=11" />
-  <link rel="stylesheet" href="mobile.css?v=6" />
+  <link rel="stylesheet" href="mobile.css?v=7" />
   <link rel="stylesheet" href="mastery.css?v=6" />
 </head>
 <body>
@@ -79,65 +79,11 @@
 
       <!-- COURSE & RESOURCE LINKS HUB -->
       <div class="sidebar-section">
-        <div class="footer-label" style="margin-bottom:8px;">Khóa học & Tài nguyên</div>
-        <div class="resource-hub">
-          <a class="res-direct-link sub-dot-hsg" href="https://baobaby0612-bot.github.io/hsg_toan_tphcm/" target="_blank" rel="noopener noreferrer">
-            <span class="res-name">Ngân hàng đề HSG Toán</span>
-            <span class="res-arrow">↗</span>
-          </a>
-
-          <details class="res-group">
-            <summary class="res-summary sub-dot-toan">
-              <span>Toán TE</span>
-              <span class="res-chevron">▾</span>
-            </summary>
-            <div class="res-sublinks">
-              <a href="https://tenschool.vn/khoa-hoc/2k9-xuat-phat-som-toan-12-khoa-t-nen-tang-thay-do-van-duc-1763948725760#019f453bd02d7ed8832017d263193b1d" target="_blank" rel="noopener noreferrer">Web khóa học ↗</a>
-              <a href="https://docs.google.com/spreadsheets/d/1yATg703dh44yEdDzwPLXQdjq9Ms_nVvHUKr9Ck5HyZM/edit?gid=2044446692#gid=2044446692" target="_blank" rel="noopener noreferrer">Thời khóa biểu ↗</a>
-              <a href="https://www.facebook.com/groups/2k9nentang" target="_blank" rel="noopener noreferrer">Group Facebook ↗</a>
-            </div>
-          </details>
-
-          <a class="res-direct-link sub-dot-toan" href="https://tenschool.vn/khoa-hoc/2k9-xuat-phat-som-toan-12-khoa-ns-thuc-chien-luyen-de-tong-on-trong-diem-thay-do-van-duc-1773368678540#01a1806f9d327084a32f2770cfb87d9c" target="_blank" rel="noopener noreferrer">
-            <span class="res-name">Toán NS (Web)</span>
-            <span class="res-arrow">↗</span>
-          </a>
-
-          <details class="res-group">
-            <summary class="res-summary sub-dot-hoa">
-              <span>Hóa T</span>
-              <span class="res-chevron">▾</span>
-            </summary>
-            <div class="res-sublinks">
-              <a href="https://tenschool.vn/khoa-hoc/2k9-xuat-phat-som-hoa-12-khoa-t-nen-tang-thay-pham-van-trong-1763948804992#019f453bd06c7f37812a2f420cbbfe93" target="_blank" rel="noopener noreferrer">Web khóa học ↗</a>
-              <a href="https://docs.google.com/spreadsheets/d/1GQR1BFUPQpdZvMfwrh3sRWW69XplZuIpfrU0ZpFPW4E/htmlview?ouid=100902022268335599832&usp=sheets_home&ths=true&pru=AAABoM6BUz8*E93BHbUz-dNiPa6KpTTshw" target="_blank" rel="noopener noreferrer">Excel bài giảng ↗</a>
-              <a href="https://www.facebook.com/groups/24553101114302935" target="_blank" rel="noopener noreferrer">Group Facebook ↗</a>
-            </div>
-          </details>
-
-          <details class="res-group">
-            <summary class="res-summary sub-dot-hoa">
-              <span>Hóa EN</span>
-              <span class="res-chevron">▾</span>
-            </summary>
-            <div class="res-sublinks">
-              <a href="https://tenschool.vn/khoa-hoc/2k9-hoa-12-khoa-en-thuc-chien-luyen-de-tong-on-trong-diem-thay-pham-van-trong-1793071079672#01a10cb70e7f7c0b89569bc23364e84e" target="_blank" rel="noopener noreferrer">Web khóa học ↗</a>
-              <a href="https://docs.google.com/spreadsheets/d/15le12uGpocI2Hnqmg56wI5omZlRuD1fzRflsw-s7qnI/edit?gid=0#gid=0" target="_blank" rel="noopener noreferrer">Excel bài giảng ↗</a>
-              <a href="https://www.facebook.com/groups/1873302866891976" target="_blank" rel="noopener noreferrer">Group Facebook ↗</a>
-            </div>
-          </details>
-
-          <details class="res-group">
-            <summary class="res-summary sub-dot-ly">
-              <span>Lý (Mapstudy)</span>
-              <span class="res-chevron">▾</span>
-            </summary>
-            <div class="res-sublinks">
-              <a href="https://mapstudy.edu.vn/ca-nhan/khoa-hoc" target="_blank" rel="noopener noreferrer">Web khóa học ↗</a>
-              <a href="https://www.facebook.com/groups/1254602582386835" target="_blank" rel="noopener noreferrer">Group Facebook ↗</a>
-            </div>
-          </details>
+        <div class="sidebar-section-head">
+          <div class="footer-label" style="margin:0;">Khóa học & Tài nguyên</div>
+          <button type="button" class="btn-res-manage" id="btn-manage-resources" title="Quản lý khóa học & tài nguyên">⚙ Quản lý</button>
         </div>
+        <div class="resource-hub" id="resource-hub-list"></div>
       </div>
 
       <!-- DATA BACKUP -->
@@ -768,10 +714,11 @@
   <!-- TOAST -->
   <div class="toast hidden" id="toast"></div>
 
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=9"></script>
+  <script src="resources.js?v=1"></script>
   <script src="pomodoro.js?v=10"></script>
   <script src="music.js?v=12"></script>
   <script src="mastery.js?v=6"></script>
-  <script type="module" src="sync.js?v=6"></script>
+  <script type="module" src="sync.js?v=7"></script>
 </body>
 </html>

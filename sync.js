@@ -190,6 +190,14 @@ function buildMasteryPayload() {
   };
 }
 
+function buildResourcesPayload() {
+  return {
+    resources: Array.isArray(state.resources) ? state.resources : [],
+    updatedAt: Date.now(),
+    clientId: CLIENT_ID
+  };
+}
+
 async function pushAllToCloud(showDoneToast = false) {
   if (!currentUser || !db || isApplyingRemote) return;
   try {
@@ -198,7 +206,8 @@ async function pushAllToCloud(showDoneToast = false) {
       setDoc(getUserDocRef('calendar'), buildCalendarPayload()),
       setDoc(getUserDocRef('exams'), buildExamsPayload()),
       setDoc(getUserDocRef('pomodoro'), buildPomoPayload()),
-      setDoc(getUserDocRef('mastery'), buildMasteryPayload())
+      setDoc(getUserDocRef('mastery'), buildMasteryPayload()),
+      setDoc(getUserDocRef('resources'), buildResourcesPayload())
     ]);
     setSyncStatus('● Đã đồng bộ', 'ok');
     if (showDoneToast) showToast('Đã đồng bộ dữ liệu lên đám mây!');
@@ -240,14 +249,15 @@ async function startCloudSync() {
   setSyncStatus('↻ Đang kết nối...', 'syncing');
 
   try {
-    const [calSnap, examSnap, pomoSnap, masterySnap] = await Promise.all([
+    const [calSnap, examSnap, pomoSnap, masterySnap, resSnap] = await Promise.all([
       getDoc(getUserDocRef('calendar')),
       getDoc(getUserDocRef('exams')),
       getDoc(getUserDocRef('pomodoro')),
-      getDoc(getUserDocRef('mastery'))
+      getDoc(getUserDocRef('mastery')),
+      getDoc(getUserDocRef('resources'))
     ]);
 
-    const hasCloudData = calSnap.exists() || examSnap.exists() || pomoSnap.exists() || masterySnap.exists();
+    const hasCloudData = calSnap.exists() || examSnap.exists() || pomoSnap.exists() || masterySnap.exists() || resSnap.exists();
 
     if (!hasCloudData) {
       await pushAllToCloud(false);
@@ -258,9 +268,15 @@ async function startCloudSync() {
       if (examSnap.exists()) applyRemoteExams(examSnap.data());
       if (pomoSnap.exists()) applyRemotePomo(pomoSnap.data());
       if (masterySnap.exists()) applyRemoteMastery(masterySnap.data());
+      if (resSnap.exists()) applyRemoteResources(resSnap.data());
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       isApplyingRemote = false;
       refreshAllViewsAfterRemote();
+
+      // Nếu người dùng cũ đã có 4 doc kia trên cloud nhưng chưa có doc resources -> đẩy lên lần đầu
+      if (!resSnap.exists() && Array.isArray(state.resources)) {
+        setDoc(getUserDocRef('resources'), buildResourcesPayload()).catch(() => {});
+      }
     }
 
     const listenDoc = (name, applyFn) => onSnapshot(getUserDocRef(name), (snap) => {
@@ -279,7 +295,8 @@ async function startCloudSync() {
       listenDoc('calendar', applyRemoteCalendar),
       listenDoc('exams', applyRemoteExams),
       listenDoc('pomodoro', applyRemotePomo),
-      listenDoc('mastery', applyRemoteMastery)
+      listenDoc('mastery', applyRemoteMastery),
+      listenDoc('resources', applyRemoteResources)
     );
 
     setSyncStatus('● Đã đồng bộ', 'ok');
@@ -312,6 +329,12 @@ function applyRemotePomo(data) {
 function applyRemoteMastery(data) {
   if (Array.isArray(data.mastery) && data.mastery.length) {
     state.mastery = data.mastery;
+  }
+}
+
+function applyRemoteResources(data) {
+  if (Array.isArray(data?.resources)) {
+    state.resources = data.resources;
   }
 }
 

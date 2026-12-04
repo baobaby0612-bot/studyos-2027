@@ -22,7 +22,7 @@ Trang web cá nhân quản lý lịch học, theo dõi luyện đề, bấm gi�
   - `IndexedDB` database `studyos_pomo_media_v1` (object store `wallpapers`) lưu ảnh/video nền chất lượng gốc cho Pomodoro.
 - **Đồng bộ đám mây (Firebase Auth Google + Firestore)**:
   - Đường dẫn Firestore: `users/{uid}/studyos/{section}`.
-  - Các document của StudyOS hiện tại: `calendar`, `exams`, `pomodoro`, `mastery`.
+  - Các document của StudyOS hiện tại: `calendar`, `exams`, `pomodoro`, `mastery`, `resources`.
   - Các document của repo chị em `hsg_toan_tphcm` nằm cùng collection `users/{uid}/studyos/`: `hsg_progress`, `hsg_custom_problems`, `hsg_diagrams`.
 - **Triển khai**: GitHub Pages phục vụ trực tiếp từ nhánh `main`. Không cần build, nhưng bắt buộc tăng tham số `?v=N` trong `index.html` mỗi khi sửa CSS hoặc JS để trình duyệt xóa cache cũ.
 
@@ -32,8 +32,9 @@ Trang web cá nhân quản lý lịch học, theo dõi luyện đề, bấm gi�
 
 | Khu vực | File | Vai trò & Điểm cần đọc trước |
 |---|---|---|
-| Khung ứng dụng & Script order | `index.html` | App shell, sidebar (đếm ngược, menu tab, Khóa học & Tài nguyên, sao lưu/sync), các view (`calendar`, `exams`, legacy `timer`, `pomodoro`, `mistakes`, `analytics`), các modal (`modal-task-view`, `modal-task`, `modal-tkb`, `modal-school-slot`, `modal-school-matrix`, `modal-exam`, `modal-confirm`), toast. Thứ tự load script cuối file: `app.js` → `pomodoro.js` → `music.js` → `mastery.js` → `sync.js` (`type="module"`). |
+| Khung ứng dụng & Script order | `index.html` | App shell, sidebar (đếm ngược, menu tab, Khóa học & Tài nguyên, sao lưu/sync), các view (`calendar`, `exams`, legacy `timer`, `pomodoro`, `mistakes`, `analytics`), các modal (`modal-task-view`, `modal-task`, `modal-tkb`, `modal-school-slot`, `modal-school-matrix`, `modal-exam`, `modal-confirm`), toast. Thứ tự load script cuối file: `app.js` → `resources.js` → `pomodoro.js` → `music.js` → `mastery.js` → `sync.js` (`type="module"`). |
 | Lõi ứng dụng, Lịch tuần, Đề thi, Lỗi sai, Biểu đồ | `app.js` | Chứa global `state`, `STORAGE_KEY`, `SUBJECTS`, `SCHOOL_SUBJECTS_CATALOG`, `SCHOOL_PERIODS`, `getDefault12A2Schedule()`, `TN_CONFIG`, `TF_SCORES`, `saveState()`, `loadState()`, `askConfirm()`, `showToast()`, `uid()`, `escapeHtml()`, `normalizeUrl()`, kéo-thả/resize Lịch tuần, chia cột trùng giờ, vạch giờ hiện tại, TKB 12A2, TKB cố định, Bảng luyện đề (cả Chờ chấm & Loại đề tùy chỉnh), Sổ tay lỗi sai, Biểu đồ phong độ tách/gộp theo loại đề, Xuất/Nhập `.json`. |
+| Quản lý Khóa học, Tài nguyên & Bookmarklet (A2) | `resources.js` | Render động mục Khóa học & Tài nguyên trên sidebar từ `state.resources` (seed 6 mục mặc định), modal `#modal-resources` (Thêm/Sửa/Xóa/Sắp xếp link đơn & nhóm link, tab Bookmarklet `📌 Lưu về StudyOS`), bộ nhận `?quickAdd=clip` & modal `#modal-quick-clip`, expose `window.getResourceLinksFlat()` và `window.openQuickClipModal()`. |
 | Focus & Thi thử | `pomodoro.js`, `pomodoro.css` | Thay tab `timer` cũ bằng chế độ Focus/Break + Thi thật (`cleanupLegacyExamTimerTab`), Task/Subtask Pomodoro, Daily Challenge, Focus Streak Calendar, hình nền IndexedDB, chuông Web Audio êm dịu & thông báo desktop. |
 | Nhạc nền YouTube | `music.js` | Trình phát YouTube IFrame ẩn trong Pomodoro, lưu playlist & tiến độ nghe vào `state.pomodoro.music`. |
 | Màn hình Hôm nay, Bản đồ Chuyên đề & Nộp bài 1 chạm | `mastery.js`, `mastery.css` | Inject tab `Hôm nay` (`view-today`) ưu tiên điện thoại và tab `Chuyên đề` (`view-mastery`), bridge nộp bài thi thử 1 chạm sang Bảng luyện đề, chip chọn nhanh chuyên đề trong `#modal-exam`. Wrap `window.switchTab` và `window.saveState`; lắng nghe `studyos:synced`. |
@@ -48,7 +49,7 @@ Trang web cá nhân quản lý lịch học, theo dõi luyện đề, bấm gi�
 ## Quy tắc dữ liệu, đồng bộ & bảo mật (Bất biến)
 
 1. **Không đổi khóa dữ liệu cũ**:
-   - Tuyệt đối giữ nguyên `STORAGE_KEY = 'studyos_2027_v1'` và các key gốc trong `state`: `settings`, `fixedTkb`, `schoolSchedule`, `schoolDayTasks`, `examCategories`, `tasks`, `goals`, `exams`, `pomodoro`, `mastery`.
+   - Tuyệt đối giữ nguyên `STORAGE_KEY = 'studyos_2027_v1'` và các key gốc trong `state`: `settings`, `fixedTkb`, `schoolSchedule`, `schoolDayTasks`, `examCategories`, `tasks`, `goals`, `exams`, `pomodoro`, `mastery`, `resources`.
    - Mọi tính năng mới chỉ được bổ sung field mới kèm giá trị mặc định an toàn trong `loadState()` / `ensure*State()`, tương thích ngược 100% với dữ liệu đã lưu trên trình duyệt, Firestore và file sao lưu `.json`.
 2. **An toàn khi đồng bộ Firestore (chống thiết bị cũ ghi đè)**:
    - `sync.js` đang ghi từng section bằng `setDoc(...)` không có `{ merge: true }`. Nếu mở rộng domain dữ liệu hoàn toàn mới (như `resources` hay `hsg_exam_inbox`), hãy lưu vào **document riêng** trong `users/{uid}/studyos/<section>` để một tab cũ chưa reload trên điện thoại không vô tình xóa mất dữ liệu mới.
