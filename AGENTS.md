@@ -41,6 +41,7 @@ Trang web cá nhân quản lý lịch học, theo dõi luyện đề, bấm gi�
 | Giao diện nền tối & Component | `style.css` | Hệ biến màu `--bg-root`, `--bg-sidebar`, `--bg-card`, `--accent`, màu pastel các môn `--sub-hsg/toan/ly/hoa`, layout, bảng, modal, combobox. |
 | Giao diện Mobile (`360px+`) | `mobile.css` | Style cho hộp Cloud Sync và toàn bộ rule `@media (max-width: 960px)` tối ưu cho điện thoại màn hẹp (ví dụ Oppo Reno11 5G, `360px`). |
 | PWA Metadata | `manifest.json` | Cấu hình tên app, icon SVG inline và chế độ `standalone`. |
+| Kế hoạch nâng cấp theo Phase | `docs/plans/megaplan-studyos-upgrade.md` | Tổng hợp lộ trình 6 Phase (`phase-1-*.md` đến `phase-6-*.md`), hợp đồng dữ liệu liên module và prompt mở phiên chuẩn cho từng Phase. |
 
 ---
 
@@ -86,6 +87,17 @@ Trang web cá nhân quản lý lịch học, theo dõi luyện đề, bấm gi�
 
 ---
 
+## Quy trình triển khai nhiều Phase (`docs/plans/`)
+
+- Khi triển khai theo lộ trình nhiều Phase trong `docs/plans/megaplan-studyos-upgrade.md`:
+  1. Đọc `AGENTS.md` → `docs/plans/megaplan-studyos-upgrade.md` → file `phase-N-*.md` được chỉ định (với Phase 5 đọc thêm `../hsg_toan_tphcm/AGENTS.md`).
+  2. Chỉ làm trọn vẹn đúng phạm vi Phase đang chạy, không làm lan sang Phase sau.
+  3. Kiểm thử đầy đủ (`node --check`, local HTTP server trên Desktop + Mobile `360px`), tăng `?v=...` trong `index.html`.
+  4. Cập nhật `AGENTS.md` (nếu có file/doc mới) và đánh dấu `- [x]` ở mục `## Trạng thái` trong `docs/plans/megaplan-studyos-upgrade.md`.
+  5. Tự động `git commit` và `git push origin main` (cả 2 repo với Phase 5), rồi in lại Prompt mở phiên của Phase kế tiếp ở cuối câu trả lời.
+
+---
+
 ## Quy trình Git & GitHub (TỰ ĐỘNG 100%)
 
 - **Chủ dự án không biết dùng Git / GitHub.**
@@ -118,3 +130,4 @@ File này là tài liệu sống đồng hành xuyên suốt dự án:
 - **Mục Bản đồ Chuyên đề**: Cần cấu trúc nhiều tầng (trong mỗi chuyên đề có nhiều dạng toán/dạng bài nhỏ) và cho phép chỉnh sửa linh hoạt cả môn học, chuyên đề lẫn từng dạng toán nhỏ.
 - **Ưu tiên tự động hóa, giảm nhập tay**: Đẩy mạnh các tính năng tự động nhập/đồng bộ dữ liệu (Bookmarklet lưu nhanh từ web khóa học & Group FB, Smart Paste tách lịch livestream, liên kết Luyện đề ↔ Chuyên đề ↔ Lịch tuần tự động xếp khe giờ trống, đồng bộ 2 chiều với app `hsg_toan_tphcm`, AI Gemini đọc ảnh bảng điểm & tách mục lục).
 - **Tương thích Mobile**: Giao diện sử dụng thường xuyên trên cả PC lẫn điện thoại (~360px), mọi nâng cấp phải gọn gàng và không tràn màn hình trên mobile.
+- **Triển khai theo từng Phase độc lập**: Với các đợt nâng cấp lớn, luôn chia thành nhiều Phase tự hoàn chỉnh trong `docs/plans/` và tạo sẵn prompt mở phiên tối ưu cho từng Phase để tiết kiệm ngữ cảnh khi mở chat mới.
