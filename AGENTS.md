@@ -1,0 +1,120 @@
+# StudyOS 2027
+
+Trang web cá nhân quản lý lịch học, theo dõi luyện đề, bấm giờ thi, Pomodoro, sổ tay lỗi sai và bản đồ làm chủ chuyên đề cho học sinh lớp 12A2 ôn thi **HSG Toán TP.HCM (26/01/2027)** và **TN THPT 2027 (Toán, Vật lí, Hóa học)**.
+
+- **Trang chạy live (GitHub Pages từ `main`)**: `https://baobaby0612-bot.github.io/studyos-2027/`
+- **Hệ sinh thái liên kết**: Dùng chung dự án Firebase (`studyos-2027-9e79b`) và cùng origin `https://baobaby0612-bot.github.io/` với repo chị em `baobaby0612-bot/hsg_toan_tphcm` (`/home/antigravity/baobaby0612-bot/hsg_toan_tphcm`).
+
+> **BẮT BUỘC Ở MỌI PHIÊN LÀM VIỆC MỚI**: Đọc file này đầu tiên trước khi sửa bất kỳ dòng code nào. Khi chủ dự án đưa ra yêu cầu chỉnh sửa, thói quen, sở thích hoặc quy tắc mới trong lúc làm việc, phải tự động bổ sung/cập nhật vào mục `## Ghi chú & Quy tắc tích lũy từ chủ dự án` (và `## Bản đồ mã nguồn` nếu có file/module mới) trong cùng lần commit.
+
+---
+
+## Stack & Kiến trúc
+
+- **Thuần Static Web**: HTML5 + CSS3 + Vanilla JavaScript (ES5/ES6+, không build step, không bundler, không framework).
+- **Thư viện qua CDN**:
+  - Chart.js `4.4.3` (`cdn.jsdelivr.net`) cho biểu đồ phong độ và phân tích lỗi sai.
+  - Google Fonts (`Inter`, `Be Vietnam Pro`, `JetBrains Mono`).
+  - Firebase Modular SDK `10.12.2` (`gstatic.com`) trong `sync.js` (`type="module"`).
+  - YouTube IFrame API (tải động trong `music.js`).
+- **Lưu trữ cục bộ**:
+  - `localStorage` key `studyos_2027_v1` (`STORAGE_KEY` trong `app.js`).
+  - `IndexedDB` database `studyos_pomo_media_v1` (object store `wallpapers`) lưu ảnh/video nền chất lượng gốc cho Pomodoro.
+- **Đồng bộ đám mây (Firebase Auth Google + Firestore)**:
+  - Đường dẫn Firestore: `users/{uid}/studyos/{section}`.
+  - Các document của StudyOS hiện tại: `calendar`, `exams`, `pomodoro`, `mastery`.
+  - Các document của repo chị em `hsg_toan_tphcm` nằm cùng collection `users/{uid}/studyos/`: `hsg_progress`, `hsg_custom_problems`, `hsg_diagrams`.
+- **Triển khai**: GitHub Pages phục vụ trực tiếp từ nhánh `main`. Không cần build, nhưng bắt buộc tăng tham số `?v=N` trong `index.html` mỗi khi sửa CSS hoặc JS để trình duyệt xóa cache cũ.
+
+---
+
+## Bản đồ mã nguồn (Where things are)
+
+| Khu vực | File | Vai trò & Điểm cần đọc trước |
+|---|---|---|
+| Khung ứng dụng & Script order | `index.html` | App shell, sidebar (đếm ngược, menu tab, Khóa học & Tài nguyên, sao lưu/sync), các view (`calendar`, `exams`, legacy `timer`, `pomodoro`, `mistakes`, `analytics`), các modal (`modal-task-view`, `modal-task`, `modal-tkb`, `modal-school-slot`, `modal-school-matrix`, `modal-exam`, `modal-confirm`), toast. Thứ tự load script cuối file: `app.js` → `pomodoro.js` → `music.js` → `mastery.js` → `sync.js` (`type="module"`). |
+| Lõi ứng dụng, Lịch tuần, Đề thi, Lỗi sai, Biểu đồ | `app.js` | Chứa global `state`, `STORAGE_KEY`, `SUBJECTS`, `SCHOOL_SUBJECTS_CATALOG`, `SCHOOL_PERIODS`, `getDefault12A2Schedule()`, `TN_CONFIG`, `TF_SCORES`, `saveState()`, `loadState()`, `askConfirm()`, `showToast()`, `uid()`, `escapeHtml()`, `normalizeUrl()`, kéo-thả/resize Lịch tuần, chia cột trùng giờ, vạch giờ hiện tại, TKB 12A2, TKB cố định, Bảng luyện đề (cả Chờ chấm & Loại đề tùy chỉnh), Sổ tay lỗi sai, Biểu đồ phong độ tách/gộp theo loại đề, Xuất/Nhập `.json`. |
+| Focus & Thi thử | `pomodoro.js`, `pomodoro.css` | Thay tab `timer` cũ bằng chế độ Focus/Break + Thi thật (`cleanupLegacyExamTimerTab`), Task/Subtask Pomodoro, Daily Challenge, Focus Streak Calendar, hình nền IndexedDB, chuông Web Audio êm dịu & thông báo desktop. |
+| Nhạc nền YouTube | `music.js` | Trình phát YouTube IFrame ẩn trong Pomodoro, lưu playlist & tiến độ nghe vào `state.pomodoro.music`. |
+| Màn hình Hôm nay, Bản đồ Chuyên đề & Nộp bài 1 chạm | `mastery.js`, `mastery.css` | Inject tab `Hôm nay` (`view-today`) ưu tiên điện thoại và tab `Chuyên đề` (`view-mastery`), bridge nộp bài thi thử 1 chạm sang Bảng luyện đề, chip chọn nhanh chuyên đề trong `#modal-exam`. Wrap `window.switchTab` và `window.saveState`; lắng nghe `studyos:synced`. |
+| Đồng bộ Firebase & Mobile Shell | `sync.js` | Đăng nhập Google, đồng bộ 2 chiều real-time Firestore (`pushAllToCloud`, `scheduleCloudPush`, `onSnapshot`), wrap `window.saveState`, phát sự kiện `studyos:synced`, tạo nút menu nổi `☰` trên mobile và đồng bộ cuộn ngang 3 tầng Lịch tuần. |
+| Giao diện nền tối & Component | `style.css` | Hệ biến màu `--bg-root`, `--bg-sidebar`, `--bg-card`, `--accent`, màu pastel các môn `--sub-hsg/toan/ly/hoa`, layout, bảng, modal, combobox. |
+| Giao diện Mobile (`360px+`) | `mobile.css` | Style cho hộp Cloud Sync và toàn bộ rule `@media (max-width: 960px)` tối ưu cho điện thoại màn hẹp (ví dụ Oppo Reno11 5G, `360px`). |
+| PWA Metadata | `manifest.json` | Cấu hình tên app, icon SVG inline và chế độ `standalone`. |
+
+---
+
+## Quy tắc dữ liệu, đồng bộ & bảo mật (Bất biến)
+
+1. **Không đổi khóa dữ liệu cũ**:
+   - Tuyệt đối giữ nguyên `STORAGE_KEY = 'studyos_2027_v1'` và các key gốc trong `state`: `settings`, `fixedTkb`, `schoolSchedule`, `schoolDayTasks`, `examCategories`, `tasks`, `goals`, `exams`, `pomodoro`, `mastery`.
+   - Mọi tính năng mới chỉ được bổ sung field mới kèm giá trị mặc định an toàn trong `loadState()` / `ensure*State()`, tương thích ngược 100% với dữ liệu đã lưu trên trình duyệt, Firestore và file sao lưu `.json`.
+2. **An toàn khi đồng bộ Firestore (chống thiết bị cũ ghi đè)**:
+   - `sync.js` đang ghi từng section bằng `setDoc(...)` không có `{ merge: true }`. Nếu mở rộng domain dữ liệu hoàn toàn mới (như `resources` hay `hsg_exam_inbox`), hãy lưu vào **document riêng** trong `users/{uid}/studyos/<section>` để một tab cũ chưa reload trên điện thoại không vô tình xóa mất dữ liệu mới.
+   - Mọi document Firestore phải luôn giữ kích thước dưới `MAX_DOC_BYTES` (`850 KB`), cắt gọn `dataUrl` quá lớn trước khi push như cách `buildCalendarPayload()` đang làm.
+3. **Sao lưu & Khôi phục `.json`**:
+   - Chức năng Nhập `.json` trong `app.js` phải bảo toàn đầy đủ tất cả mảng/object dữ liệu của các module và phát sự kiện `window.dispatchEvent(new CustomEvent('studyos:synced'))` sau khi khôi phục để mọi module tự render lại.
+4. **Kiến trúc module hóa**:
+   - Các cụm tính năng mới lớn nên đặt thành file JS IIFE riêng (giống `mastery.js`, `music.js`) thay vì dồn hết vào `app.js` (đã > 3.200 dòng). Các module này lắng nghe `studyos:synced` và tự khởi tạo sau `DOMContentLoaded`.
+5. **Cache-busting bắt buộc**:
+   - Mỗi lần sửa bất kỳ file `.css` hoặc `.js` nào, luôn tăng `?v=N` tương ứng trong `index.html`.
+6. **Bảo mật khóa API & chống XSS**:
+   - Các khóa bí mật cá nhân (như Gemini API Key nếu người dùng nhập để chạy AI) **chỉ lưu trong `localStorage`**, tuyệt đối **không** đẩy lên Firestore, **không** đưa vào file `.json` xuất ra, và **không** commit vào Git.
+   - Mọi chuỗi người dùng nhập khi ghép vào HTML template phải đi qua `escapeHtml(...)`. Mọi liên kết ngoài phải đi qua `normalizeUrl(...)` và dùng `rel="noopener noreferrer"`.
+
+---
+
+## Quy tắc Giao diện & Trải nghiệm (Design & UX)
+
+- **Đồng nhất Dark Pastel**: Dùng đúng hệ CSS variables trong `style.css` (`--bg-root: #111216`, `--bg-card: #1c1d24`, `--accent: #9f85f7`, pastel môn học `--sub-hsg`, `--sub-toan`, `--sub-ly`, `--sub-hoa`). Không pha trộn nền sáng lạc tông.
+- **Ngôn ngữ**: Toàn bộ giao diện, thông báo, nút bấm viết bằng tiếng Việt tự nhiên, ngắn gọn, dễ hiểu.
+- **An toàn bộ gõ tiếng Việt (Vietnamese IME)**: Với các ô nhập tìm kiếm/lọc gõ trực tiếp (`input`), luôn kiểm tra `if (!e.isComposing)` và bắt thêm sự kiện `compositionend` để không bị nhảy/vỡ dấu khi gõ Telex/VNI.
+- **Hộp thoại chuẩn của app**: Luôn dùng `askConfirm(...)` và `showToast(...)` thay cho `confirm()`, `alert()`, `prompt()` mặc định của trình duyệt.
+- **Responsive Mobile-first (`360px+`)**: Mọi modal, thanh công cụ, danh sách mới đều phải kiểm tra không bị tràn ngang ở chiều rộng `360px` và có rule phù hợp trong `mobile.css` / CSS thành phần.
+- **Ưu tiên tự quản lý & tự động hóa**: Tránh hardcode cố định các danh sách cá nhân (khóa học, tài nguyên, chuyên đề, dạng toán); ưu tiên thiết kế công cụ để chủ dự án tự thêm/sửa/xóa và tự động hóa tối đa (dán nhanh nhiều dòng, tách lịch tự động, đồng bộ liên ứng dụng, hỗ trợ AI).
+
+---
+
+## Kiểm thử trước khi hoàn thành (Verification)
+
+1. Chạy `node --check <file.js>` cho mọi file JS vừa tạo hoặc chỉnh sửa — không được có lỗi cú pháp.
+2. Kiểm tra lại `index.html` đã gắn đủ script/CSS mới và tăng `?v=...` cho mọi file vừa sửa.
+3. Chạy HTTP server cục bộ (ví dụ `python3 -m http.server`) kiểm thử các luồng vừa sửa trên cả kích thước Desktop và Mobile (`360px`), đảm bảo:
+   - Không có lỗi JavaScript trong Console.
+   - Không có thanh cuộn ngang / vỡ layout ở `360px`.
+   - Reload trang (F5) vẫn giữ nguyên dữ liệu trong `localStorage` và Xuất/Nhập `.json` hoạt động chuẩn.
+
+---
+
+## Quy trình Git & GitHub (TỰ ĐỘNG 100%)
+
+- **Chủ dự án không biết dùng Git / GitHub.**
+- Sau khi hoàn thành và kiểm thử xong mọi chỉnh sửa, AI **bắt buộc tự thực hiện trọn vẹn toàn bộ quy trình Git**:
+  1. Kiểm tra `git status` và đồng bộ sạch sẽ với `origin/main` (`git fetch origin` / `git pull --rebase origin main` khi cần).
+  2. Nếu có dùng branch tạm để làm việc, phải tự gộp sạch sẽ về `main` sau khi kiểm thử xong (không bỏ dở trên branch lẻ).
+  3. Chỉ `git add` các file mã nguồn/tài liệu hợp lệ của dự án (tuyệt đối không commit file tạm, file ảnh test, hay key bí mật).
+  4. Tạo commit với thông điệp tiếng Anh hoặc tiếng Việt rõ nghĩa, mô tả đúng thay đổi (tránh đặt tên sơ sài như `a`, `dsa`).
+  5. Tự động `git push origin main` để trang GitHub Pages tự động cập nhật bản mới nhất.
+- **KHÔNG BAO GIỜ** bảo chủ dự án tự chạy lệnh `git`, tự tạo Pull Request hay tự merge branch.
+- **TUYỆT ĐỐI KHÔNG** dùng `git push --force` hay sửa lại lịch sử commit đã push lên `origin/main`.
+- Nếu một yêu cầu liên quan tới cả hai repo (`studyos-2027` và `hsg_toan_tphcm`), phải tự động kiểm thử, commit và push sạch sẽ **cả hai repo**.
+
+---
+
+## Quy tắc Tự cập nhật AGENTS.md (Living Document)
+
+File này là tài liệu sống đồng hành xuyên suốt dự án:
+- Bất cứ khi nào chủ dự án nêu thêm yêu cầu định hướng, sở thích thiết kế, quy tắc thao tác hay nhắc nhở rút kinh nghiệm (*"lưu ý..."*, *"từ nay..."*, *"đừng..."*), AI phải **tự động ghi bổ sung ngắn gọn vào mục `## Ghi chú & Quy tắc tích lũy từ chủ dự án`** ngay trong đợt commit đó.
+- Khi thêm file JS/CSS mới, key `localStorage` mới hoặc document Firestore mới, phải cập nhật lại `## Bản đồ mã nguồn` và `## Stack & Kiến trúc` cho khớp thực tế.
+- Giữ nội dung súc tích, không lặp ý, chỉ ghi những sự thật và quy tắc đang có hiệu lực.
+
+---
+
+## Ghi chú & Quy tắc tích lũy từ chủ dự án
+
+- **Git/GitHub tự động hoàn toàn**: Chủ dự án không biết dùng GitHub — mọi thao tác branch, commit, merge và push lên `origin/main` đều do AI tự động thực hiện trọn gói.
+- **Tự học và ghi nhớ quy tắc**: Khi đang làm việc mà chủ dự án yêu cầu chỉnh sửa hoặc dặn lưu ý mới, AI tự động cập nhật lại vào `AGENTS.md`.
+- **Mục Khóa học & Tài nguyên**: Phải cho phép người dùng tự quản lý (Thêm / Sửa / Xóa / Sắp xếp cả link đơn lẫn nhóm khóa học nhiều link con), không để cố định cứng trong HTML.
+- **Mục Bản đồ Chuyên đề**: Cần cấu trúc nhiều tầng (trong mỗi chuyên đề có nhiều dạng toán/dạng bài nhỏ) và cho phép chỉnh sửa linh hoạt cả môn học, chuyên đề lẫn từng dạng toán nhỏ.
+- **Ưu tiên tự động hóa, giảm nhập tay**: Đẩy mạnh các tính năng tự động nhập/đồng bộ dữ liệu (Bookmarklet lưu nhanh từ web khóa học & Group FB, Smart Paste tách lịch livestream, liên kết Luyện đề ↔ Chuyên đề ↔ Lịch tuần tự động xếp khe giờ trống, đồng bộ 2 chiều với app `hsg_toan_tphcm`, AI Gemini đọc ảnh bảng điểm & tách mục lục).
+- **Tương thích Mobile**: Giao diện sử dụng thường xuyên trên cả PC lẫn điện thoại (~360px), mọi nâng cấp phải gọn gàng và không tràn màn hình trên mobile.
