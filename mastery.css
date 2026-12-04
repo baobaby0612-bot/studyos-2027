@@ -490,6 +490,7 @@
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  flex-wrap: wrap;
 }
 .mastery-sub-add-btns .active-toggle {
   border-color: var(--accent);
@@ -973,6 +974,9 @@
   .mastery-sub-add-btns button {
     width: 100%;
     justify-content: center;
+  }
+  .mastery-sub-add-btns [data-ms-ai-syllabus] {
+    grid-column: 1 / -1;
   }
   .mastery-auto-level-controls {
     flex-direction: column;

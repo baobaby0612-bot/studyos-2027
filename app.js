@@ -1815,6 +1815,154 @@ function openExamModal(exam = null, preset = null) {
   modal.classList.remove('hidden');
 }
 
+function applyScannedExamToModal(parsed) {
+  if (!parsed || typeof parsed !== 'object') return false;
+
+  const examIdEl = document.getElementById('exam-id');
+  const subjectEl = document.getElementById('exam-subject');
+  if (!subjectEl) return false;
+
+  const isCreatingNew = !examIdEl || !examIdEl.value;
+  if (
+    isCreatingNew &&
+    typeof parsed.subject === 'string' &&
+    SUBJECTS[parsed.subject] &&
+    parsed.subject !== 'other'
+  ) {
+    if (subjectEl.value !== parsed.subject) {
+      subjectEl.value = parsed.subject;
+      subjectEl.dispatchEvent(new Event('change'));
+    }
+  }
+
+  const sub = subjectEl.value;
+  if (
+    !draftScoring ||
+    (sub === 'hsg' && draftScoring.mode !== 'hsg') ||
+    (sub !== 'hsg' && draftScoring.mode !== 'tn')
+  ) {
+    draftScoring = createEmptyScoring(sub);
+  }
+
+  // Quét bảng điểm nghĩa là đã chấm điểm -> tắt trạng thái Chờ chấm
+  const pendingCb = document.getElementById('exam-is-pending');
+  if (pendingCb && pendingCb.checked) {
+    pendingCb.checked = false;
+  }
+
+  const nameEl = document.getElementById('exam-name');
+  if (nameEl && !nameEl.value.trim() && typeof parsed.examName === 'string' && parsed.examName.trim()) {
+    nameEl.value = parsed.examName.trim();
+  }
+
+  const durEl = document.getElementById('exam-duration');
+  if (durEl && parsed.duration !== undefined && parsed.duration !== null && parsed.duration !== '') {
+    const dur = parseInt(parsed.duration, 10);
+    if (Number.isFinite(dur) && dur >= 5 && dur <= 360) {
+      durEl.value = String(dur);
+    }
+  }
+
+  if (sub === 'hsg') {
+    if (Array.isArray(parsed.hsgQuestions) && parsed.hsgQuestions.length > 0) {
+      const normalized = parsed.hsgQuestions.map((q, idx) => {
+        const rawMax = Number(q?.max);
+        const max = Number.isFinite(rawMax) && rawMax > 0 ? round2(Math.min(20, Math.max(0.5, rawMax))) : (idx < 2 ? 4 : 3);
+        const rawScore = Number(q?.score);
+        const score = Number.isFinite(rawScore) ? round2(Math.max(0, Math.min(max, rawScore))) : max;
+        const num = Number.isInteger(Number(q?.num)) && Number(q.num) > 0 ? Number(q.num) : idx + 1;
+        return {
+          num,
+          max,
+          score,
+          note: typeof q?.note === 'string' ? q.note.trim() : ''
+        };
+      });
+      draftScoring = { mode: 'hsg', questions: normalized };
+    }
+  } else if (TN_CONFIG[sub]) {
+    const cfg = TN_CONFIG[sub];
+    const fb = parsed.partScoresFallback && typeof parsed.partScoresFallback === 'object'
+      ? parsed.partScoresFallback
+      : null;
+
+    // Phần I
+    if (Array.isArray(parsed.p1WrongNums)) {
+      const uniqueWrongs = Array.from(new Set(
+        parsed.p1WrongNums
+          .map(n => parseInt(n, 10))
+          .filter(n => Number.isInteger(n) && n >= 1 && n <= cfg.p1Count)
+      )).sort((a, b) => a - b);
+      draftScoring.parts.p1.wrongs = {};
+      uniqueWrongs.forEach(n => {
+        draftScoring.parts.p1.wrongs[n] = { level: 'TH', note: '' };
+      });
+      recalcTnPartScore(sub, 'p1');
+      draftScoring.parts.p1.open = uniqueWrongs.length > 0;
+    } else if (fb && fb.p1 !== undefined && fb.p1 !== null && fb.p1 !== '' && Number.isFinite(Number(fb.p1))) {
+      draftScoring.parts.p1.score = round2(Math.max(0, Math.min(cfg.p1Max, Number(fb.p1))));
+      draftScoring.parts.p1.auto = false;
+    }
+
+    // Phần II
+    if (parsed.p2CorrectCounts && typeof parsed.p2CorrectCounts === 'object' && Object.keys(parsed.p2CorrectCounts).length > 0) {
+      let hasMissed = false;
+      for (let i = 1; i <= cfg.p2Count; i++) {
+        const raw = parsed.p2CorrectCounts[String(i)] !== undefined
+          ? parsed.p2CorrectCounts[String(i)]
+          : parsed.p2CorrectCounts[i];
+        const parsedCount = raw !== undefined && raw !== null && raw !== '' ? parseInt(raw, 10) : 4;
+        const c = Number.isInteger(parsedCount) ? Math.max(0, Math.min(4, parsedCount)) : 4;
+        if (!draftScoring.parts.p2.questions[i]) {
+          draftScoring.parts.p2.questions[i] = { correctItems: c, level: 'VDT', note: '' };
+        } else {
+          draftScoring.parts.p2.questions[i].correctItems = c;
+        }
+        if (c < 4) hasMissed = true;
+      }
+      recalcTnPartScore(sub, 'p2');
+      draftScoring.parts.p2.open = hasMissed;
+    } else if (fb && fb.p2 !== undefined && fb.p2 !== null && fb.p2 !== '' && Number.isFinite(Number(fb.p2))) {
+      draftScoring.parts.p2.score = round2(Math.max(0, Math.min(cfg.p2Max, Number(fb.p2))));
+      draftScoring.parts.p2.auto = false;
+    }
+
+    // Phần III
+    if (Array.isArray(parsed.p3WrongNums)) {
+      const uniqueWrongs = Array.from(new Set(
+        parsed.p3WrongNums
+          .map(n => parseInt(n, 10))
+          .filter(n => Number.isInteger(n) && n >= 1 && n <= cfg.p3Count)
+      )).sort((a, b) => a - b);
+      draftScoring.parts.p3.wrongs = {};
+      uniqueWrongs.forEach(n => {
+        draftScoring.parts.p3.wrongs[n] = { level: 'VDT', note: '' };
+      });
+      recalcTnPartScore(sub, 'p3');
+      draftScoring.parts.p3.open = uniqueWrongs.length > 0;
+    } else if (fb && fb.p3 !== undefined && fb.p3 !== null && fb.p3 !== '' && Number.isFinite(Number(fb.p3))) {
+      draftScoring.parts.p3.score = round2(Math.max(0, Math.min(cfg.p3Max, Number(fb.p3))));
+      draftScoring.parts.p3.auto = false;
+    }
+  }
+
+  if (typeof parsed.notes === 'string' && parsed.notes.trim()) {
+    const noteText = parsed.notes.trim();
+    const mistakesEl = document.getElementById('exam-mistakes');
+    const commentEl = document.getElementById('exam-comment');
+    if (mistakesEl && !mistakesEl.value.trim()) {
+      mistakesEl.value = noteText;
+    } else if (commentEl && !commentEl.value.trim()) {
+      commentEl.value = noteText;
+    }
+  }
+
+  renderScoringEditor();
+  updateExamTotalBanner();
+  syncExamPendingUI();
+  return true;
+}
+
 function extractWrongItemsFromExam(exam) {
   const list = [];
   if (!exam.scoring || exam.pending) return list;

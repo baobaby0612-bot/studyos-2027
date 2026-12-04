@@ -1,9 +1,8 @@
 /* ============================================================================
-   StudyOS 2027 — Automation Module (Phase 3: Smart Paste Schedule & Conflict Engine)
-   - window.StudyOSAuto.getBusyIntervalsForDate(isoDate)
-   - window.StudyOSAuto.findConflicts(isoDate, startMin, endMin)
-   - window.StudyOSAuto.parseVietnameseScheduleText(rawText, options)
-   - window.StudyOSAuto.openSmartScheduleModal(presetText)
+   StudyOS 2027 — Automation & Gemini AI Module (Phase 3 + Phase 6)
+   - Phase 3 (A3): getBusyIntervalsForDate, findConflicts, parseVietnameseScheduleText, openSmartScheduleModal
+   - Phase 6 (C1 + C2 + A3 AI): Gemini Client (local key only), #modal-gemini-settings,
+     #exam-ai-scan-bar (OCR score sheet), #modal-ai-syllabus (Syllabus tree extractor)
 ============================================================================ */
 (function () {
   'use strict';
@@ -777,16 +776,1716 @@
     }
   }
 
+  // ================= PHASE 6: GEMINI AI CLIENT (LOCAL KEY ONLY) =================
+
+  const GEMINI_KEY_STORAGE = 'studyos_gemini_api_key';
+  const HSG_GEMINI_KEY_FALLBACK = 'hsg_gemini_api_key';
+  const GEMINI_MODEL_STORAGE = 'studyos_gemini_model';
+  const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+  const GEMINI_MODELS = [
+    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Khuyên dùng · Nhanh & Chuẩn)' },
+    { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Ổn định)' }
+  ];
+
+  function getGeminiConfig() {
+    let apiKey = '';
+    let fromFallback = false;
+    try {
+      const own = (localStorage.getItem(GEMINI_KEY_STORAGE) || '').trim();
+      if (own) {
+        apiKey = own;
+      } else {
+        const fb = (localStorage.getItem(HSG_GEMINI_KEY_FALLBACK) || '').trim();
+        if (fb) {
+          apiKey = fb;
+          fromFallback = true;
+        }
+      }
+      const savedModel = (localStorage.getItem(GEMINI_MODEL_STORAGE) || '').trim();
+      const model = GEMINI_MODELS.some((m) => m.id === savedModel) ? savedModel : DEFAULT_GEMINI_MODEL;
+      return { apiKey, model, fromFallback };
+    } catch (_) {
+      return { apiKey: '', model: DEFAULT_GEMINI_MODEL, fromFallback: false };
+    }
+  }
+
+  function saveGeminiConfig({ apiKey, model }) {
+    try {
+      const cleanKey = String(apiKey || '').trim();
+      if (cleanKey) {
+        localStorage.setItem(GEMINI_KEY_STORAGE, cleanKey);
+      } else {
+        localStorage.removeItem(GEMINI_KEY_STORAGE);
+      }
+      const cleanModel = GEMINI_MODELS.some((m) => m.id === model) ? model : DEFAULT_GEMINI_MODEL;
+      localStorage.setItem(GEMINI_MODEL_STORAGE, cleanModel);
+    } catch (_) {
+      // ignore storage errors
+    }
+    refreshGeminiKeyBadges();
+  }
+
+  function clearStudyOSGeminiKey() {
+    try {
+      localStorage.removeItem(GEMINI_KEY_STORAGE);
+    } catch (_) {
+      // ignore
+    }
+    refreshGeminiKeyBadges();
+  }
+
+  function refreshGeminiKeyBadges() {
+    const cfg = getGeminiConfig();
+    const hasKey = Boolean(cfg.apiKey);
+    const badgeText = hasKey
+      ? (cfg.fromFallback ? `✓ Dùng chung key HSG (${cfg.model})` : `✓ Đã cài API Key (${cfg.model})`)
+      : 'Chưa cài API Key · Dùng Copy Prompt 0đ';
+
+    document.querySelectorAll('[data-gemini-status-badge]').forEach((el) => {
+      el.textContent = badgeText;
+      el.classList.toggle('is-ready', hasKey);
+    });
+  }
+
+  async function copyTextToClipboard(text) {
+    const str = String(text || '');
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(str);
+        return true;
+      } catch (_) {
+        // fallback below
+      }
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = str;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function compressImageFileToBase64(file, maxWidth = 1600, quality = 0.85) {
+    return new Promise((resolve, reject) => {
+      if (!file || !(file instanceof Blob)) {
+        reject(new Error('File ảnh không hợp lệ.'));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Không thể đọc file ảnh.'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Định dạng ảnh không được trình duyệt hỗ trợ.'));
+        img.onload = () => {
+          try {
+            let targetW = img.naturalWidth || img.width || 800;
+            let targetH = img.naturalHeight || img.height || 600;
+            if (targetW > maxWidth) {
+              const ratio = maxWidth / targetW;
+              targetW = Math.round(targetW * ratio);
+              targetH = Math.round(targetH * ratio);
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = targetW;
+            canvas.height = targetH;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, targetW, targetH);
+            ctx.drawImage(img, 0, 0, targetW, targetH);
+            const dataUrl = canvas.toDataURL('image/jpeg', quality);
+            const base64 = dataUrl.replace(/^data:image\/jpeg;base64,/, '');
+            resolve({
+              base64,
+              mimeType: 'image/jpeg',
+              previewDataUrl: dataUrl,
+              width: targetW,
+              height: targetH,
+              name: file.name || 'clipboard-image.jpg'
+            });
+          } catch (err) {
+            reject(new Error('Không thể nén ảnh: ' + (err?.message || err)));
+          }
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function extractJsonFromText(rawText) {
+    const raw = String(rawText || '').trim();
+    if (!raw) {
+      throw new Error('Nội dung JSON đang trống.');
+    }
+
+    // 1. Bóc khối ```json ... ``` hoặc ``` ... ```
+    const fencedMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fencedMatch && fencedMatch[1]) {
+      try {
+        return JSON.parse(fencedMatch[1].trim());
+      } catch (_) {
+        // tiếp tục thử các bước dưới
+      }
+    }
+
+    // 2. Thử parse trực tiếp
+    try {
+      return JSON.parse(raw);
+    } catch (_) {
+      // tiếp tục tìm khối {...} hoặc [...]
+    }
+
+    // 3. Tìm dấu mở đầu tiên ({ hoặc [) và dấu đóng tương ứng cuối cùng
+    const firstObj = raw.indexOf('{');
+    const firstArr = raw.indexOf('[');
+    let startIdx = -1;
+    let endChar = '';
+
+    if (firstObj !== -1 && (firstArr === -1 || firstObj < firstArr)) {
+      startIdx = firstObj;
+      endChar = '}';
+    } else if (firstArr !== -1) {
+      startIdx = firstArr;
+      endChar = ']';
+    }
+
+    if (startIdx !== -1) {
+      const endIdx = raw.lastIndexOf(endChar);
+      if (endIdx > startIdx) {
+        const slice = raw.slice(startIdx, endIdx + 1);
+        try {
+          return JSON.parse(slice);
+        } catch (err) {
+          throw new Error('JSON sai cú pháp: ' + err.message);
+        }
+      }
+    }
+
+    throw new Error('Không tìm thấy dữ liệu JSON hợp lệ trong văn bản.');
+  }
+
+  async function callGeminiJson({ prompt, imageBase64, mimeType, apiKeyOverride, modelOverride }) {
+    const cfg = getGeminiConfig();
+    const apiKey = (apiKeyOverride !== undefined ? String(apiKeyOverride).trim() : cfg.apiKey);
+    const model = modelOverride || cfg.model || DEFAULT_GEMINI_MODEL;
+
+    if (!apiKey) {
+      const err = new Error('Chưa cài đặt Gemini API Key. Hãy nhấn "⚙ API Key" hoặc dùng chế độ Copy Prompt → Dán JSON (0đ).');
+      err.code = 'NO_KEY';
+      throw err;
+    }
+
+    const parts = [{ text: String(prompt || '') }];
+    if (imageBase64) {
+      parts.push({
+        inline_data: {
+          mime_type: mimeType || 'image/jpeg',
+          data: imageBase64
+        }
+      });
+    }
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    let res;
+    try {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.1
+          }
+        })
+      });
+    } catch (_) {
+      throw new Error('Không kết nối được tới máy chủ Gemini. Hãy kiểm tra mạng Internet.');
+    }
+
+    if (!res.ok) {
+      let detail = '';
+      try {
+        const errBody = await res.json();
+        detail = errBody?.error?.message || '';
+      } catch (_) {
+        // ignore
+      }
+      if (res.status === 400) {
+        throw new Error('Yêu cầu không hợp lệ hoặc API Key sai định dạng (400).' + (detail ? ` ${detail}` : ''));
+      }
+      if (res.status === 401 || res.status === 403) {
+        throw new Error('Gemini API Key không hợp lệ hoặc không có quyền truy cập (401/403). Hãy kiểm tra lại Key.');
+      }
+      if (res.status === 429) {
+        throw new Error('Vượt hạn mức miễn phí tạm thời của Gemini (429). Chờ 1 phút hoặc dùng chế độ Copy Prompt → Dán JSON.');
+      }
+      throw new Error(`Lỗi Gemini API (HTTP ${res.status}).${detail ? ' ' + detail : ''}`);
+    }
+
+    const data = await res.json();
+    const rawParts = data?.candidates?.[0]?.content?.parts || [];
+    const combinedText = rawParts.map((p) => p?.text || '').join('\n').trim();
+    if (!combinedText) {
+      throw new Error('Gemini không trả về nội dung nào. Hãy thử lại với ảnh rõ nét hơn.');
+    }
+
+    return extractJsonFromText(combinedText);
+  }
+
+  // ================= MODAL: GEMINI API SETTINGS =================
+
+  function injectGeminiSettingsModal() {
+    if (document.getElementById('modal-gemini-settings')) return;
+    const modelOptionsHtml = GEMINI_MODELS.map((m) => (
+      `<option value="${m.id}">${escapeHtml(m.label)}</option>`
+    )).join('');
+
+    const html = `
+      <div class="modal-backdrop hidden" id="modal-gemini-settings">
+        <div class="modal-box">
+          <div class="modal-header">
+            <div>
+              <h2>⚙ Cài đặt Trợ lý AI Gemini</h2>
+              <div class="smart-sched-subtitle">Dùng chung cho Quét ảnh bảng điểm (C1), Tách mục lục (C2) &amp; Smart Paste lịch (A3).</div>
+            </div>
+            <button type="button" class="btn-icon" data-close-modal="modal-gemini-settings">✕</button>
+          </div>
+          <div class="modal-body">
+            <div class="ai-privacy-notice">
+              🔒 <strong>Bảo mật tuyệt đối:</strong> API Key chỉ lưu cục bộ trong <code>localStorage</code> của máy này — <strong>không</strong> đồng bộ lên Firestore và <strong>không</strong> xuất ra file sao lưu <code>.json</code>.
+            </div>
+
+            <div class="form-group">
+              <label for="gemini-api-key-input">Gemini API Key (Miễn phí tại Google AI Studio)</label>
+              <div class="ai-key-input-row">
+                <input type="password" id="gemini-api-key-input" autocomplete="off" spellcheck="false" placeholder="AIzaSy..." />
+                <button type="button" class="btn-ghost btn-sm" id="btn-gemini-toggle-vis" title="Hiện / Ẩn key">👁</button>
+              </div>
+              <div class="ai-key-helper-row">
+                <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" class="ai-studio-link">↗ Lấy API Key miễn phí tại Google AI Studio</a>
+                <span class="ai-fallback-hint hidden" id="gemini-fallback-hint">Đang đọc fallback từ trang HSG Toán</span>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="gemini-model-select">Model Gemini</label>
+              <select id="gemini-model-select">${modelOptionsHtml}</select>
+            </div>
+
+            <div class="ai-settings-status hidden" id="gemini-settings-status"></div>
+
+            <div class="modal-footer ai-settings-footer">
+              <button type="button" class="btn-danger btn-sm" id="btn-gemini-clear-key">Xóa key</button>
+              <div class="modal-footer-right">
+                <button type="button" class="btn-ghost btn-sm" id="btn-gemini-test">Kiểm tra kết nối</button>
+                <button type="button" class="btn-ghost btn-sm" data-close-modal="modal-gemini-settings">Đóng</button>
+                <button type="button" class="btn-primary btn-sm" id="btn-gemini-save">Lưu cài đặt</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.insertAdjacentHTML('beforeend', html);
+  }
+
+  function setGeminiSettingsStatus(msg, type) {
+    const el = document.getElementById('gemini-settings-status');
+    if (!el) return;
+    if (!msg) {
+      el.classList.add('hidden');
+      el.textContent = '';
+      el.className = 'ai-settings-status hidden';
+      return;
+    }
+    el.textContent = msg;
+    el.className = `ai-settings-status is-${type || 'info'}`;
+  }
+
+  function openGeminiSettingsModal() {
+    injectGeminiSettingsModal();
+    const modal = document.getElementById('modal-gemini-settings');
+    const keyInp = document.getElementById('gemini-api-key-input');
+    const modelSel = document.getElementById('gemini-model-select');
+    const fbHint = document.getElementById('gemini-fallback-hint');
+    if (!modal || !keyInp || !modelSel) return;
+
+    const cfg = getGeminiConfig();
+    keyInp.type = 'password';
+    keyInp.value = cfg.apiKey;
+    modelSel.value = cfg.model;
+    if (fbHint) fbHint.classList.toggle('hidden', !cfg.fromFallback);
+    setGeminiSettingsStatus('', 'info');
+
+    modal.classList.remove('hidden');
+    setTimeout(() => keyInp.focus(), 40);
+  }
+
+  function bindGeminiSettingsEvents() {
+    const modal = document.getElementById('modal-gemini-settings');
+    if (!modal || modal.dataset.boundGemini) return;
+    modal.dataset.boundGemini = '1';
+
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal || e.target.closest('[data-close-modal="modal-gemini-settings"]')) {
+        modal.classList.add('hidden');
+      }
+    });
+
+    document.getElementById('btn-gemini-toggle-vis')?.addEventListener('click', () => {
+      const inp = document.getElementById('gemini-api-key-input');
+      if (!inp) return;
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+    });
+
+    document.getElementById('btn-gemini-save')?.addEventListener('click', () => {
+      const apiKey = document.getElementById('gemini-api-key-input')?.value || '';
+      const model = document.getElementById('gemini-model-select')?.value || DEFAULT_GEMINI_MODEL;
+      saveGeminiConfig({ apiKey, model });
+      modal.classList.add('hidden');
+      showToast(apiKey.trim() ? 'Đã lưu Gemini API Key cục bộ trên máy này!' : 'Đã cập nhật cài đặt Gemini (không có Key).');
+    });
+
+    document.getElementById('btn-gemini-clear-key')?.addEventListener('click', () => {
+      clearStudyOSGeminiKey();
+      const inp = document.getElementById('gemini-api-key-input');
+      const cfg = getGeminiConfig();
+      if (inp) inp.value = cfg.apiKey;
+      const fbHint = document.getElementById('gemini-fallback-hint');
+      if (fbHint) fbHint.classList.toggle('hidden', !cfg.fromFallback);
+      setGeminiSettingsStatus(
+        cfg.fromFallback
+          ? 'Đã xóa key riêng của StudyOS (hiện đang dùng fallback key từ trang HSG Toán).'
+          : 'Đã xóa Gemini API Key khỏi trình duyệt.',
+        'info'
+      );
+      showToast('Đã xóa Gemini API Key của StudyOS.');
+    });
+
+    document.getElementById('btn-gemini-test')?.addEventListener('click', async () => {
+      const btn = document.getElementById('btn-gemini-test');
+      const apiKey = (document.getElementById('gemini-api-key-input')?.value || '').trim();
+      const model = document.getElementById('gemini-model-select')?.value || DEFAULT_GEMINI_MODEL;
+      if (!apiKey) {
+        setGeminiSettingsStatus('Vui lòng nhập API Key trước khi kiểm tra kết nối.', 'error');
+        return;
+      }
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Đang kiểm tra...';
+      }
+      setGeminiSettingsStatus(`Đang gọi thử ${model}...`, 'info');
+      try {
+        const res = await callGeminiJson({
+          prompt: 'Trả về đúng JSON sau: {"ok": true}',
+          apiKeyOverride: apiKey,
+          modelOverride: model
+        });
+        if (res && res.ok) {
+          setGeminiSettingsStatus(`✓ Kết nối thành công với ${model}! Hãy nhấn "Lưu cài đặt".`, 'success');
+        } else {
+          setGeminiSettingsStatus(`✓ Máy chủ phản hồi hợp lệ (${model}). Hãy nhấn "Lưu cài đặt".`, 'success');
+        }
+      } catch (err) {
+        setGeminiSettingsStatus('✕ ' + (err?.message || 'Lỗi kết nối Gemini.'), 'error');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Kiểm tra kết nối';
+        }
+      }
+    });
+  }
+
+  // ================= C1: EXAM SCORE SHEET AI SCANNER BAR =================
+
+  let examScanImage = null;
+
+  function buildExamScanPrompt(subjectKey) {
+    const sub = subjectKey && SUBJECTS[subjectKey] ? subjectKey : 'toan';
+    if (sub === 'hsg') {
+      return [
+        'Bạn là trợ lý OCR đọc bảng điểm đề thi Học sinh giỏi Toán TP.HCM (thang 20 điểm, thường 6 câu tự luận: 4-4-3-3-3-3).',
+        'Hãy đọc ảnh chụp bảng điểm/phiếu chấm đính kèm và CHỈ trả về DUY NHẤT 1 JSON object hợp lệ (không giải thích thêm) theo schema:',
+        '{',
+        '  "examName": "Tên đề nếu nhìn thấy, hoặc chuỗi rỗng",',
+        '  "subject": "hsg",',
+        '  "duration": 120,',
+        '  "hsgQuestions": [',
+        '    { "num": 1, "max": 4, "score": 3.5, "note": "Ghi chú ngắn nếu có" }',
+        '  ],',
+        '  "notes": "Nhận xét ngắn về câu mất điểm nếu ảnh có"',
+        '}',
+        'Quy tắc: score phải nằm trong [0, max]. Không bịa câu không có trong ảnh.'
+      ].join('\n');
+    }
+
+    const cfg = TN_CONFIG[sub] || TN_CONFIG.toan;
+    const subName = SUBJECTS[sub]?.name || sub;
+    const defaultTime = SUBJECTS[sub]?.defaultTime || 90;
+    return [
+      `Bạn là trợ lý OCR đọc ảnh chụp kết quả thi trắc nghiệm TN THPT 2025+ (TenSchool / Mapstudy / Azota / Shub) môn ${subName}.`,
+      `Cấu trúc môn ${subName}: Phần I có ${cfg.p1Count} câu (${cfg.p1Point}đ/câu, tối đa ${cfg.p1Max}đ), Phần II có ${cfg.p2Count} câu Đúng/Sai (mỗi câu 4 ý a/b/c/d), Phần III có ${cfg.p3Count} câu trả lời ngắn (${cfg.p3Point}đ/câu, tối đa ${cfg.p3Max}đ).`,
+      'Hãy đọc ảnh và CHỈ trả về DUY NHẤT 1 JSON object hợp lệ theo schema sau:',
+      '{',
+      '  "examName": "Tên đề nếu nhìn thấy, hoặc chuỗi rỗng",',
+      `  "subject": "${sub}",`,
+      `  "duration": ${defaultTime},`,
+      `  "p1WrongNums": [9, 12],`,
+      '  "p2CorrectCounts": { "1": 4, "2": 3, "3": 2, "4": 4 },',
+      `  "p3WrongNums": [6],`,
+      '  "partScoresFallback": { "p1": null, "p2": null, "p3": null },',
+      '  "notes": "Ghi chú ngắn nếu ảnh có nhận xét câu sai"',
+      '}',
+      'Quy tắc bắt buộc:',
+      `- p1WrongNums: mảng số thứ tự các câu làm SAI hoặc BỎ TRỐNG ở Phần I (trong khoảng 1..${cfg.p1Count}). Nếu đúng hết tất cả câu Phần I thì trả về []. Nếu ảnh KHÔNG hiện từng câu mà chỉ hiện điểm tổng Phần I thì đặt p1WrongNums = null và điền điểm vào partScoresFallback.p1.`,
+      `- p2CorrectCounts: object map số câu "1".."${cfg.p2Count}" tới số ý đúng (0..4). Nếu ảnh không hiện chi tiết từng câu Phần II thì đặt null và điền partScoresFallback.p2.`,
+      `- p3WrongNums: mảng số thứ tự các câu SAI/BỎ TRỐNG ở Phần III (1..${cfg.p3Count}). Nếu đúng hết trả về []. Nếu ảnh không hiện từng câu thì đặt null và điền partScoresFallback.p3.`
+    ].join('\n');
+  }
+
+  function injectExamAiScanBar() {
+    if (document.getElementById('exam-ai-scan-bar')) return;
+    const form = document.getElementById('form-exam');
+    const topGrid = form?.querySelector('.exam-top-grid');
+    if (!form || !topGrid) return;
+
+    const barHtml = `
+      <div class="exam-ai-scan-bar" id="exam-ai-scan-bar">
+        <div class="exam-ai-bar-head">
+          <div class="exam-ai-bar-title-wrap">
+            <span class="exam-ai-bar-title">✨ AI Quét ảnh bảng điểm</span>
+            <span class="ai-key-pill" data-gemini-status-badge>Chưa cài API Key · Dùng Copy Prompt 0đ</span>
+          </div>
+          <div class="exam-ai-bar-actions">
+            <button type="button" class="btn-ghost btn-sm" id="btn-exam-ai-toggle-drop">📷 Dán / Chọn ảnh</button>
+            <button type="button" class="btn-ghost btn-sm" id="btn-exam-ai-toggle-fallback">📋 Copy Prompt / Dán JSON</button>
+            <button type="button" class="btn-ghost btn-sm" id="btn-exam-ai-settings" title="Cài đặt Gemini API Key">⚙ API Key</button>
+          </div>
+        </div>
+
+        <div class="exam-ai-panel hidden" id="exam-ai-drop-panel">
+          <div class="ai-image-dropzone" id="exam-ai-dropzone">
+            <div class="ai-drop-text">
+              <strong>Nhấn Ctrl+V để dán ảnh chụp bảng điểm</strong> hoặc <span class="dropzone-pick-link">chọn file ảnh</span>
+            </div>
+            <div class="ai-drop-hint">Hỗ trợ ảnh chụp TenSchool, Mapstudy, Azota, phiếu chấm HSG... Tự nén gọn trước khi gửi AI.</div>
+            <input type="file" id="exam-ai-file-input" accept="image/*" hidden />
+          </div>
+          <div class="ai-img-preview-row hidden" id="exam-ai-preview-wrap">
+            <img id="exam-ai-preview-img" class="ai-img-thumb" alt="Ảnh bảng điểm" />
+            <div class="ai-img-preview-meta">
+              <div class="ai-img-preview-name" id="exam-ai-preview-name">Ảnh bảng điểm</div>
+              <div class="ai-img-preview-actions">
+                <button type="button" class="btn-primary btn-sm" id="btn-exam-ai-run-scan">✨ Quét ảnh điền điểm</button>
+                <button type="button" class="btn-ghost btn-sm" id="btn-exam-ai-clear-img">✕ Xóa ảnh</button>
+              </div>
+            </div>
+          </div>
+          <div class="ai-inline-status hidden" id="exam-ai-scan-status"></div>
+        </div>
+
+        <div class="exam-ai-panel hidden" id="exam-ai-fallback-panel">
+          <div class="ai-fallback-intro">
+            <strong>Chế độ 0đ (không cần API Key):</strong> (1) Nhấn <em>Copy Prompt</em> → gửi kèm ảnh lên Gemini Web / ChatGPT → (2) Dán JSON kết quả vào ô dưới để điền điểm tự động.
+          </div>
+          <div class="ai-fallback-toolbar">
+            <button type="button" class="btn-ghost btn-sm" id="btn-exam-ai-copy-prompt">📋 Copy Prompt chuẩn (theo môn đang chọn)</button>
+            <button type="button" class="btn-ghost btn-sm" id="btn-exam-ai-clear-json">Xóa ô JSON</button>
+          </div>
+          <textarea id="exam-ai-json-input" class="ai-json-textarea" rows="4" placeholder='Dán JSON từ Gemini vào đây, VD: { "examName": "Đề thử AI", "subject": "toan", "p1WrongNums": [9, 12], "p2CorrectCounts": {"1":4,"2":3,"3":2,"4":4}, "p3WrongNums": [6] }'></textarea>
+          <div class="ai-fallback-apply-row">
+            <button type="button" class="btn-primary btn-sm" id="btn-exam-ai-apply-json">✓ Áp dụng JSON vào form điểm</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    topGrid.insertAdjacentHTML('beforebegin', barHtml);
+    refreshGeminiKeyBadges();
+  }
+
+  function setExamScanStatus(msg, type) {
+    const el = document.getElementById('exam-ai-scan-status');
+    if (!el) return;
+    if (!msg) {
+      el.classList.add('hidden');
+      el.textContent = '';
+      el.className = 'ai-inline-status hidden';
+      return;
+    }
+    el.textContent = msg;
+    el.className = `ai-inline-status is-${type || 'info'}`;
+  }
+
+  async function loadExamScanImageFile(file, autoScanIfKey) {
+    if (!file) return;
+    document.getElementById('exam-ai-drop-panel')?.classList.remove('hidden');
+    setExamScanStatus('Đang xử lý ảnh...', 'info');
+    try {
+      examScanImage = await compressImageFileToBase64(file, 1600, 0.85);
+      const wrap = document.getElementById('exam-ai-preview-wrap');
+      const imgEl = document.getElementById('exam-ai-preview-img');
+      const nameEl = document.getElementById('exam-ai-preview-name');
+      if (imgEl) imgEl.src = examScanImage.previewDataUrl;
+      if (nameEl) nameEl.textContent = `${examScanImage.name} (${examScanImage.width}×${examScanImage.height})`;
+      if (wrap) wrap.classList.remove('hidden');
+
+      const cfg = getGeminiConfig();
+      if (autoScanIfKey && cfg.apiKey) {
+        await runExamAiScan();
+      } else if (!cfg.apiKey) {
+        setExamScanStatus('Đã tải ảnh! Cài API Key để quét trực tiếp, hoặc nhấn "📋 Copy Prompt / Dán JSON" để dùng miễn phí qua Gemini Web.', 'info');
+      } else {
+        setExamScanStatus('Ảnh đã sẵn sàng. Nhấn "✨ Quét ảnh điền điểm" để bắt đầu.', 'info');
+      }
+    } catch (err) {
+      setExamScanStatus('✕ ' + (err?.message || 'Không đọc được ảnh.'), 'error');
+    }
+  }
+
+  function clearExamScanImage() {
+    examScanImage = null;
+    const wrap = document.getElementById('exam-ai-preview-wrap');
+    const imgEl = document.getElementById('exam-ai-preview-img');
+    const fileInp = document.getElementById('exam-ai-file-input');
+    if (wrap) wrap.classList.add('hidden');
+    if (imgEl) imgEl.removeAttribute('src');
+    if (fileInp) fileInp.value = '';
+    setExamScanStatus('', 'info');
+  }
+
+  async function runExamAiScan() {
+    if (!examScanImage || !examScanImage.base64) {
+      showToast('Hãy dán (Ctrl+V) hoặc chọn ảnh bảng điểm trước!');
+      return;
+    }
+    const btn = document.getElementById('btn-exam-ai-run-scan');
+    const subject = document.getElementById('exam-subject')?.value || 'toan';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Đang quét ảnh...';
+    }
+    setExamScanStatus('Đang gửi ảnh tới Gemini để đọc điểm & câu sai...', 'info');
+    try {
+      const prompt = buildExamScanPrompt(subject);
+      const parsed = await callGeminiJson({
+        prompt,
+        imageBase64: examScanImage.base64,
+        mimeType: examScanImage.mimeType
+      });
+      if (typeof window.applyScannedExamToModal === 'function') {
+        const ok = window.applyScannedExamToModal(parsed);
+        if (ok) {
+          setExamScanStatus('✓ Đã tự động điền điểm & câu sai! Hãy kiểm tra lại bằng mắt rồi bấm Lưu.', 'success');
+          showToast('Đã quét bảng điểm thành công! Hãy kiểm tra lại trước khi lưu.');
+        } else {
+          setExamScanStatus('✕ Không thể áp dụng dữ liệu AI trả về.', 'error');
+        }
+      }
+    } catch (err) {
+      setExamScanStatus('✕ ' + (err?.message || 'Lỗi khi quét ảnh.'), 'error');
+      if (err?.code === 'NO_KEY') {
+        document.getElementById('exam-ai-fallback-panel')?.classList.remove('hidden');
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '✨ Quét ảnh điền điểm';
+      }
+    }
+  }
+
+  function bindExamAiScanEvents() {
+    const bar = document.getElementById('exam-ai-scan-bar');
+    if (!bar || bar.dataset.boundAiScan) return;
+    bar.dataset.boundAiScan = '1';
+
+    document.getElementById('btn-exam-ai-settings')?.addEventListener('click', openGeminiSettingsModal);
+
+    document.getElementById('btn-exam-ai-toggle-drop')?.addEventListener('click', () => {
+      const drop = document.getElementById('exam-ai-drop-panel');
+      if (drop) drop.classList.toggle('hidden');
+    });
+
+    document.getElementById('btn-exam-ai-toggle-fallback')?.addEventListener('click', () => {
+      const fb = document.getElementById('exam-ai-fallback-panel');
+      if (fb) fb.classList.toggle('hidden');
+    });
+
+    const dropzone = document.getElementById('exam-ai-dropzone');
+    const fileInp = document.getElementById('exam-ai-file-input');
+    if (dropzone && fileInp) {
+      dropzone.addEventListener('click', () => fileInp.click());
+      dropzone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropzone.classList.add('dragover');
+      });
+      dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+      dropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropzone.classList.remove('dragover');
+        const file = Array.from(e.dataTransfer?.files || []).find((f) => f.type.startsWith('image/'));
+        if (file) loadExamScanImageFile(file, false);
+      });
+      fileInp.addEventListener('change', () => {
+        const file = fileInp.files?.[0];
+        if (file) loadExamScanImageFile(file, false);
+      });
+    }
+
+    document.getElementById('btn-exam-ai-run-scan')?.addEventListener('click', runExamAiScan);
+    document.getElementById('btn-exam-ai-clear-img')?.addEventListener('click', clearExamScanImage);
+
+    document.getElementById('btn-exam-ai-copy-prompt')?.addEventListener('click', async () => {
+      const sub = document.getElementById('exam-subject')?.value || 'toan';
+      const prompt = buildExamScanPrompt(sub);
+      const ok = await copyTextToClipboard(prompt);
+      showToast(ok ? 'Đã copy Prompt C1! Dán kèm ảnh bảng điểm vào Gemini Web rồi copy JSON dán lại.' : 'Không copy được tự động.');
+    });
+
+    document.getElementById('btn-exam-ai-clear-json')?.addEventListener('click', () => {
+      const ta = document.getElementById('exam-ai-json-input');
+      if (ta) {
+        ta.value = '';
+        ta.focus();
+      }
+    });
+
+    document.getElementById('btn-exam-ai-apply-json')?.addEventListener('click', () => {
+      const ta = document.getElementById('exam-ai-json-input');
+      const raw = ta?.value || '';
+      try {
+        const parsed = extractJsonFromText(raw);
+        if (typeof window.applyScannedExamToModal === 'function') {
+          const ok = window.applyScannedExamToModal(parsed);
+          if (ok) {
+            showToast('✓ Đã điền điểm & câu sai từ JSON! Hãy kiểm tra lại bằng mắt.');
+          } else {
+            showToast('Dữ liệu JSON không đúng định dạng bảng điểm.');
+          }
+        }
+      } catch (err) {
+        showToast('✕ ' + (err?.message || 'JSON không hợp lệ.'));
+      }
+    });
+  }
+
+  // ================= C2: AI SYLLABUS EXTRACTOR MODAL =================
+
+  let aiSyllabusImage = null;
+  let aiSyllabusPreview = []; // [{ id, selected, topic, note, subtopics: [{ id, selected, name, note }] }]
+  let aiSyllabusOnImported = null;
+
+  function normMasteryName(raw) {
+    return String(raw || '')
+      .toLowerCase()
+      .replace(/^[\s\-–—•*+📌👉]+/u, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function buildSyllabusPrompt(mode, subjectName, topicName) {
+    if (mode === 'subtopics') {
+      return [
+        `Bạn là trợ lý học tập THPT, đang tách danh sách các DẠNG TOÁN / DẠNG BÀI NHỎ thuộc chuyên đề "${topicName || 'hiện tại'}" (môn ${subjectName || 'hiện tại'}) từ ảnh chụp mục lục hoặc văn bản đề cương.`,
+        'CHỈ trả về DUY NHẤT 1 JSON array hợp lệ theo schema:',
+        '[',
+        '  {',
+        `    "topic": "${topicName || 'Chuyên đề'}",`,
+        '    "note": "",',
+        '    "subtopics": [',
+        '      { "name": "Dạng 1: Tên dạng toán nhỏ ngắn gọn, rõ ý", "note": "" },',
+        '      { "name": "Dạng 2: ...", "note": "" }',
+        '    ]',
+        '  }',
+        ']',
+        'Quy tắc: Giữ đúng tiếng Việt có dấu, loại bỏ số trang/ký tự rác, không trùng lặp.'
+      ].join('\n');
+    }
+    return [
+      `Bạn là trợ lý học tập THPT, đang tách mục lục sách / khóa học môn ${subjectName || 'hiện tại'} thành cây CHUYÊN ĐỀ và các DẠNG TOÁN NHỎ.`,
+      'CHỈ trả về DUY NHẤT 1 JSON array hợp lệ theo schema sau (không giải thích thêm):',
+      '[',
+      '  {',
+      '    "topic": "Tên chuyên đề / chương lớn",',
+      '    "note": "",',
+      '    "subtopics": [',
+      '      { "name": "Dạng 1: Tên dạng toán nhỏ", "note": "" },',
+      '      { "name": "Dạng 2: Tên dạng toán nhỏ", "note": "" }',
+      '    ]',
+      '  }',
+      ']',
+      'Quy tắc: Giữ đúng tiếng Việt có dấu, bỏ số trang và ký tự trang trí thừa, gộp các bài cùng chuyên đề vào chung 1 object.'
+    ].join('\n');
+  }
+
+  function normalizeSyllabusAiData(parsed, fallbackTopicName) {
+    const arr = Array.isArray(parsed)
+      ? parsed
+      : (Array.isArray(parsed?.topics) ? parsed.topics : (parsed && typeof parsed === 'object' ? [parsed] : []));
+    const out = [];
+
+    // Nếu AI trả về mảng chuỗi đơn ["Dạng 1", "Dạng 2"] hoặc mảng {name: "..."}
+    const looksLikeFlatSubtopics = arr.length > 0 && arr.every((item) => (
+      typeof item === 'string' ||
+      (item && typeof item === 'object' && typeof item.name === 'string' && !item.topic && !Array.isArray(item.subtopics))
+    ));
+
+    if (looksLikeFlatSubtopics) {
+      const subs = arr
+        .map((item) => {
+          const name = typeof item === 'string' ? item.trim() : String(item.name || '').trim();
+          const note = typeof item === 'object' && typeof item.note === 'string' ? item.note.trim() : '';
+          return name ? { id: uid(), selected: true, name, note } : null;
+        })
+        .filter(Boolean);
+      if (subs.length) {
+        out.push({
+          id: uid(),
+          selected: true,
+          topic: fallbackTopicName || 'Chuyên đề mới',
+          note: '',
+          subtopics: subs
+        });
+      }
+      return out;
+    }
+
+    arr.forEach((item) => {
+      if (!item || typeof item !== 'object') return;
+      const topicName = String(item.topic || item.name || item.title || fallbackTopicName || '').trim();
+      const topicNote = typeof item.note === 'string' ? item.note.trim() : '';
+      const rawSubs = Array.isArray(item.subtopics)
+        ? item.subtopics
+        : (Array.isArray(item.items) ? item.items : []);
+      const subs = rawSubs
+        .map((st) => {
+          if (typeof st === 'string') {
+            const name = st.trim();
+            return name ? { id: uid(), selected: true, name, note: '' } : null;
+          }
+          if (st && typeof st === 'object') {
+            const name = String(st.name || st.title || '').trim();
+            const note = typeof st.note === 'string' ? st.note.trim() : '';
+            return name ? { id: uid(), selected: true, name, note } : null;
+          }
+          return null;
+        })
+        .filter(Boolean);
+
+      if (topicName || subs.length) {
+        out.push({
+          id: uid(),
+          selected: true,
+          topic: topicName || fallbackTopicName || 'Chuyên đề mới',
+          note: topicNote,
+          subtopics: subs
+        });
+      }
+    });
+
+    return out;
+  }
+
+  function injectAiSyllabusModal() {
+    if (document.getElementById('modal-ai-syllabus')) return;
+
+    const html = `
+      <div class="modal-backdrop hidden" id="modal-ai-syllabus">
+        <div class="modal-box modal-xl">
+          <div class="modal-header">
+            <div>
+              <h2>✨ AI Tách mục lục Chuyên đề &amp; Dạng toán</h2>
+              <div class="smart-sched-subtitle">Dán ảnh chụp mục lục sách/khóa học hoặc dán đề cương văn bản — AI tách cây &amp; gộp thông minh không trùng lặp.</div>
+            </div>
+            <div class="ai-modal-head-right">
+              <button type="button" class="btn-ghost btn-sm" id="btn-ai-syl-settings">⚙ API Key</button>
+              <button type="button" class="btn-icon" data-close-modal="modal-ai-syllabus">✕</button>
+            </div>
+          </div>
+          <div class="modal-body">
+            <div class="ai-syl-config-grid">
+              <div class="form-group">
+                <label for="ai-syl-mode">Chế độ nhập</label>
+                <select id="ai-syl-mode">
+                  <option value="tree">Tách nhiều Chuyên đề + Dạng toán nhỏ</option>
+                  <option value="subtopics">Chỉ tách các Dạng toán nhỏ (vào 1 chuyên đề)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="ai-syl-subject">Môn học đích</label>
+                <select id="ai-syl-subject"></select>
+              </div>
+              <div class="form-group hidden" id="ai-syl-target-topic-wrap">
+                <label for="ai-syl-target-topic">Chuyên đề đích</label>
+                <select id="ai-syl-target-topic"></select>
+              </div>
+            </div>
+
+            <div class="ai-syl-input-grid">
+              <div class="ai-syl-img-col">
+                <label class="ai-section-lbl">Ảnh chụp mục lục (tùy chọn)</label>
+                <div class="ai-image-dropzone compact" id="ai-syl-dropzone">
+                  <div class="ai-drop-text"><strong>Ctrl+V dán ảnh</strong> hoặc <span class="dropzone-pick-link">chọn file</span></div>
+                  <div class="ai-drop-hint">Ảnh mục lục sách, khóa học, PDF...</div>
+                  <input type="file" id="ai-syl-file-input" accept="image/*" hidden />
+                </div>
+                <div class="ai-img-preview-row hidden" id="ai-syl-preview-wrap">
+                  <img id="ai-syl-preview-img" class="ai-img-thumb" alt="Ảnh mục lục" />
+                  <div class="ai-img-preview-meta">
+                    <div class="ai-img-preview-name" id="ai-syl-preview-name">Ảnh mục lục</div>
+                    <button type="button" class="btn-ghost btn-sm" id="btn-ai-syl-clear-img">✕ Xóa ảnh</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="ai-syl-text-col">
+                <label class="ai-section-lbl" for="ai-syl-text-input">Hoặc dán văn bản mục lục / đề cương</label>
+                <textarea id="ai-syl-text-input" class="smart-sched-textarea ai-syl-textarea" rows="4" placeholder="VD:&#10;Chương 1: Ứng dụng đạo hàm&#10;- Bài 1: Tính đơn điệu và cực trị&#10;- Bài 2: GTLN - GTNN..."></textarea>
+              </div>
+            </div>
+
+            <div class="ai-syl-action-bar">
+              <div class="ai-syl-action-left">
+                <button type="button" class="btn-primary btn-sm" id="btn-ai-syl-run">✨ Phân tích bằng Gemini</button>
+                <button type="button" class="btn-ghost btn-sm" id="btn-ai-syl-toggle-fallback">📋 Dùng Gemini Web (Copy Prompt → Dán JSON)</button>
+              </div>
+              <span class="ai-key-pill" data-gemini-status-badge>Chưa cài API Key · Dùng Copy Prompt 0đ</span>
+            </div>
+
+            <div class="ai-inline-status hidden" id="ai-syl-status"></div>
+
+            <div class="exam-ai-panel hidden" id="ai-syl-fallback-box">
+              <div class="ai-fallback-intro">
+                <strong>Chế độ 0đ:</strong> Copy Prompt → dán kèm ảnh/mục lục vào Gemini Web → dán JSON kết quả vào ô dưới để xem trước dạng cây.
+              </div>
+              <div class="ai-fallback-toolbar">
+                <button type="button" class="btn-ghost btn-sm" id="btn-ai-syl-copy-prompt">📋 Copy Prompt tách mục lục</button>
+                <button type="button" class="btn-ghost btn-sm" id="btn-ai-syl-clear-json">Xóa ô JSON</button>
+              </div>
+              <textarea id="ai-syl-json-input" class="ai-json-textarea" rows="4" placeholder='[{"topic":"Ứng dụng đạo hàm","subtopics":[{"name":"Dạng 1: Đơn điệu"},{"name":"Dạng 2: Cực trị"}]}]'></textarea>
+              <div class="ai-fallback-apply-row">
+                <button type="button" class="btn-primary btn-sm" id="btn-ai-syl-parse-json">✓ Xem trước cây từ JSON</button>
+              </div>
+            </div>
+
+            <div class="smart-sched-preview-head">
+              <div class="smart-sched-preview-title">
+                <strong>Xem trước &amp; Chỉnh sửa cây mục lục</strong>
+                <span class="smart-sched-count-pill" id="ai-syl-count-pill">0 chuyên đề · 0 dạng</span>
+              </div>
+              <button type="button" class="btn-ghost btn-sm hidden" id="btn-ai-syl-toggle-all">Bỏ chọn tất cả</button>
+            </div>
+
+            <div id="ai-syl-tree-preview" class="ai-syl-tree-preview"></div>
+
+            <div class="modal-footer smart-sched-footer">
+              <div class="smart-sched-footer-hint">Tự động gộp thông minh vào chuyên đề cùng tên, không tạo trùng dạng toán đã có.</div>
+              <div class="modal-footer-right">
+                <button type="button" class="btn-ghost" data-close-modal="modal-ai-syllabus">Hủy</button>
+                <button type="button" class="btn-primary" id="btn-ai-syl-import" disabled>✓ Nhập vào Bản đồ chuyên đề</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.body.insertAdjacentHTML('beforeend', html);
+    refreshGeminiKeyBadges();
+  }
+
+  function setAiSyllabusStatus(msg, type) {
+    const el = document.getElementById('ai-syl-status');
+    if (!el) return;
+    if (!msg) {
+      el.classList.add('hidden');
+      el.textContent = '';
+      el.className = 'ai-inline-status hidden';
+      return;
+    }
+    el.textContent = msg;
+    el.className = `ai-inline-status is-${type || 'info'}`;
+  }
+
+  function populateAiSyllabusSelects(preferredSubId, preferredTopicId) {
+    const subSel = document.getElementById('ai-syl-subject');
+    const topicSel = document.getElementById('ai-syl-target-topic');
+    if (!subSel || !topicSel || typeof state === 'undefined') return;
+
+    const subjects = Array.isArray(state.mastery) ? state.mastery : [];
+    subSel.innerHTML = subjects.map((s) => (
+      `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`
+    )).join('');
+
+    if (preferredSubId && subjects.some((s) => s.id === preferredSubId)) {
+      subSel.value = preferredSubId;
+    }
+
+    refreshAiSyllabusTopicSelect(preferredTopicId);
+  }
+
+  function refreshAiSyllabusTopicSelect(preferredTopicId) {
+    const subSel = document.getElementById('ai-syl-subject');
+    const topicSel = document.getElementById('ai-syl-target-topic');
+    const modeSel = document.getElementById('ai-syl-mode');
+    const topicWrap = document.getElementById('ai-syl-target-topic-wrap');
+    if (!subSel || !topicSel || typeof state === 'undefined') return;
+
+    const curSub = (state.mastery || []).find((s) => s.id === subSel.value) || (state.mastery || [])[0];
+    const topics = curSub && Array.isArray(curSub.topics) ? curSub.topics : [];
+    topicSel.innerHTML = topics.length
+      ? topics.map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)}</option>`).join('')
+      : '<option value="">(Môn này chưa có chuyên đề nào)</option>';
+
+    if (preferredTopicId && topics.some((t) => t.id === preferredTopicId)) {
+      topicSel.value = preferredTopicId;
+    }
+
+    if (topicWrap && modeSel) {
+      topicWrap.classList.toggle('hidden', modeSel.value !== 'subtopics');
+    }
+  }
+
+  function updateAiSyllabusSummary() {
+    const mode = document.getElementById('ai-syl-mode')?.value || 'tree';
+    let selectedTopics = 0;
+    let selectedSubs = 0;
+
+    aiSyllabusPreview.forEach((tp) => {
+      if (mode === 'tree') {
+        if (tp.selected) {
+          selectedTopics++;
+          selectedSubs += (tp.subtopics || []).filter((st) => st.selected).length;
+        }
+      } else {
+        selectedSubs += (tp.subtopics || []).filter((st) => st.selected).length;
+      }
+    });
+
+    const pill = document.getElementById('ai-syl-count-pill');
+    if (pill) {
+      pill.textContent = mode === 'tree'
+        ? `${selectedTopics} chuyên đề · ${selectedSubs} dạng`
+        : `${selectedSubs} dạng toán nhỏ`;
+    }
+
+    const totalSelectable = mode === 'tree'
+      ? aiSyllabusPreview.length
+      : aiSyllabusPreview.reduce((acc, tp) => acc + (tp.subtopics || []).length, 0);
+    const totalChecked = mode === 'tree' ? selectedTopics : selectedSubs;
+
+    const toggleAllBtn = document.getElementById('btn-ai-syl-toggle-all');
+    if (toggleAllBtn) {
+      toggleAllBtn.classList.toggle('hidden', totalSelectable === 0);
+      toggleAllBtn.textContent = totalChecked === totalSelectable ? 'Bỏ chọn tất cả' : 'Chọn tất cả';
+    }
+
+    const importBtn = document.getElementById('btn-ai-syl-import');
+    if (importBtn) {
+      const canImport = mode === 'tree' ? (selectedTopics > 0) : (selectedSubs > 0);
+      importBtn.disabled = !canImport;
+      importBtn.textContent = mode === 'tree'
+        ? `✓ Nhập ${selectedTopics} chuyên đề (${selectedSubs} dạng)`
+        : `✓ Nhập ${selectedSubs} dạng vào chuyên đề`;
+    }
+  }
+
+  function renderAiSyllabusPreview() {
+    const container = document.getElementById('ai-syl-tree-preview');
+    if (!container) return;
+
+    if (!aiSyllabusPreview.length) {
+      container.innerHTML = `
+        <div class="smart-sched-empty">
+          Dán ảnh chụp mục lục hoặc nội dung đề cương rồi nhấn <strong>✨ Phân tích bằng Gemini</strong> (hoặc dùng chế độ <strong>Copy Prompt → Dán JSON</strong>).
+        </div>
+      `;
+      updateAiSyllabusSummary();
+      return;
+    }
+
+    const mode = document.getElementById('ai-syl-mode')?.value || 'tree';
+    const subId = document.getElementById('ai-syl-subject')?.value;
+    const curSub = (state.mastery || []).find((s) => s.id === subId);
+    const existingTopicNorms = new Set((curSub?.topics || []).map((t) => normMasteryName(t.name)));
+
+    container.innerHTML = aiSyllabusPreview.map((tp, tIdx) => {
+      const isMerge = mode === 'tree' && existingTopicNorms.has(normMasteryName(tp.topic));
+      const subsHtml = (tp.subtopics || []).map((st, sIdx) => `
+        <div class="ai-syl-sub-row ${st.selected ? '' : 'is-unchecked'}">
+          <input type="checkbox" class="smart-sched-check ai-syl-sub-cb" data-tidx="${tIdx}" data-sidx="${sIdx}" ${st.selected ? 'checked' : ''} />
+          <input type="text" class="ai-syl-sub-name" data-tidx="${tIdx}" data-sidx="${sIdx}" value="${escapeHtml(st.name)}" placeholder="Tên dạng toán nhỏ..." />
+          <button type="button" class="btn-icon btn-xs btn-icon-danger ai-syl-sub-del" data-tidx="${tIdx}" data-sidx="${sIdx}" title="Xóa dạng này">✕</button>
+        </div>
+      `).join('');
+
+      return `
+        <div class="ai-syl-topic-card ${mode === 'tree' && !tp.selected ? 'is-unchecked' : ''}">
+          ${mode === 'tree' ? `
+            <div class="ai-syl-topic-head">
+              <input type="checkbox" class="smart-sched-check ai-syl-topic-cb" data-tidx="${tIdx}" ${tp.selected ? 'checked' : ''} />
+              <input type="text" class="ai-syl-topic-name" data-tidx="${tIdx}" value="${escapeHtml(tp.topic)}" placeholder="Tên chuyên đề..." />
+              <span class="ai-syl-badge ${isMerge ? 'is-merge' : 'is-new'}">${isMerge ? 'Gộp vào có sẵn' : 'Chuyên đề mới'}</span>
+              <button type="button" class="btn-icon btn-xs btn-icon-danger ai-syl-topic-del" data-tidx="${tIdx}" title="Xóa chuyên đề này">✕</button>
+            </div>
+          ` : ''}
+          <div class="ai-syl-sub-list">
+            ${subsHtml || '<div class="ai-syl-empty-subs">Chưa có dạng toán con nào.</div>'}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    updateAiSyllabusSummary();
+  }
+
+  async function loadAiSyllabusImageFile(file) {
+    if (!file) return;
+    setAiSyllabusStatus('Đang xử lý ảnh mục lục...', 'info');
+    try {
+      aiSyllabusImage = await compressImageFileToBase64(file, 1600, 0.85);
+      const wrap = document.getElementById('ai-syl-preview-wrap');
+      const imgEl = document.getElementById('ai-syl-preview-img');
+      const nameEl = document.getElementById('ai-syl-preview-name');
+      if (imgEl) imgEl.src = aiSyllabusImage.previewDataUrl;
+      if (nameEl) nameEl.textContent = `${aiSyllabusImage.name} (${aiSyllabusImage.width}×${aiSyllabusImage.height})`;
+      if (wrap) wrap.classList.remove('hidden');
+      setAiSyllabusStatus('Đã nạp ảnh mục lục. Nhấn "✨ Phân tích bằng Gemini" để tách cây.', 'info');
+    } catch (err) {
+      setAiSyllabusStatus('✕ ' + (err?.message || 'Không đọc được ảnh.'), 'error');
+    }
+  }
+
+  function clearAiSyllabusImage() {
+    aiSyllabusImage = null;
+    const wrap = document.getElementById('ai-syl-preview-wrap');
+    const imgEl = document.getElementById('ai-syl-preview-img');
+    const fileInp = document.getElementById('ai-syl-file-input');
+    if (wrap) wrap.classList.add('hidden');
+    if (imgEl) imgEl.removeAttribute('src');
+    if (fileInp) fileInp.value = '';
+  }
+
+  async function runAiSyllabusAnalyze() {
+    const textInput = (document.getElementById('ai-syl-text-input')?.value || '').trim();
+    if (!aiSyllabusImage && !textInput) {
+      showToast('Hãy dán ảnh mục lục hoặc nhập văn bản đề cương trước!');
+      return;
+    }
+
+    const mode = document.getElementById('ai-syl-mode')?.value || 'tree';
+    const subId = document.getElementById('ai-syl-subject')?.value;
+    const targetTopicId = document.getElementById('ai-syl-target-topic')?.value;
+    const curSub = (state.mastery || []).find((s) => s.id === subId);
+    const curTopic = curSub?.topics?.find((t) => t.id === targetTopicId);
+
+    const btn = document.getElementById('btn-ai-syl-run');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Đang phân tích...';
+    }
+    setAiSyllabusStatus('Đang gửi tới Gemini để tách cây Chuyên đề & Dạng toán...', 'info');
+
+    try {
+      let prompt = buildSyllabusPrompt(mode, curSub?.name || '', curTopic?.name || '');
+      if (textInput) {
+        prompt += `\n\nNội dung mục lục / đề cương:\n${textInput}`;
+      }
+      const parsed = await callGeminiJson({
+        prompt,
+        imageBase64: aiSyllabusImage?.base64 || '',
+        mimeType: aiSyllabusImage?.mimeType || 'image/jpeg'
+      });
+      aiSyllabusPreview = normalizeSyllabusAiData(parsed, curTopic?.name || '');
+      if (!aiSyllabusPreview.length) {
+        setAiSyllabusStatus('✕ Gemini không tách được chuyên đề/dạng toán nào từ nội dung trên.', 'error');
+      } else {
+        setAiSyllabusStatus('✓ Đã tách xong! Bạn có thể sửa tên hoặc bỏ tick trước khi bấm Nhập.', 'success');
+      }
+      renderAiSyllabusPreview();
+    } catch (err) {
+      setAiSyllabusStatus('✕ ' + (err?.message || 'Lỗi khi gọi Gemini.'), 'error');
+      if (err?.code === 'NO_KEY') {
+        document.getElementById('ai-syl-fallback-box')?.classList.remove('hidden');
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '✨ Phân tích bằng Gemini';
+      }
+    }
+  }
+
+  function applyAiSyllabusToMastery() {
+    if (typeof state === 'undefined' || !Array.isArray(state.mastery)) return;
+    const mode = document.getElementById('ai-syl-mode')?.value || 'tree';
+    const subId = document.getElementById('ai-syl-subject')?.value;
+    const curSub = state.mastery.find((s) => s.id === subId);
+    if (!curSub) {
+      showToast('Không tìm thấy môn học đích.');
+      return;
+    }
+    if (!Array.isArray(curSub.topics)) curSub.topics = [];
+
+    let addedTopics = 0;
+    let mergedTopics = 0;
+    let addedSubs = 0;
+    let skippedDups = 0;
+    const touchedTopicIds = [];
+
+    if (mode === 'subtopics') {
+      const targetTopicId = document.getElementById('ai-syl-target-topic')?.value;
+      const targetTp = curSub.topics.find((t) => t.id === targetTopicId);
+      if (!targetTp) {
+        showToast('Hãy chọn 1 chuyên đề đích (hoặc chuyển sang chế độ tách nhiều Chuyên đề).');
+        return;
+      }
+      if (!Array.isArray(targetTp.subtopics)) targetTp.subtopics = [];
+      const existingSubNorms = new Set(targetTp.subtopics.map((st) => normMasteryName(st.name)));
+
+      aiSyllabusPreview.forEach((tp) => {
+        (tp.subtopics || []).forEach((st) => {
+          if (!st.selected) return;
+          const cleanName = String(st.name || '').trim();
+          const norm = normMasteryName(cleanName);
+          if (!cleanName || !norm) return;
+          if (existingSubNorms.has(norm)) {
+            skippedDups++;
+            return;
+          }
+          existingSubNorms.add(norm);
+          targetTp.subtopics.push({
+            id: 'st_' + uid(),
+            name: cleanName,
+            level: 0,
+            note: String(st.note || '').trim(),
+            link: ''
+          });
+          addedSubs++;
+        });
+      });
+      if (addedSubs > 0) touchedTopicIds.push(targetTp.id);
+    } else {
+      // Mode 'tree': gộp thông minh chuyên đề trùng tên, tạo mới nếu chưa có
+      aiSyllabusPreview.forEach((tp) => {
+        if (!tp.selected) return;
+        const cleanTopicName = String(tp.topic || '').trim();
+        const topicNorm = normMasteryName(cleanTopicName);
+        if (!cleanTopicName || !topicNorm) return;
+
+        let targetTp = curSub.topics.find((existing) => normMasteryName(existing.name) === topicNorm);
+        if (targetTp) {
+          if (!Array.isArray(targetTp.subtopics)) targetTp.subtopics = [];
+          const existingSubNorms = new Set(targetTp.subtopics.map((st) => normMasteryName(st.name)));
+          let addedHere = 0;
+          (tp.subtopics || []).forEach((st) => {
+            if (!st.selected) return;
+            const cleanSub = String(st.name || '').trim();
+            const subNorm = normMasteryName(cleanSub);
+            if (!cleanSub || !subNorm) return;
+            if (existingSubNorms.has(subNorm)) {
+              skippedDups++;
+              return;
+            }
+            existingSubNorms.add(subNorm);
+            targetTp.subtopics.push({
+              id: 'st_' + uid(),
+              name: cleanSub,
+              level: 0,
+              note: String(st.note || '').trim(),
+              link: ''
+            });
+            addedSubs++;
+            addedHere++;
+          });
+          if (addedHere > 0) {
+            mergedTopics++;
+            touchedTopicIds.push(targetTp.id);
+          } else {
+            skippedDups++;
+          }
+        } else {
+          const newSubs = [];
+          const seenSubNorms = new Set();
+          (tp.subtopics || []).forEach((st) => {
+            if (!st.selected) return;
+            const cleanSub = String(st.name || '').trim();
+            const subNorm = normMasteryName(cleanSub);
+            if (!cleanSub || !subNorm) return;
+            if (seenSubNorms.has(subNorm)) {
+              skippedDups++;
+              return;
+            }
+            seenSubNorms.add(subNorm);
+            newSubs.push({
+              id: 'st_' + uid(),
+              name: cleanSub,
+              level: 0,
+              note: String(st.note || '').trim(),
+              link: ''
+            });
+            addedSubs++;
+          });
+          const newTopic = {
+            id: 'tp_' + uid(),
+            name: cleanTopicName,
+            level: 0,
+            note: String(tp.note || '').trim(),
+            subtopics: newSubs
+          };
+          curSub.topics.push(newTopic);
+          addedTopics++;
+          touchedTopicIds.push(newTopic.id);
+        }
+      });
+    }
+
+    if (addedTopics === 0 && mergedTopics === 0 && addedSubs === 0) {
+      showToast('Tất cả chuyên đề & dạng toán đã tồn tại — không có mục mới nào được thêm.');
+      return;
+    }
+
+    saveState();
+    window.dispatchEvent(new CustomEvent('studyos:synced'));
+    if (typeof aiSyllabusOnImported === 'function') {
+      aiSyllabusOnImported({ subjectId: curSub.id, touchedTopicIds });
+    }
+    document.getElementById('modal-ai-syllabus')?.classList.add('hidden');
+
+    const parts = [];
+    if (addedTopics > 0) parts.push(`${addedTopics} chuyên đề mới`);
+    if (mergedTopics > 0) parts.push(`gộp vào ${mergedTopics} chuyên đề có sẵn`);
+    if (addedSubs > 0) parts.push(`${addedSubs} dạng toán nhỏ`);
+    const dupText = skippedDups > 0 ? ` (bỏ qua ${skippedDups} mục trùng)` : '';
+    showToast(`✓ Đã nhập ${parts.join(', ')}${dupText}!`);
+  }
+
+  function openAiSyllabusModal(opts) {
+    injectAiSyllabusModal();
+    bindAiSyllabusEvents();
+    const modal = document.getElementById('modal-ai-syllabus');
+    if (!modal) return;
+
+    const options = opts || {};
+    aiSyllabusOnImported = typeof options.onImported === 'function' ? options.onImported : null;
+    aiSyllabusPreview = [];
+    clearAiSyllabusImage();
+
+    const modeSel = document.getElementById('ai-syl-mode');
+    if (modeSel) {
+      modeSel.value = options.targetTopicId ? 'subtopics' : 'tree';
+    }
+    populateAiSyllabusSelects(options.subjectId || '', options.targetTopicId || '');
+
+    const textInp = document.getElementById('ai-syl-text-input');
+    const jsonInp = document.getElementById('ai-syl-json-input');
+    if (textInp) textInp.value = '';
+    if (jsonInp) jsonInp.value = '';
+    setAiSyllabusStatus('', 'info');
+    refreshGeminiKeyBadges();
+    renderAiSyllabusPreview();
+
+    modal.classList.remove('hidden');
+  }
+
+  function bindAiSyllabusEvents() {
+    const modal = document.getElementById('modal-ai-syllabus');
+    if (!modal || modal.dataset.boundAiSyl) return;
+    modal.dataset.boundAiSyl = '1';
+
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal || e.target.closest('[data-close-modal="modal-ai-syllabus"]')) {
+        modal.classList.add('hidden');
+      }
+    });
+
+    document.getElementById('btn-ai-syl-settings')?.addEventListener('click', openGeminiSettingsModal);
+
+    document.getElementById('ai-syl-mode')?.addEventListener('change', () => {
+      refreshAiSyllabusTopicSelect();
+      renderAiSyllabusPreview();
+    });
+
+    document.getElementById('ai-syl-subject')?.addEventListener('change', () => {
+      refreshAiSyllabusTopicSelect();
+      renderAiSyllabusPreview();
+    });
+
+    const dropzone = document.getElementById('ai-syl-dropzone');
+    const fileInp = document.getElementById('ai-syl-file-input');
+    if (dropzone && fileInp) {
+      dropzone.addEventListener('click', () => fileInp.click());
+      dropzone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropzone.classList.add('dragover');
+      });
+      dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+      dropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropzone.classList.remove('dragover');
+        const file = Array.from(e.dataTransfer?.files || []).find((f) => f.type.startsWith('image/'));
+        if (file) loadAiSyllabusImageFile(file);
+      });
+      fileInp.addEventListener('change', () => {
+        const file = fileInp.files?.[0];
+        if (file) loadAiSyllabusImageFile(file);
+      });
+    }
+
+    document.getElementById('btn-ai-syl-clear-img')?.addEventListener('click', clearAiSyllabusImage);
+    document.getElementById('btn-ai-syl-run')?.addEventListener('click', runAiSyllabusAnalyze);
+
+    document.getElementById('btn-ai-syl-toggle-fallback')?.addEventListener('click', () => {
+      document.getElementById('ai-syl-fallback-box')?.classList.toggle('hidden');
+    });
+
+    document.getElementById('btn-ai-syl-copy-prompt')?.addEventListener('click', async () => {
+      const mode = document.getElementById('ai-syl-mode')?.value || 'tree';
+      const subId = document.getElementById('ai-syl-subject')?.value;
+      const targetTopicId = document.getElementById('ai-syl-target-topic')?.value;
+      const curSub = (state.mastery || []).find((s) => s.id === subId);
+      const curTopic = curSub?.topics?.find((t) => t.id === targetTopicId);
+      const prompt = buildSyllabusPrompt(mode, curSub?.name || '', curTopic?.name || '');
+      const ok = await copyTextToClipboard(prompt);
+      showToast(ok ? 'Đã copy Prompt C2! Dán kèm ảnh/mục lục vào Gemini Web rồi dán JSON lại.' : 'Không copy được tự động.');
+    });
+
+    document.getElementById('btn-ai-syl-clear-json')?.addEventListener('click', () => {
+      const ta = document.getElementById('ai-syl-json-input');
+      if (ta) {
+        ta.value = '';
+        ta.focus();
+      }
+    });
+
+    document.getElementById('btn-ai-syl-parse-json')?.addEventListener('click', () => {
+      const raw = document.getElementById('ai-syl-json-input')?.value || '';
+      const subId = document.getElementById('ai-syl-subject')?.value;
+      const targetTopicId = document.getElementById('ai-syl-target-topic')?.value;
+      const curSub = (state.mastery || []).find((s) => s.id === subId);
+      const curTopic = curSub?.topics?.find((t) => t.id === targetTopicId);
+
+      try {
+        const parsed = extractJsonFromText(raw);
+        aiSyllabusPreview = normalizeSyllabusAiData(parsed, curTopic?.name || '');
+        if (!aiSyllabusPreview.length) {
+          setAiSyllabusStatus('✕ JSON hợp lệ nhưng không có chuyên đề/dạng toán nào.', 'error');
+        } else {
+          setAiSyllabusStatus('✓ Đã đọc xong cây mục lục từ JSON! Kiểm tra rồi bấm Nhập.', 'success');
+        }
+        renderAiSyllabusPreview();
+      } catch (err) {
+        setAiSyllabusStatus('✕ ' + (err?.message || 'JSON không hợp lệ.'), 'error');
+      }
+    });
+
+    document.getElementById('btn-ai-syl-toggle-all')?.addEventListener('click', () => {
+      const mode = document.getElementById('ai-syl-mode')?.value || 'tree';
+      if (mode === 'tree') {
+        const allChecked = aiSyllabusPreview.length > 0 && aiSyllabusPreview.every((tp) => tp.selected);
+        aiSyllabusPreview.forEach((tp) => {
+          tp.selected = !allChecked;
+          (tp.subtopics || []).forEach((st) => { st.selected = !allChecked; });
+        });
+      } else {
+        const allSubs = aiSyllabusPreview.flatMap((tp) => tp.subtopics || []);
+        const allChecked = allSubs.length > 0 && allSubs.every((st) => st.selected);
+        allSubs.forEach((st) => { st.selected = !allChecked; });
+      }
+      renderAiSyllabusPreview();
+    });
+
+    document.getElementById('btn-ai-syl-import')?.addEventListener('click', applyAiSyllabusToMastery);
+
+    const previewEl = document.getElementById('ai-syl-tree-preview');
+    if (previewEl) {
+      previewEl.addEventListener('change', (e) => {
+        const tIdx = parseInt(e.target.dataset.tidx, 10);
+        if (isNaN(tIdx) || !aiSyllabusPreview[tIdx]) return;
+
+        if (e.target.classList.contains('ai-syl-topic-cb')) {
+          aiSyllabusPreview[tIdx].selected = e.target.checked;
+          e.target.closest('.ai-syl-topic-card')?.classList.toggle('is-unchecked', !e.target.checked);
+          updateAiSyllabusSummary();
+        } else if (e.target.classList.contains('ai-syl-sub-cb')) {
+          const sIdx = parseInt(e.target.dataset.sidx, 10);
+          const st = aiSyllabusPreview[tIdx].subtopics?.[sIdx];
+          if (st) {
+            st.selected = e.target.checked;
+            e.target.closest('.ai-syl-sub-row')?.classList.toggle('is-unchecked', !st.selected);
+            updateAiSyllabusSummary();
+          }
+        }
+      });
+
+      previewEl.addEventListener('input', (e) => {
+        const tIdx = parseInt(e.target.dataset.tidx, 10);
+        if (isNaN(tIdx) || !aiSyllabusPreview[tIdx]) return;
+        if (e.target.classList.contains('ai-syl-topic-name')) {
+          aiSyllabusPreview[tIdx].topic = e.target.value;
+        } else if (e.target.classList.contains('ai-syl-sub-name')) {
+          const sIdx = parseInt(e.target.dataset.sidx, 10);
+          const st = aiSyllabusPreview[tIdx].subtopics?.[sIdx];
+          if (st) st.name = e.target.value;
+        }
+      });
+
+      previewEl.addEventListener('click', (e) => {
+        const delTopic = e.target.closest('.ai-syl-topic-del');
+        if (delTopic) {
+          const tIdx = parseInt(delTopic.dataset.tidx, 10);
+          if (!isNaN(tIdx) && aiSyllabusPreview[tIdx]) {
+            aiSyllabusPreview.splice(tIdx, 1);
+            renderAiSyllabusPreview();
+          }
+          return;
+        }
+        const delSub = e.target.closest('.ai-syl-sub-del');
+        if (delSub) {
+          const tIdx = parseInt(delSub.dataset.tidx, 10);
+          const sIdx = parseInt(delSub.dataset.sidx, 10);
+          if (!isNaN(tIdx) && !isNaN(sIdx) && aiSyllabusPreview[tIdx]?.subtopics?.[sIdx]) {
+            aiSyllabusPreview[tIdx].subtopics.splice(sIdx, 1);
+            renderAiSyllabusPreview();
+          }
+        }
+      });
+    }
+  }
+
+  // ================= A3 BONUS: GEMINI HELPER IN SMART SCHEDULE =================
+
+  function buildSmartScheduleAiPrompt(rawText) {
+    const weekStart = getSelectedWeekStart();
+    const weekStartISO = formatDateISO(weekStart);
+    const weekEndISO = formatDateISO(addDays(weekStart, 6));
+    const defaultSubject = document.getElementById('smart-sched-default-subject')?.value || 'toan';
+    const defaultDuration = parseInt(document.getElementById('smart-sched-default-duration')?.value || '90', 10);
+
+    return [
+      'Bạn là trợ lý tách lịch học / lịch livestream tiếng Việt thành danh sách sự kiện JSON chuẩn.',
+      `Tuần tham chiếu khi văn bản chỉ ghi Thứ 2..Chủ nhật: từ ${weekStartISO} (Thứ 2) đến ${weekEndISO} (Chủ nhật).`,
+      `Môn mặc định nếu không rõ: "${defaultSubject}". Thời lượng mặc định nếu chỉ có giờ bắt đầu: ${defaultDuration} phút.`,
+      'CHỈ trả về DUY NHẤT 1 JSON array hợp lệ theo schema:',
+      '[',
+      '  {',
+      '    "date": "YYYY-MM-DD",',
+      '    "start": "20:00",',
+      '    "end": "21:30",',
+      '    "subject": "hsg|toan|ly|hoa|other",',
+      '    "title": "Tên buổi học ngắn gọn",',
+      '    "links": ["https://..."]',
+      '  }',
+      ']',
+      rawText ? `\nNội dung lịch cần tách:\n${rawText}` : ''
+    ].join('\n');
+  }
+
+  function applyAiScheduleJsonToPreview(parsed) {
+    const arr = Array.isArray(parsed)
+      ? parsed
+      : (Array.isArray(parsed?.items) ? parsed.items : []);
+    const defaultDuration = parseInt(document.getElementById('smart-sched-default-duration')?.value || '90', 10);
+    const defaultSubject = document.getElementById('smart-sched-default-subject')?.value || 'toan';
+    const converted = [];
+
+    arr.forEach((it) => {
+      if (!it || typeof it !== 'object') return;
+      const dateStr = typeof it.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(it.date.trim())
+        ? it.date.trim()
+        : formatDateISO(new Date());
+      let startMin = parseFlexibleTime(String(it.start || ''));
+      if (startMin === null) startMin = 20 * 60;
+      let endMin = parseFlexibleTime(String(it.end || ''));
+      if (endMin === null || endMin <= startMin) {
+        endMin = Math.min(END_MIN, startMin + defaultDuration);
+      }
+      startMin = Math.max(START_MIN, Math.min(END_MIN - 15, startMin));
+      endMin = Math.max(startMin + 15, Math.min(END_MIN, endMin));
+
+      const subject = SUBJECTS[it.subject] ? it.subject : defaultSubject;
+      const title = String(it.title || '').trim() || 'Buổi học livestream';
+      const rawLinks = Array.isArray(it.links) ? it.links : [];
+      const lessonLinks = rawLinks
+        .map((u) => {
+          const url = typeof u === 'string' ? u.trim() : (typeof u?.url === 'string' ? u.url.trim() : '');
+          const norm = typeof normalizeUrl === 'function' ? normalizeUrl(url) : url;
+          if (!norm) return null;
+          return {
+            id: uid(),
+            title: (typeof u === 'object' && u?.title) ? String(u.title) : labelForUrl(norm),
+            url: norm
+          };
+        })
+        .filter(Boolean);
+
+      converted.push({
+        id: uid(),
+        selected: true,
+        date: dateStr,
+        startMin,
+        endMin,
+        subject,
+        title,
+        lessonLinks
+      });
+    });
+
+    if (!converted.length) {
+      throw new Error('Không tìm thấy buổi học nào hợp lệ trong JSON.');
+    }
+
+    parsedItems = converted;
+    renderPreviewList();
+    showToast(`✨ AI đã tách ${converted.length} buổi học vào bảng xem trước!`);
+  }
+
+  function initSmartScheduleAiSlot() {
+    const slot = document.getElementById('smart-schedule-ai-slot');
+    if (!slot || slot.dataset.boundAiSlot) return;
+    slot.dataset.boundAiSlot = '1';
+
+    slot.innerHTML = `
+      <div class="smart-sched-ai-bar">
+        <div class="smart-sched-ai-actions">
+          <button type="button" class="btn-ghost btn-sm accent-outline" id="btn-smart-sched-ai-run">✨ Nhờ Gemini tách (nếu khó đọc)</button>
+          <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-ai-fallback">📋 Copy Prompt / Dán JSON</button>
+          <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-ai-key">⚙ API Key</button>
+        </div>
+        <div class="exam-ai-panel hidden" id="smart-sched-ai-fallback-box">
+          <div class="ai-fallback-toolbar">
+            <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-copy-prompt">📋 Copy Prompt tách lịch</button>
+            <button type="button" class="btn-primary btn-sm" id="btn-smart-sched-apply-json">✓ Đổ JSON vào xem trước</button>
+          </div>
+          <textarea id="smart-sched-ai-json-input" class="ai-json-textarea" rows="3" placeholder='[{"date":"2026-12-08","start":"20:00","end":"21:30","subject":"toan","title":"Live Toán","links":[]}]'></textarea>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('btn-smart-sched-ai-key')?.addEventListener('click', openGeminiSettingsModal);
+
+    document.getElementById('btn-smart-sched-ai-fallback')?.addEventListener('click', () => {
+      document.getElementById('smart-sched-ai-fallback-box')?.classList.toggle('hidden');
+    });
+
+    document.getElementById('btn-smart-sched-copy-prompt')?.addEventListener('click', async () => {
+      const raw = document.getElementById('smart-schedule-input')?.value || '';
+      const ok = await copyTextToClipboard(buildSmartScheduleAiPrompt(raw));
+      showToast(ok ? 'Đã copy Prompt tách lịch! Dán vào Gemini Web rồi copy JSON dán lại.' : 'Không copy được tự động.');
+    });
+
+    document.getElementById('btn-smart-sched-apply-json')?.addEventListener('click', () => {
+      const rawJson = document.getElementById('smart-sched-ai-json-input')?.value || '';
+      try {
+        const parsed = extractJsonFromText(rawJson);
+        applyAiScheduleJsonToPreview(parsed);
+      } catch (err) {
+        showToast('✕ ' + (err?.message || 'JSON không hợp lệ.'));
+      }
+    });
+
+    document.getElementById('btn-smart-sched-ai-run')?.addEventListener('click', async () => {
+      const raw = (document.getElementById('smart-schedule-input')?.value || '').trim();
+      if (!raw) {
+        showToast('Hãy dán nội dung lịch học vào ô trên trước!');
+        return;
+      }
+      const btn = document.getElementById('btn-smart-sched-ai-run');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Đang nhờ Gemini tách...';
+      }
+      try {
+        const parsed = await callGeminiJson({ prompt: buildSmartScheduleAiPrompt(raw) });
+        applyAiScheduleJsonToPreview(parsed);
+      } catch (err) {
+        showToast('✕ ' + (err?.message || 'Lỗi khi nhờ Gemini tách lịch.'));
+        if (err?.code === 'NO_KEY') {
+          document.getElementById('smart-sched-ai-fallback-box')?.classList.remove('hidden');
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '✨ Nhờ Gemini tách (nếu khó đọc)';
+        }
+      }
+    });
+  }
+
+  // ================= GLOBAL CTRL+V IMAGE PASTE HANDLER =================
+
+  function bindGlobalImagePaste() {
+    if (document.body.dataset.boundStudyosAiPaste) return;
+    document.body.dataset.boundStudyosAiPaste = '1';
+
+    document.addEventListener('paste', (e) => {
+      const items = e.clipboardData?.items;
+      if (!items || !items.length) return;
+
+      let imageFile = null;
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type && items[i].type.startsWith('image/')) {
+          imageFile = items[i].getAsFile();
+          if (imageFile) break;
+        }
+      }
+      // Không có ảnh trong clipboard -> tuyệt đối không chặn Ctrl+V text bình thường!
+      if (!imageFile) return;
+
+      const geminiSettingsOpen = !document.getElementById('modal-gemini-settings')?.classList.contains('hidden');
+      if (geminiSettingsOpen) return;
+
+      const syllabusOpen = !document.getElementById('modal-ai-syllabus')?.classList.contains('hidden');
+      if (syllabusOpen) {
+        e.preventDefault();
+        loadAiSyllabusImageFile(imageFile);
+        return;
+      }
+
+      const examModalOpen = !document.getElementById('modal-exam')?.classList.contains('hidden');
+      if (examModalOpen) {
+        e.preventDefault();
+        loadExamScanImageFile(imageFile, true);
+      }
+    });
+  }
+
   function initAutomation() {
     injectSmartScheduleModal();
     bindSmartScheduleEvents();
+    injectGeminiSettingsModal();
+    bindGeminiSettingsEvents();
+    injectExamAiScanBar();
+    bindExamAiScanEvents();
+    injectAiSyllabusModal();
+    bindAiSyllabusEvents();
+    initSmartScheduleAiSlot();
+    bindGlobalImagePaste();
+    refreshGeminiKeyBadges();
   }
 
   window.StudyOSAuto = {
     getBusyIntervalsForDate,
     findConflicts,
     parseVietnameseScheduleText,
-    openSmartScheduleModal
+    openSmartScheduleModal,
+    getGeminiConfig,
+    saveGeminiConfig,
+    extractJsonFromText,
+    openGeminiSettingsModal,
+    openAiSyllabusModal
   };
 
   if (document.readyState === 'loading') {

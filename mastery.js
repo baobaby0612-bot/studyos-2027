@@ -543,6 +543,7 @@
             <h1>Bản đồ làm chủ chuyên đề</h1>
           </div>
           <div class="header-right">
+            <button type="button" class="btn-ghost btn-sm" id="btn-mastery-ai-syllabus">✨ AI Tách mục lục</button>
             <button type="button" class="btn-ghost btn-sm accent-outline" id="btn-mastery-auto-schedule">⚡ Xếp lịch ôn dạng yếu</button>
             <button type="button" class="btn-ghost btn-sm" id="btn-mastery-add-sub">+ Thêm môn</button>
           </div>
@@ -1444,6 +1445,7 @@
               <div class="mastery-sub-add-btns">
                 <button type="submit" class="btn-primary btn-sm">+ Thêm dạng</button>
                 <button type="button" class="btn-ghost btn-sm ${isBulkOpen ? 'active-toggle' : ''}" data-ms-toggle-bulk="${t.id}">📋 Dán nhiều dạng</button>
+                <button type="button" class="btn-ghost btn-sm" data-ms-ai-syllabus="${t.id}" title="Dùng AI tách các dạng toán nhỏ từ ảnh chụp hoặc văn bản">✨ Tách từ ảnh/text</button>
               </div>
             </form>
             ${bulkBoxHtml}
@@ -2166,6 +2168,26 @@
         return;
       }
 
+      const aiSubBtn = e.target.closest('[data-ms-ai-syllabus]');
+      if (aiSubBtn) {
+        const tid = aiSubBtn.dataset.msAiSyllabus;
+        if (window.StudyOSAuto && typeof window.StudyOSAuto.openAiSyllabusModal === 'function') {
+          window.StudyOSAuto.openAiSyllabusModal({
+            subjectId: curSub.id,
+            targetTopicId: tid,
+            onImported: (info) => {
+              if (info?.subjectId) activeMasterySubId = info.subjectId;
+              (info?.touchedTopicIds || [tid]).forEach(id => expandedTopicIds.add(id));
+              ensureMasteryState();
+              renderMastery();
+            }
+          });
+        } else {
+          showToast('Trợ lý AI chưa sẵn sàng, hãy tải lại trang.');
+        }
+        return;
+      }
+
       const bulkImport = e.target.closest('[data-ms-bulk-import]');
       if (bulkImport) {
         const tid = bulkImport.dataset.msBulkImport;
@@ -2411,6 +2433,25 @@
         parts.push(val);
         inp.value = parts.join(', ');
         renderExamTopicSuggestions();
+      }
+    });
+
+    // Modal AI Tách mục lục Chuyên đề & Dạng toán (Phase 6 - C2)
+    document.getElementById('btn-mastery-ai-syllabus')?.addEventListener('click', () => {
+      ensureMasteryState();
+      if (window.StudyOSAuto && typeof window.StudyOSAuto.openAiSyllabusModal === 'function') {
+        window.StudyOSAuto.openAiSyllabusModal({
+          subjectId: activeMasterySubId,
+          targetTopicId: '',
+          onImported: (info) => {
+            if (info?.subjectId) activeMasterySubId = info.subjectId;
+            (info?.touchedTopicIds || []).forEach(id => expandedTopicIds.add(id));
+            ensureMasteryState();
+            renderMastery();
+          }
+        });
+      } else {
+        showToast('Trợ lý AI chưa sẵn sàng, hãy tải lại trang.');
       }
     });
 
