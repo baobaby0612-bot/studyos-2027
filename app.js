@@ -758,6 +758,18 @@ function switchTab(tabName) {
   if (tabName === 'analytics') renderAnalytics();
 }
 
+function jumpCalendarToDate(isoDate) {
+  if (!isoDate) return;
+  const parsed = parseDateISO(isoDate);
+  if (!parsed || isNaN(parsed.getTime())) return;
+  currentWeekStart = getMonday(parsed);
+  if (typeof window.switchTab === 'function') {
+    window.switchTab('calendar');
+  } else {
+    switchTab('calendar');
+  }
+}
+
 // ================= TAB 1: CALENDAR =================
 function renderTimeLabels() {
   const wrap = document.getElementById('cal-time-labels');

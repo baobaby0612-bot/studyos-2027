@@ -728,4 +728,70 @@
   .mastery-bulk-actions {
     flex-wrap: wrap;
   }
+
+  /* Smart Paste lịch học nhanh (Phase 3) */
+  .smart-sched-config {
+    grid-template-columns: 1fr !important;
+    gap: 8px;
+  }
+  .smart-sched-preview {
+    max-height: 260px;
+  }
+  .smart-sched-row {
+    padding: 9px;
+    gap: 7px;
+  }
+  .smart-sched-row-fields {
+    grid-template-columns: 1fr 1fr !important;
+    gap: 6px;
+    padding-left: 0 !important;
+  }
+  .smart-sched-row-fields .smart-sched-subject {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+  .smart-sched-date {
+    width: 100%;
+    font-size: 12px;
+    padding: 4px 6px;
+  }
+  .smart-sched-time-pair {
+    width: 100%;
+    justify-content: space-between;
+    gap: 3px;
+  }
+  .smart-sched-time {
+    flex: 1;
+    width: 0 !important;
+    min-width: 0;
+    font-size: 12px;
+    padding: 4px 3px;
+  }
+  .smart-sched-row-meta {
+    padding-left: 0 !important;
+  }
+  .smart-sched-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .smart-sched-footer .modal-footer-right {
+    width: 100%;
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .smart-sched-footer .modal-footer-right > button {
+    white-space: normal;
+    line-height: 1.25;
+    text-align: center;
+  }
+  .smart-sched-footer .modal-footer-right > .btn-ghost {
+    flex: 0 0 auto;
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .smart-sched-footer .modal-footer-right > .btn-primary {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
 }
