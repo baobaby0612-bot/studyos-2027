@@ -712,4 +712,20 @@
     text-align: center;
     justify-content: center;
   }
+
+  /* Bản đồ chuyên đề đa tầng (Phase 2) */
+  .mastery-topic-card,
+  .mastery-subtopics-panel,
+  .mastery-subtopics-panel * {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .mastery-sub-add-form input {
+    width: 100%;
+    font-size: 12.5px;
+  }
+  .mastery-bulk-actions {
+    flex-wrap: wrap;
+  }
 }
