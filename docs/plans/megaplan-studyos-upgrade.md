@@ -14,7 +14,7 @@ Tài liệu tổng hợp kế hoạch nâng cấp toàn diện cho hệ sinh th�
 - [x] **Phase 2**: Bản đồ Chuyên đề đa tầng — Dạng toán nhỏ & Chỉnh sửa toàn diện *(Phần 2)* → [phase-2-mastery-subtopics.md](./phase-2-mastery-subtopics.md)
 - [x] **Phase 3**: Smart Paste lịch livestream Group FB → Tự xếp Lịch tuần *(A3)* → [phase-3-smart-paste-schedule.md](./phase-3-smart-paste-schedule.md)
 - [x] **Phase 4**: Liên kết tự động Luyện đề ↔ Chuyên đề ↔ Xếp lịch khe trống *(A5)* → [phase-4-exam-mastery-calendar-link.md](./phase-4-exam-mastery-calendar-link.md)
-- [ ] **Phase 5**: Đồng bộ 2 chiều với Ngân hàng đề HSG Toán *(B1 — Sửa cả 2 Repo)* → [phase-5-hsg-cross-app-sync.md](./phase-5-hsg-cross-app-sync.md)
+- [x] **Phase 5**: Đồng bộ 2 chiều với Ngân hàng đề HSG Toán *(B1 — Sửa cả 2 Repo)* → [phase-5-hsg-cross-app-sync.md](./phase-5-hsg-cross-app-sync.md)
 - [ ] **Phase 6**: Trợ lý AI Gemini — Quét ảnh bảng điểm & Tách mục lục *(C1 + C2)* → [phase-6-ai-gemini-ocr-syllabus.md](./phase-6-ai-gemini-ocr-syllabus.md)
 
 ---

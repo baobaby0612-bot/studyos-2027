@@ -249,12 +249,14 @@ async function startCloudSync() {
   setSyncStatus('↻ Đang kết nối...', 'syncing');
 
   try {
-    const [calSnap, examSnap, pomoSnap, masterySnap, resSnap] = await Promise.all([
+    const [calSnap, examSnap, pomoSnap, masterySnap, resSnap, hsgProgSnap, hsgInboxSnap] = await Promise.all([
       getDoc(getUserDocRef('calendar')),
       getDoc(getUserDocRef('exams')),
       getDoc(getUserDocRef('pomodoro')),
       getDoc(getUserDocRef('mastery')),
-      getDoc(getUserDocRef('resources'))
+      getDoc(getUserDocRef('resources')),
+      getDoc(getUserDocRef('hsg_progress')),
+      getDoc(getUserDocRef('hsg_exam_inbox'))
     ]);
 
     const hasCloudData = calSnap.exists() || examSnap.exists() || pomoSnap.exists() || masterySnap.exists() || resSnap.exists();
@@ -279,6 +281,13 @@ async function startCloudSync() {
       }
     }
 
+    if (hsgProgSnap.exists()) {
+      applyRemoteHsgProgress(hsgProgSnap.data());
+    }
+    if (hsgInboxSnap.exists()) {
+      processHsgExamInbox(hsgInboxSnap.data());
+    }
+
     const listenDoc = (name, applyFn) => onSnapshot(getUserDocRef(name), (snap) => {
       if (!snap.exists()) return;
       const data = snap.data();
@@ -291,12 +300,24 @@ async function startCloudSync() {
       setSyncStatus('● Đã đồng bộ', 'ok');
     });
 
+    const unsubHsgProg = onSnapshot(getUserDocRef('hsg_progress'), (snap) => {
+      if (!snap.exists()) return;
+      applyRemoteHsgProgress(snap.data());
+    });
+
+    const unsubHsgInbox = onSnapshot(getUserDocRef('hsg_exam_inbox'), (snap) => {
+      if (!snap.exists()) return;
+      processHsgExamInbox(snap.data());
+    });
+
     unsubscribers.push(
       listenDoc('calendar', applyRemoteCalendar),
       listenDoc('exams', applyRemoteExams),
       listenDoc('pomodoro', applyRemotePomo),
       listenDoc('mastery', applyRemoteMastery),
-      listenDoc('resources', applyRemoteResources)
+      listenDoc('resources', applyRemoteResources),
+      unsubHsgProg,
+      unsubHsgInbox
     );
 
     setSyncStatus('● Đã đồng bộ', 'ok');
@@ -335,6 +356,123 @@ function applyRemoteMastery(data) {
 function applyRemoteResources(data) {
   if (Array.isArray(data?.resources)) {
     state.resources = data.resources;
+  }
+}
+
+function applyRemoteHsgProgress(data) {
+  if (!data || typeof data !== 'object') return;
+  window.hsgRemoteProgress = data;
+  if (data.topicSummary && Array.isArray(data.topicSummary.topics)) {
+    if (!state.settings) state.settings = {};
+    state.settings.hsgTopicSummaryCache = data.topicSummary;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {}
+  }
+  window.dispatchEvent(new CustomEvent('studyos:hsg-synced'));
+}
+
+function processHsgExamInbox(data) {
+  if (!data || !Array.isArray(data.items) || !data.items.length) return;
+  if (!state.settings) state.settings = {};
+  if (!Array.isArray(state.settings.importedHsgInboxIds)) {
+    state.settings.importedHsgInboxIds = [];
+  }
+  if (!Array.isArray(state.exams)) state.exams = [];
+
+  const defaultMaxes = [4, 4, 3, 3, 3, 3];
+  let importedCount = 0;
+
+  data.items.forEach((item) => {
+    if (!item || !item.inboxId) return;
+    const inboxId = String(item.inboxId);
+    if (state.settings.importedHsgInboxIds.includes(inboxId)) return;
+    if (state.exams.some((e) => e && e.hsgInboxId === inboxId)) {
+      state.settings.importedHsgInboxIds.push(inboxId);
+      return;
+    }
+
+    const rawQs = Array.isArray(item.questions) && item.questions.length
+      ? item.questions
+      : defaultMaxes.map((mx, i) => ({ num: i + 1, max: mx, score: mx, note: '' }));
+
+    const questions = rawQs.map((q, i) => {
+      const mx = Number(q?.max) > 0 ? Number(q.max) : (defaultMaxes[i] || 3);
+      let sc = Number(q?.score);
+      if (isNaN(sc) || sc < 0) sc = 0;
+      if (sc > mx) sc = mx;
+      return {
+        num: Number(q?.num) || (i + 1),
+        max: typeof round2 === 'function' ? round2(mx) : Math.round(mx * 100) / 100,
+        score: typeof round2 === 'function' ? round2(sc) : Math.round(sc * 100) / 100,
+        note: String(q?.note || '').trim()
+      };
+    });
+
+    const scoring = { mode: 'hsg', questions };
+    const totals = typeof calcDraftTotal === 'function'
+      ? calcDraftTotal('hsg', scoring)
+      : {
+          total: Math.round(questions.reduce((a, q) => a + q.score, 0) * 100) / 100,
+          max: Math.round((questions.reduce((a, q) => a + q.max, 0) || 20) * 100) / 100
+        };
+
+    const isPending = Boolean(item.pending);
+    const estRaw = item.estimatedScore;
+    const estimatedScore = (estRaw !== null && estRaw !== undefined && estRaw !== '' && !isNaN(Number(estRaw)))
+      ? (typeof round2 === 'function' ? round2(Number(estRaw)) : Math.round(Number(estRaw) * 100) / 100)
+      : null;
+
+    const newExam = {
+      id: typeof uid === 'function'
+        ? uid('exam')
+        : ('exam_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5)),
+      subject: 'hsg',
+      categoryId: typeof getDefaultCategoryIdForSubject === 'function'
+        ? getDefaultCategoryIdForSubject('hsg')
+        : 'cat_hsg_main',
+      name: String(item.name || 'Đề thi thử HSG TP.HCM').trim(),
+      date: item.date || (typeof formatDateISO === 'function' ? formatDateISO(new Date()) : new Date().toISOString().slice(0, 10)),
+      duration: Math.max(1, Number(item.duration) || 120),
+      pending: isPending,
+      estimatedScore,
+      scoring,
+      totalScore: isPending ? null : totals.total,
+      maxScore: totals.max,
+      topics: String(item.topics || '').trim(),
+      mistakes: '',
+      reasons: [],
+      comment: String(item.comment || '').trim(),
+      hsgInboxId: inboxId
+    };
+
+    state.exams.push(newExam);
+    state.settings.importedHsgInboxIds.push(inboxId);
+    importedCount++;
+  });
+
+  if (importedCount > 0) {
+    state.settings.importedHsgInboxIds = state.settings.importedHsgInboxIds.slice(-60);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {}
+    if (currentUser && db) {
+      Promise.all([
+        setDoc(getUserDocRef('exams'), buildExamsPayload()),
+        setDoc(getUserDocRef('calendar'), buildCalendarPayload())
+      ]).catch((err) => console.error('Push imported HSG exams error:', err));
+    }
+    if (typeof renderExamsTable === 'function') renderExamsTable();
+    if (typeof renderMistakes === 'function') renderMistakes();
+    if (typeof renderAnalytics === 'function') renderAnalytics();
+    window.dispatchEvent(new CustomEvent('studyos:synced'));
+    if (typeof showToast === 'function') {
+      showToast(
+        importedCount === 1
+          ? 'Đã nhận đề thi thử từ Ngân hàng đề HSG Toán!'
+          : `Đã nhận ${importedCount} đề thi thử từ Ngân hàng đề HSG Toán!`
+      );
+    }
   }
 }
 

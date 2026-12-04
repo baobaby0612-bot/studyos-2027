@@ -550,6 +550,7 @@
         <div class="mastery-scroll-wrap">
           <div class="filter-bar" id="mastery-subject-tabs"></div>
           <div class="mastery-summary-card" id="mastery-summary-card"></div>
+          <div id="mastery-hsg-sync-panel"></div>
           <form class="mastery-add-form" id="form-mastery-add-topic">
             <input type="text" id="input-mastery-topic-name" placeholder="Nhập tên chuyên đề mới cần ôn..." required />
             <input type="text" id="input-mastery-topic-note" placeholder="Ghi chú ngắn (tùy chọn)..." />
@@ -996,6 +997,8 @@
         </div>
       ` : ''}
 
+      ${renderTodayHsgCard()}
+
       <div class="today-card">
         <div class="today-card-title">Mục tiêu hôm nay (tối đa 3)</div>
         <div class="today-goals-list">
@@ -1124,6 +1127,157 @@
     document.getElementById('modal-mastery-subtopic-edit')?.classList.remove('hidden');
   }
 
+  const HSG_BANK_URL = 'https://baobaby0612-bot.github.io/hsg_toan_tphcm/';
+
+  function getHsgTopicSummary() {
+    const remote = window.hsgRemoteProgress?.topicSummary;
+    if (remote && Array.isArray(remote.topics)) return remote;
+    const cached = typeof state !== 'undefined' && state?.settings?.hsgTopicSummaryCache;
+    if (cached && Array.isArray(cached.topics)) return cached;
+    return null;
+  }
+
+  function renderTodayHsgCard() {
+    const hsg = getHsgTopicSummary();
+    if (!hsg || !hsg.totalProblems) return '';
+    const done = Number(hsg.totalDone) || 0;
+    const review = Number(hsg.totalReview) || 0;
+    const total = Number(hsg.totalProblems) || 0;
+    const pct = total ? Math.round((done / total) * 100) : 0;
+    return `
+      <div class="today-hsg-card">
+        <div class="today-hsg-head">
+          <span class="today-hsg-title">📐 Ngân hàng đề HSG Toán TP.HCM</span>
+          <a class="today-hsg-link" href="${HSG_BANK_URL}" target="_blank" rel="noopener noreferrer">Mở Ngân hàng đề ↗</a>
+        </div>
+        <div class="today-hsg-stats">
+          <span>Đã thành thạo: <strong>${done}/${total}</strong> bài${review > 0 ? ` · <strong style="color:#fdd663;">${review}</strong> cần xem lại` : ''}</span>
+          <span class="today-hsg-pct">${pct}%</span>
+        </div>
+        <div class="mastery-progress-track">
+          <div class="mastery-progress-fill" style="width:${pct}%;background:var(--sub-hsg, #f28b82);"></div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderMasteryHsgPanel(curSub) {
+    const panelWrap = document.getElementById('mastery-hsg-sync-panel');
+    if (!panelWrap) return;
+    const hsg = getHsgTopicSummary();
+    if (!curSub || curSub.id !== 'hsg' || !hsg || !Array.isArray(hsg.topics) || !hsg.topics.length) {
+      panelWrap.innerHTML = '';
+      return;
+    }
+
+    const done = Number(hsg.totalDone) || 0;
+    const review = Number(hsg.totalReview) || 0;
+    const total = Number(hsg.totalProblems) || 0;
+    const pct = total ? Math.round((done / total) * 100) : 0;
+
+    const itemsHtml = hsg.topics.map((t) => {
+      const tDone = Number(t.done) || 0;
+      const tRev = Number(t.review) || 0;
+      const tTot = Number(t.total) || 0;
+      const tPct = tTot ? Math.round((tDone / tTot) * 100) : 0;
+      return `
+        <div class="mastery-hsg-item">
+          <div class="mastery-hsg-item-top">
+            <span class="mastery-hsg-item-name" title="${escapeHtml(t.shortName || t.id)}">${escapeHtml(t.shortName || t.id)}</span>
+            <span class="mastery-hsg-item-meta">${tDone}/${tTot}${tRev > 0 ? ` · <span class="mastery-hsg-review-tag">${tRev} ôn</span>` : ''}</span>
+          </div>
+          <div class="mastery-hsg-bar-track">
+            <div class="mastery-hsg-bar-fill" style="width:${tPct}%;"></div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    panelWrap.innerHTML = `
+      <div class="mastery-hsg-panel">
+        <div class="mastery-hsg-head">
+          <div class="mastery-hsg-head-info">
+            <div class="mastery-hsg-head-title">📐 Tiến độ đồng bộ từ Ngân hàng đề HSG Toán (${pct}%)</div>
+            <div class="mastery-hsg-head-sub">Đã thành thạo <strong>${done}/${total}</strong> bài${review > 0 ? ` · <strong style="color:#fdd663;">${review}</strong> bài cần xem lại` : ''}</div>
+          </div>
+          <div class="mastery-hsg-head-actions">
+            <button type="button" class="btn-primary btn-sm" id="btn-sync-hsg-topics">↻ Đồng bộ 6 chuyên đề vào danh sách bên dưới</button>
+            <a class="btn-ghost btn-sm" href="${HSG_BANK_URL}" target="_blank" rel="noopener noreferrer">Mở ngân hàng ↗</a>
+          </div>
+        </div>
+        <div class="mastery-hsg-grid">${itemsHtml}</div>
+      </div>
+    `;
+  }
+
+  function syncHsgTopicsToMastery() {
+    const hsg = getHsgTopicSummary();
+    if (!hsg || !Array.isArray(hsg.topics) || !hsg.topics.length) {
+      showToast('Chưa có dữ liệu tiến độ từ Ngân hàng đề HSG Toán.');
+      return;
+    }
+    ensureMasteryState();
+    let hsgSub = state.mastery.find(s => s.id === 'hsg');
+    if (!hsgSub) {
+      hsgSub = { id: 'hsg', name: 'HSG Toán', color: '#f28b82', topics: [] };
+      state.mastery.push(hsgSub);
+    }
+    if (!Array.isArray(hsgSub.topics)) hsgSub.topics = [];
+
+    let added = 0;
+    let updated = 0;
+
+    hsg.topics.forEach((ht) => {
+      if (!ht || !ht.id) return;
+      const cleanTitle = String(ht.shortName || ht.id).trim();
+      const bareNorm = normalizeTopicToken(cleanTitle.replace(/^\d+\.\s*/, ''));
+      const fullNorm = normalizeTopicToken(cleanTitle);
+
+      let existing = hsgSub.topics.find(t => t.hsgTopicId === ht.id);
+      if (!existing && bareNorm) {
+        existing = hsgSub.topics.find((t) => {
+          const tn = normalizeTopicToken(t.name);
+          return tn === fullNorm || tn === bareNorm || tn.includes(bareNorm) || bareNorm.includes(tn);
+        });
+      }
+
+      const tDone = Number(ht.done) || 0;
+      const tRev = Number(ht.review) || 0;
+      const tTot = Number(ht.total) || 0;
+      const pct = tTot > 0 ? Math.round((tDone / tTot) * 100) : 0;
+      const calcLevel = pct === 0 ? 0 : (pct < 50 ? 1 : (pct < 85 ? 2 : 3));
+      const syncNoteTag = `Ngân hàng HSG: ${tDone}/${tTot} bài xong${tRev > 0 ? `, ${tRev} cần xem lại` : ''} (${pct}%)`;
+
+      if (!existing) {
+        hsgSub.topics.push({
+          id: 'tp_hsg_' + ht.id + '_' + Math.random().toString(36).slice(2, 5),
+          hsgTopicId: ht.id,
+          name: cleanTitle,
+          level: calcLevel,
+          note: syncNoteTag,
+          subtopics: []
+        });
+        added++;
+      } else {
+        existing.hsgTopicId = ht.id;
+        const oldNote = String(existing.note || '').trim();
+        if (/Ngân hàng HSG:[^|]*/i.test(oldNote)) {
+          existing.note = oldNote.replace(/Ngân hàng HSG:[^|]*/i, syncNoteTag).trim();
+        } else {
+          existing.note = oldNote ? `${syncNoteTag} | ${oldNote}` : syncNoteTag;
+        }
+        if (!Array.isArray(existing.subtopics) || existing.subtopics.length === 0) {
+          existing.level = calcLevel;
+        }
+        updated++;
+      }
+    });
+
+    saveState();
+    renderMastery();
+    showToast(`Đã đồng bộ 6 chuyên đề HSG (thêm mới ${added}, cập nhật ${updated})!`);
+  }
+
   function renderMastery() {
     ensureMasteryState();
     const tabsWrap = document.getElementById('mastery-subject-tabs');
@@ -1181,6 +1335,8 @@
         <div class="mastery-progress-fill" style="width:${pct}%;background:${curSub.color};"></div>
       </div>
     `;
+
+    renderMasteryHsgPanel(curSub);
 
     const isFiltered = activeMasteryLevelFilter !== 'all';
     const filterVal = Number(activeMasteryLevelFilter);
@@ -2353,12 +2509,23 @@
     document.getElementById('btn-bridge-grade-now')?.addEventListener('click', () => launchExamFromBridge(false));
     document.getElementById('btn-bridge-pending')?.addEventListener('click', () => launchExamFromBridge(true));
 
+    document.getElementById('mastery-hsg-sync-panel')?.addEventListener('click', (e) => {
+      if (e.target.closest('#btn-sync-hsg-topics')) {
+        syncHsgTopicsToMastery();
+      }
+    });
+
     window.addEventListener('studyos:exam-saved', (e) => {
       handleExamSavedForMastery(e.detail?.exam);
     });
 
     window.addEventListener('studyos:synced', () => {
       ensureMasteryState();
+      if (document.getElementById('view-today')?.classList.contains('active')) renderTodayDashboard();
+      if (document.getElementById('view-mastery')?.classList.contains('active')) renderMastery();
+    });
+
+    window.addEventListener('studyos:hsg-synced', () => {
       if (document.getElementById('view-today')?.classList.contains('active')) renderTodayDashboard();
       if (document.getElementById('view-mastery')?.classList.contains('active')) renderMastery();
     });

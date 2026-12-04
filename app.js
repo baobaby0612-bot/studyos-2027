@@ -1769,43 +1769,46 @@ function openExamModal(exam = null, preset = null) {
   document.getElementById('exam-id').value = exam ? exam.id : '';
   document.getElementById('exam-subject').value = sub;
   document.getElementById('exam-name').value = exam ? exam.name : (preset?.name || '');
-  document.getElementById('exam-date').value = exam ? exam.date : formatDateISO(new Date());
+  document.getElementById('exam-date').value = exam ? exam.date : (preset?.date || formatDateISO(new Date()));
   document.getElementById('exam-duration').value = exam ? exam.duration : (preset?.duration || SUBJECTS[sub].defaultTime);
   document.getElementById('exam-default-time-hint').textContent = `(mặc định ${SUBJECTS[sub].defaultTime}p)`;
 
   const catSel = document.getElementById('exam-category');
   if (catSel) {
-    const targetCat = exam?.categoryId || getDefaultCategoryIdForSubject(sub);
+    const targetCat = exam?.categoryId || preset?.categoryId || getDefaultCategoryIdForSubject(sub);
     if ((state.examCategories || []).some(c => c.id === targetCat)) catSel.value = targetCat;
   }
 
-  const isPending = isGradingPending ? false : Boolean(exam?.pending);
+  const isPending = isGradingPending ? false : Boolean(exam ? exam.pending : preset?.pending);
   const pendingCb = document.getElementById('exam-is-pending');
   if (pendingCb) pendingCb.checked = isPending;
 
-  const hasEst = exam && exam.estimatedScore !== null && exam.estimatedScore !== undefined;
+  const estSource = exam ? exam.estimatedScore : preset?.estimatedScore;
+  const hasEst = estSource !== null && estSource !== undefined && estSource !== '';
   const estInp = document.getElementById('exam-est-score');
-  if (estInp) estInp.value = hasEst ? exam.estimatedScore : '';
+  if (estInp) estInp.value = hasEst ? estSource : '';
 
   const estCompareEl = document.getElementById('exam-est-compare-hint');
   if (estCompareEl) {
     if (hasEst && !isPending) {
-      estCompareEl.textContent = `Bạn từng ước lượng: ${Number(exam.estimatedScore).toFixed(2)}đ`;
+      estCompareEl.textContent = `Bạn từng ước lượng: ${Number(estSource).toFixed(2)}đ`;
       estCompareEl.classList.remove('hidden');
     } else {
       estCompareEl.classList.add('hidden');
     }
   }
 
-  document.getElementById('exam-topics').value = exam ? (exam.topics || '') : '';
-  document.getElementById('exam-mistakes').value = exam ? (exam.mistakes || '') : '';
-  document.getElementById('exam-comment').value = exam ? (exam.comment || '') : '';
+  document.getElementById('exam-topics').value = exam ? (exam.topics || '') : (preset?.topics || '');
+  document.getElementById('exam-mistakes').value = exam ? (exam.mistakes || '') : (preset?.mistakes || '');
+  document.getElementById('exam-comment').value = exam ? (exam.comment || '') : (preset?.comment || '');
 
-  renderReasonChips(sub, exam ? (exam.reasons || []) : []);
+  renderReasonChips(sub, exam ? (exam.reasons || []) : (preset?.reasons || []));
 
   draftScoring = exam && exam.scoring
     ? JSON.parse(JSON.stringify(exam.scoring))
-    : createEmptyScoring(sub);
+    : (preset && preset.scoring
+        ? JSON.parse(JSON.stringify(preset.scoring))
+        : createEmptyScoring(sub));
 
   renderScoringEditor();
   syncExamPendingUI();

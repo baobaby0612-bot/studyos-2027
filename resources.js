@@ -1173,6 +1173,25 @@
     }
   }
 
+  function decodeQuickExamPayload(raw) {
+    if (!raw) return null;
+    try {
+      let b64 = String(raw).replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const jsonStr = new TextDecoder('utf-8').decode(bytes);
+      return JSON.parse(jsonStr);
+    } catch {
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return null;
+      }
+    }
+  }
+
   function handleQuickAddFromUrl() {
     let params;
     try {
@@ -1180,7 +1199,60 @@
     } catch {
       return;
     }
-    if (params.get('quickAdd') !== 'clip') return;
+    const mode = params.get('quickAdd');
+    if (mode !== 'clip' && mode !== 'exam') return;
+
+    if (mode === 'exam') {
+      const payload = decodeQuickExamPayload(params.get('data'));
+      try {
+        window.history.replaceState({}, '', window.location.pathname);
+      } catch {}
+      if (!payload || typeof payload !== 'object') {
+        if (typeof showToast === 'function') showToast('Dữ liệu đề thi từ URL không hợp lệ.');
+        return;
+      }
+
+      const defaultMaxes = [4, 4, 3, 3, 3, 3];
+      let scoring = null;
+      if (Array.isArray(payload.questions) && payload.questions.length) {
+        scoring = {
+          mode: 'hsg',
+          questions: payload.questions.map((q, i) => {
+            const mx = Number(q?.max) > 0 ? Number(q.max) : (defaultMaxes[i] || 3);
+            let sc = Number(q?.score);
+            if (isNaN(sc) || sc < 0) sc = 0;
+            if (sc > mx) sc = mx;
+            return {
+              num: Number(q?.num) || (i + 1),
+              max: Math.round(mx * 100) / 100,
+              score: Math.round(sc * 100) / 100,
+              note: String(q?.note || '').trim()
+            };
+          })
+        };
+      }
+
+      setTimeout(() => {
+        if (typeof window.switchTab === 'function') window.switchTab('exams');
+        if (typeof openExamModal === 'function') {
+          openExamModal(null, {
+            subject: 'hsg',
+            name: String(payload.name || '').trim(),
+            date: String(payload.date || '').trim(),
+            duration: Math.max(1, Number(payload.duration) || 120),
+            pending: Boolean(payload.pending),
+            estimatedScore: payload.estimatedScore ?? null,
+            scoring,
+            topics: String(payload.topics || '').trim(),
+            comment: String(payload.comment || '').trim()
+          });
+        }
+        if (typeof showToast === 'function') {
+          showToast('Đã nạp kết quả từ Ngân hàng đề HSG Toán — kiểm tra và bấm Lưu!');
+        }
+      }, 120);
+      return;
+    }
 
     const title = params.get('title') || '';
     const url = params.get('url') || '';
