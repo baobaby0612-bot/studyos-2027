@@ -1798,10 +1798,12 @@
   const GEMINI_KEY_STORAGE = 'studyos_gemini_api_key';
   const HSG_GEMINI_KEY_FALLBACK = 'hsg_gemini_api_key';
   const GEMINI_MODEL_STORAGE = 'studyos_gemini_model';
-  const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+  const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
   const GEMINI_MODELS = [
-    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Khuyên dùng · Nhanh & Chuẩn)' },
-    { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Ổn định)' }
+    { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Khuyên dùng · Nhanh & Miễn phí)' },
+    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Thông minh nhất · Đọc ảnh phức tạp)' },
+    { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Ổn định)' },
+    { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite (Dự phòng nhanh)' }
   ];
 
   function getGeminiConfig() {
@@ -1990,7 +1992,7 @@
     throw new Error('Không tìm thấy dữ liệu JSON hợp lệ trong văn bản.');
   }
 
-  async function callGeminiJson({ prompt, imageBase64, mimeType, apiKeyOverride, modelOverride }) {
+  async function callGeminiJson({ prompt, imageBase64, mimeType, apiKeyOverride, modelOverride, onModelFallback, _retried }) {
     const cfg = getGeminiConfig();
     const apiKey = (apiKeyOverride !== undefined ? String(apiKeyOverride).trim() : cfg.apiKey);
     const model = modelOverride || cfg.model || DEFAULT_GEMINI_MODEL;
@@ -2020,8 +2022,7 @@
         body: JSON.stringify({
           contents: [{ parts }],
           generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.1
+            responseMimeType: 'application/json'
           }
         })
       });
@@ -2037,6 +2038,33 @@
       } catch (_) {
         // ignore
       }
+      if (res.status === 404 && !_retried) {
+        let fallbackModel = '';
+        const suggestedMatches = Array.from(String(detail || '').matchAll(/models\/(gemini-[a-z0-9.-]+)/gi));
+        for (const m of suggestedMatches) {
+          if (m[1] && m[1] !== model) {
+            fallbackModel = m[1];
+            break;
+          }
+        }
+        if (!fallbackModel && model !== DEFAULT_GEMINI_MODEL) {
+          fallbackModel = DEFAULT_GEMINI_MODEL;
+        }
+        if (fallbackModel) {
+          if (typeof onModelFallback === 'function') {
+            onModelFallback(fallbackModel);
+          }
+          return callGeminiJson({
+            prompt,
+            imageBase64,
+            mimeType,
+            apiKeyOverride,
+            modelOverride: fallbackModel,
+            onModelFallback,
+            _retried: true
+          });
+        }
+      }
       if (res.status === 400) {
         throw new Error('Yêu cầu không hợp lệ hoặc API Key sai định dạng (400).' + (detail ? ` ${detail}` : ''));
       }
@@ -2051,7 +2079,11 @@
 
     const data = await res.json();
     const rawParts = data?.candidates?.[0]?.content?.parts || [];
-    const combinedText = rawParts.map((p) => p?.text || '').join('\n').trim();
+    const answerParts = rawParts.filter((p) => p && !p.thought && typeof p.text === 'string' && p.text.trim());
+    const combinedText = (answerParts.length ? answerParts : rawParts)
+      .map((p) => p?.text || '')
+      .join('\n')
+      .trim();
     if (!combinedText) {
       throw new Error('Gemini không trả về nội dung nào. Hãy thử lại với ảnh rõ nét hơn.');
     }
@@ -2192,7 +2224,8 @@
     document.getElementById('btn-gemini-test')?.addEventListener('click', async () => {
       const btn = document.getElementById('btn-gemini-test');
       const apiKey = (document.getElementById('gemini-api-key-input')?.value || '').trim();
-      const model = document.getElementById('gemini-model-select')?.value || DEFAULT_GEMINI_MODEL;
+      const modelSel = document.getElementById('gemini-model-select');
+      const model = modelSel?.value || DEFAULT_GEMINI_MODEL;
       if (!apiKey) {
         setGeminiSettingsStatus('Vui lòng nhập API Key trước khi kiểm tra kết nối.', 'error');
         return;
@@ -2202,16 +2235,23 @@
         btn.textContent = 'Đang kiểm tra...';
       }
       setGeminiSettingsStatus(`Đang gọi thử ${model}...`, 'info');
+      let usedModel = model;
       try {
         const res = await callGeminiJson({
           prompt: 'Trả về đúng JSON sau: {"ok": true}',
           apiKeyOverride: apiKey,
-          modelOverride: model
+          modelOverride: model,
+          onModelFallback: (m) => {
+            usedModel = m;
+            if (modelSel && GEMINI_MODELS.some((opt) => opt.id === m)) {
+              modelSel.value = m;
+            }
+          }
         });
         if (res && res.ok) {
-          setGeminiSettingsStatus(`✓ Kết nối thành công với ${model}! Hãy nhấn "Lưu cài đặt".`, 'success');
+          setGeminiSettingsStatus(`✓ Kết nối thành công với ${usedModel}! Hãy nhấn "Lưu cài đặt".`, 'success');
         } else {
-          setGeminiSettingsStatus(`✓ Máy chủ phản hồi hợp lệ (${model}). Hãy nhấn "Lưu cài đặt".`, 'success');
+          setGeminiSettingsStatus(`✓ Máy chủ phản hồi hợp lệ (${usedModel}). Hãy nhấn "Lưu cài đặt".`, 'success');
         }
       } catch (err) {
         setGeminiSettingsStatus('✕ ' + (err?.message || 'Lỗi kết nối Gemini.'), 'error');
