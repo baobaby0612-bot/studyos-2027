@@ -514,6 +514,16 @@
   .pomo-tasks-panel.collapsed {
     display: none;
   }
+  .pt-source-tabs {
+    padding: 0 10px 8px;
+  }
+  .pt-tree-row.depth-2 { margin-left: 8px; }
+  .pt-tree-row.depth-3 { margin-left: 16px; }
+  .pt-tree-row.depth-4 { margin-left: 22px; }
+  .pt-inline-add-row.depth-2, .pt-inline-add-form.depth-2 { margin-left: 8px; }
+  .pt-inline-add-row.depth-3, .pt-inline-add-form.depth-3 { margin-left: 16px; }
+  .pt-inline-add-row.depth-4, .pt-inline-add-form.depth-4 { margin-left: 22px; }
+  .pt-crumb-btn { max-width: 110px; }
 
   /* Drawer Settings / Aesthetics / Streak / Challenge vừa khít 360px */
   .pomo-left-drawer,

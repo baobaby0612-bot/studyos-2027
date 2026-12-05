@@ -2428,7 +2428,6 @@
           window.startFocusForMasteryNode(curSub.id, nodeId);
         } else {
           window.switchTab('pomodoro');
-          showToast('Chức năng Focus trực tiếp mục chuyên đề sẽ kích hoạt hoàn chỉnh ở Phase 3!');
         }
         return;
       }
@@ -2911,6 +2910,9 @@
       if (src === 'mastery-render' || src === 'mastery-ui') return;
       if (document.getElementById('view-mastery')?.classList.contains('active')) {
         renderMastery();
+      }
+      if (e.detail?.kind !== 'seconds' && document.getElementById('view-today')?.classList.contains('active')) {
+        renderTodayDashboard();
       }
     });
   }

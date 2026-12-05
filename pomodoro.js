@@ -124,12 +124,37 @@
     selectedSubtaskId: null,
     showClosedTasks: false,
     showClosedSubs: false,
+    activeSource: '',
+    expandedMasteryIds: new Set(),
+    selectedMasteryNodeId: null,
+    showClosedMastery: false,
+    masteryComposerOpen: false,
+    masteryComposerDraft: { title: '', priority: 'none', dueDate: '', level: 0 },
+    inlineAddParentId: null,
     challengeDraftH: 2,
     challengeDraftM: 0,
     streakYear: nowInit.getFullYear(),
     streakMonth: nowInit.getMonth(),
     streakSelectedISO: formatDateISO(nowInit)
   };
+
+  const MASTERY_LEVEL_COLORS = ['#6b7280', '#f28b82', '#fdd663', '#81c995'];
+  const MASTERY_LEVEL_SHORT = ['Chưa ôn', 'Yếu', 'Tạm ổn', 'Vững'];
+
+  function getMasterySubjects() {
+    if (window.StudyOSMastery) return window.StudyOSMastery.getSubjects();
+    return Array.isArray(state.mastery) ? state.mastery : [];
+  }
+
+  function resolveActiveSource() {
+    if (pomoRuntime.activeSource === 'quick') return 'quick';
+    const subs = getMasterySubjects();
+    if (pomoRuntime.activeSource && subs.some(s => s.id === pomoRuntime.activeSource)) {
+      return pomoRuntime.activeSource;
+    }
+    pomoRuntime.activeSource = subs.length ? subs[0].id : 'quick';
+    return pomoRuntime.activeSource;
+  }
 
   function ensurePomoState() {
     if (!state.pomodoro) {
@@ -168,12 +193,23 @@
     if (!p.music) p.music = { library: [], currentLibId: null, currentIndex: 0, volume: 60, shuffle: false, loop: 'all' };
     if (!p.dailyLogs) p.dailyLogs = {};
     if (!p.challenges) p.challenges = {};
+    if (!Array.isArray(p.tasks)) p.tasks = [];
+    if (!Array.isArray(p.labels)) p.labels = [];
     if (p.settings.alarmEnabled === undefined) p.settings.alarmEnabled = true;
     if (p.settings.autoStart === undefined) p.settings.autoStart = false;
     if (p.settings.alarmVolume === undefined) p.settings.alarmVolume = 75;
     if (p.settings.desktopNotifications === undefined) p.settings.desktopNotifications = false;
     if (p.settings.bgDim === undefined) p.settings.bgDim = 35;
     if (!p.settings.bgFit) p.settings.bgFit = 'cover';
+
+    if (p.activeFocus && p.activeFocus.source === 'mastery' && window.StudyOSMastery) {
+      const found = window.StudyOSMastery.findNode(p.activeFocus.nodeId, p.activeFocus.subjectId);
+      if (!found) {
+        p.activeFocus = null;
+      } else if (found.subject.id !== p.activeFocus.subjectId) {
+        p.activeFocus.subjectId = found.subject.id;
+      }
+    }
     return p;
   }
 
@@ -346,16 +382,58 @@
     return { current, best };
   }
 
-  function getActiveFocusLabel() {
+  function getActiveFocusInfo() {
     const p = ensurePomoState();
-    if (!p.activeFocus) return 'Focus session';
+    if (!p.activeFocus) return { label: 'Focus session', fullTitle: '' };
+    if (p.activeFocus.source === 'mastery') {
+      const M = window.StudyOSMastery;
+      const pathInfo = M ? M.getNodePath(p.activeFocus.nodeId, p.activeFocus.subjectId) : null;
+      if (!pathInfo) return { label: 'Focus session', fullTitle: '' };
+      const chain = pathInfo.ancestors.concat([pathInfo.node]);
+      const label = chain.length >= 2
+        ? `${chain[chain.length - 2].name} · ${pathInfo.node.name}`
+        : pathInfo.node.name;
+      return { label, fullTitle: pathInfo.labels.join(' › ') };
+    }
     const t = p.tasks.find(x => x.id === p.activeFocus.taskId);
-    if (!t) return 'Focus session';
+    if (!t) return { label: 'Focus session', fullTitle: '' };
     if (p.activeFocus.subtaskId) {
       const st = (t.subtasks || []).find(s => s.id === p.activeFocus.subtaskId);
-      if (st) return `${t.title} · ${st.title}`;
+      if (st) return { label: `${t.title} · ${st.title}`, fullTitle: `${t.title} › ${st.title}` };
     }
-    return t.title;
+    return { label: t.title, fullTitle: t.title };
+  }
+
+  function getActiveFocusLabel() {
+    return getActiveFocusInfo().label;
+  }
+
+  function shouldSkipPanelFullRerender() {
+    if (document.querySelector('.pt-popover')) return true;
+    const panel = document.getElementById('pomo-tasks-panel');
+    const act = document.activeElement;
+    if (panel && act && panel.contains(act)) {
+      const tag = (act.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    }
+    return false;
+  }
+
+  function selectMasteryFocus(subjectId, nodeId, opts) {
+    const M = window.StudyOSMastery;
+    const found = M ? M.findNode(nodeId, subjectId) : null;
+    if (!found) return false;
+    flushUnsavedSeconds();
+    const p = ensurePomoState();
+    p.activeFocus = { source: 'mastery', subjectId: found.subject.id, nodeId: found.node.id };
+    M.markNodeFocused(found.subject.id, found.node.id, { skipSave: true, source: 'pomo-ui' });
+    saveState();
+    updatePomoTimerUI();
+    renderPomoTasksPanel();
+    if (!opts || !opts.silentToast) {
+      showToast(`Đã chọn Focus: ${getActiveFocusLabel()}`);
+    }
+    return true;
   }
 
   function getCurrentExamPreset() {
@@ -452,17 +530,28 @@
     p.dailyLogs[iso].seconds += secToAdd;
 
     if (p.activeFocus) {
-      const t = p.tasks.find(x => x.id === p.activeFocus.taskId);
-      if (t) {
-        if (t.calTaskId) {
-          const calT = (state.tasks || []).find(x => x.id === t.calTaskId);
-          if (calT) calT.focusedSeconds = (calT.focusedSeconds || 0) + secToAdd;
+      if (p.activeFocus.source === 'mastery') {
+        if (window.StudyOSMastery) {
+          window.StudyOSMastery.creditSeconds(
+            p.activeFocus.subjectId,
+            p.activeFocus.nodeId,
+            secToAdd,
+            { skipSave: true, source: 'timer' }
+          );
         }
-        if (p.activeFocus.subtaskId) {
-          const st = (t.subtasks || []).find(s => s.id === p.activeFocus.subtaskId);
-          if (st) st.seconds = (st.seconds || 0) + secToAdd;
-        } else {
-          t.directSeconds = (t.directSeconds || 0) + secToAdd;
+      } else {
+        const t = p.tasks.find(x => x.id === p.activeFocus.taskId);
+        if (t) {
+          if (t.calTaskId) {
+            const calT = (state.tasks || []).find(x => x.id === t.calTaskId);
+            if (calT) calT.focusedSeconds = (calT.focusedSeconds || 0) + secToAdd;
+          }
+          if (p.activeFocus.subtaskId) {
+            const st = (t.subtasks || []).find(s => s.id === p.activeFocus.subtaskId);
+            if (st) st.seconds = (st.seconds || 0) + secToAdd;
+          } else {
+            t.directSeconds = (t.directSeconds || 0) + secToAdd;
+          }
         }
       }
     }
@@ -733,9 +822,16 @@
       if (isExam) {
         const presetName = getCurrentExamPreset().name;
         const customTitle = pomoRuntime.examName.trim();
-        sessionText.textContent = customTitle ? `Thi thật · ${customTitle}` : `Thi thật · ${presetName}`;
+        const examLabel = customTitle ? `Thi thật · ${customTitle}` : `Thi thật · ${presetName}`;
+        sessionText.textContent = examLabel;
+        sessionText.title = examLabel;
+      } else if (pomoRuntime.mode === 'break') {
+        sessionText.textContent = 'Break time';
+        sessionText.title = 'Break time';
       } else {
-        sessionText.textContent = pomoRuntime.mode === 'break' ? 'Break time' : getActiveFocusLabel();
+        const info = getActiveFocusInfo();
+        sessionText.textContent = info.label;
+        sessionText.title = info.fullTitle || info.label;
       }
     }
     if (clearBtn) {
@@ -827,7 +923,7 @@
         pomoRuntime.unsavedSeconds += deltaSec;
         if (pomoRuntime.unsavedSeconds >= 10) {
           flushUnsavedSeconds();
-          renderPomoTasksPanel();
+          if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
         }
       }
 
@@ -1733,6 +1829,30 @@
     });
   }
 
+  function openMasteryLevelPopover(anchorEl, currentLevel, isParent, onPick) {
+    const M = window.StudyOSMastery;
+    const levels = M ? M.MASTERY_LEVELS : [
+      { val: 0, label: 'Chưa ôn' },
+      { val: 1, label: 'Còn yếu' },
+      { val: 2, label: 'Tạm ổn' },
+      { val: 3, label: 'Vững' }
+    ];
+    const header = isParent ? '<div class="pt-pop-header-lbl">ÁP DỤNG CHO TOÀN BỘ CON</div>' : '';
+    const html = header + levels.map(lv => `
+      <button type="button" class="pt-pop-item" data-pick-mlvl="${lv.val}">
+        <span class="pt-label-dot" style="background:${MASTERY_LEVEL_COLORS[lv.val] || '#6b7280'};width:9px;height:9px;"></span>
+        <span>${escapeHtml(lv.label)}</span>
+        ${Number(currentLevel) === lv.val ? '<span class="pt-pop-check">✓</span>' : ''}
+      </button>
+    `).join('');
+    openPopover(anchorEl, html, (e) => {
+      const btn = e.target.closest('[data-pick-mlvl]');
+      if (!btn) return;
+      closeAllPopovers();
+      onPick(Number(btn.dataset.pickMlvl));
+    });
+  }
+
   function openLabelsPopover(anchorEl, selectedIds, onToggle) {
     const p = ensurePomoState();
     const renderItems = (q = '') => {
@@ -1876,12 +1996,194 @@
     document.getElementById('modal-pomo-labels').classList.remove('hidden');
   }
 
+  // ================= MOVE QUICK TASK TO MASTERY MODAL =================
+  let movingQuickTaskId = null;
+
+  function ensureMoveToMasteryModal() {
+    if (document.getElementById('modal-pomo-move-to-mastery')) return;
+    const div = document.createElement('div');
+    div.innerHTML = `
+      <div class="modal-backdrop hidden" id="modal-pomo-move-to-mastery" style="z-index:340;">
+        <div class="modal-box" style="max-width:440px;">
+          <div class="modal-header">
+            <h2>↗ Chuyển vào Chuyên đề</h2>
+            <button type="button" class="btn-icon" id="btn-close-pomo-move">✕</button>
+          </div>
+          <form class="modal-body" id="form-pomo-move-to-mastery">
+            <div class="pt-move-summary" id="pomo-move-summary"></div>
+            <div class="form-group">
+              <label for="pomo-move-subject">Chọn môn học đích</label>
+              <select id="pomo-move-subject" required></select>
+            </div>
+            <div class="form-group">
+              <label for="pomo-move-parent">Đặt làm con của mục (tùy chọn)</label>
+              <select id="pomo-move-parent"></select>
+            </div>
+            <div class="modal-footer" style="padding-top:6px;">
+              <div class="modal-footer-right">
+                <button type="button" class="btn-ghost" id="btn-cancel-pomo-move">Hủy</button>
+                <button type="submit" class="btn-primary">Chuyển & Giữ giờ học</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(div.firstElementChild);
+
+    const closeModal = () => {
+      document.getElementById('modal-pomo-move-to-mastery')?.classList.add('hidden');
+      movingQuickTaskId = null;
+    };
+
+    document.getElementById('btn-close-pomo-move').addEventListener('click', closeModal);
+    document.getElementById('btn-cancel-pomo-move').addEventListener('click', closeModal);
+    document.getElementById('modal-pomo-move-to-mastery').addEventListener('click', (e) => {
+      if (e.target.id === 'modal-pomo-move-to-mastery') closeModal();
+    });
+
+    document.getElementById('pomo-move-subject').addEventListener('change', () => {
+      populateMoveParentOptions();
+    });
+
+    document.getElementById('form-pomo-move-to-mastery').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const M = window.StudyOSMastery;
+      if (!M || !movingQuickTaskId) return;
+      const p = ensurePomoState();
+      const idx = p.tasks.findIndex(t => t.id === movingQuickTaskId);
+      if (idx < 0) { closeModal(); return; }
+      const task = p.tasks[idx];
+      const targetSubId = document.getElementById('pomo-move-subject').value;
+      const targetParentId = document.getElementById('pomo-move-parent').value || null;
+
+      flushUnsavedSeconds();
+
+      const wasFocusingTask = p.activeFocus && p.activeFocus.source !== 'mastery' && p.activeFocus.taskId === task.id;
+      const focusedSubIdx = (wasFocusingTask && p.activeFocus.subtaskId)
+        ? (task.subtasks || []).findIndex(st => st.id === p.activeFocus.subtaskId)
+        : -1;
+
+      const nodeData = {
+        name: task.title,
+        note: task.notes || '',
+        status: task.status || 'todo',
+        level: task.status === 'done' ? 2 : 0,
+        priority: task.priority || 'none',
+        dueDate: task.dueDate || '',
+        link: '',
+        directSeconds: Math.max(0, Number(task.directSeconds) || 0),
+        subtopics: (task.subtasks || []).map(st => ({
+          name: st.title,
+          note: st.notes || '',
+          status: st.status || 'todo',
+          level: st.status === 'done' ? 2 : 0,
+          priority: st.priority || 'none',
+          dueDate: st.dueDate || '',
+          link: '',
+          directSeconds: Math.max(0, Number(st.seconds) || 0),
+          subtopics: []
+        }))
+      };
+
+      const res = M.addNode(targetSubId, targetParentId, nodeData, { skipSave: true, source: 'pomo-migrate' });
+      if (!res.ok) {
+        showToast('Không thể chuyển: vượt quá giới hạn 4 cấp hoặc môn không tồn tại.');
+        return;
+      }
+
+      if (wasFocusingTask) {
+        if (focusedSubIdx >= 0 && res.node.subtopics && res.node.subtopics[focusedSubIdx]) {
+          p.activeFocus = { source: 'mastery', subjectId: targetSubId, nodeId: res.node.subtopics[focusedSubIdx].id };
+        } else {
+          p.activeFocus = { source: 'mastery', subjectId: targetSubId, nodeId: res.node.id };
+        }
+      }
+
+      p.tasks.splice(idx, 1);
+      pomoRuntime.selectedTaskId = null;
+      pomoRuntime.selectedSubtaskId = null;
+      pomoRuntime.activeSource = targetSubId;
+
+      if (targetParentId) {
+        const pathInfo = M.getNodePath(targetParentId, targetSubId);
+        if (pathInfo) {
+          pathInfo.ancestors.forEach(a => pomoRuntime.expandedMasteryIds.add(a.id));
+          pomoRuntime.expandedMasteryIds.add(targetParentId);
+        }
+      }
+      pomoRuntime.selectedMasteryNodeId = res.node.id;
+
+      saveState();
+      closeModal();
+      updatePomoTimerUI();
+      renderPomoTasksPanel();
+      showToast(`Đã chuyển "${task.title}" vào Chuyên đề (bảo toàn 100% giờ học)!`);
+    });
+  }
+
+  function populateMoveParentOptions() {
+    const M = window.StudyOSMastery;
+    const p = ensurePomoState();
+    const subSel = document.getElementById('pomo-move-subject');
+    const parSel = document.getElementById('pomo-move-parent');
+    if (!M || !subSel || !parSel) return;
+
+    const task = p.tasks.find(t => t.id === movingQuickTaskId);
+    const hasSubtasks = Boolean(task && Array.isArray(task.subtasks) && task.subtasks.length > 0);
+    const maxParentDepth = hasSubtasks ? 2 : 3;
+
+    const sub = M.getSubject(subSel.value);
+    const opts = ['<option value="">(Cấp 1 — Trực tiếp trong môn học)</option>'];
+    if (sub) {
+      M.walkSubject(sub, (node, depth) => {
+        if (depth <= maxParentDepth) {
+          const indent = '\u00A0\u00A0'.repeat(depth - 1) + (depth > 1 ? '↳ ' : '');
+          opts.push(`<option value="${escapeHtml(node.id)}">${indent}${escapeHtml(node.name)}</option>`);
+        }
+      });
+    }
+    parSel.innerHTML = opts.join('');
+  }
+
+  function openMoveToMasteryModal(taskId) {
+    ensureMoveToMasteryModal();
+    const M = window.StudyOSMastery;
+    const p = ensurePomoState();
+    const task = p.tasks.find(t => t.id === taskId);
+    if (!task || !M) return;
+
+    const subs = M.getSubjects();
+    if (!subs.length) {
+      showToast('Chưa có môn học nào trong Chuyên đề.');
+      return;
+    }
+
+    movingQuickTaskId = taskId;
+    const totalSec = getTaskTotalSeconds(task);
+    const subCount = (task.subtasks || []).length;
+    const summaryEl = document.getElementById('pomo-move-summary');
+    if (summaryEl) {
+      summaryEl.innerHTML = `
+        <div style="font-weight:600;color:var(--text-main);margin-bottom:4px;">${escapeHtml(task.title)}</div>
+        <div style="font-size:12px;color:var(--text-muted);">
+          ⏱ ${formatDurationShort(totalSec)} · ${subCount} subtasks sẽ được giữ nguyên hoàn toàn.
+        </div>`;
+    }
+
+    const subSel = document.getElementById('pomo-move-subject');
+    subSel.innerHTML = subs.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('');
+    populateMoveParentOptions();
+    document.getElementById('modal-pomo-move-to-mastery').classList.remove('hidden');
+  }
+
   // ================= RENDER POMODORO SHELL =================
   function renderPomoShell() {
     const view = document.getElementById('view-pomodoro');
     if (!view) return;
     ensurePomoState();
     ensureManageLabelsModal();
+    ensureMoveToMasteryModal();
 
     view.innerHTML = `
       <div class="pomo-bg-layer" id="pomo-bg-layer"></div>
@@ -2061,51 +2363,350 @@
   }
 
   // ================= TASKS PANEL =================
+  function nodeMatchesPomoSearch(node, q) {
+    if (!q) return true;
+    if ((node.name || '').toLowerCase().includes(q)) return true;
+    if ((node.note || '').toLowerCase().includes(q)) return true;
+    const subs = Array.isArray(node.subtopics) ? node.subtopics : [];
+    return subs.some(c => nodeMatchesPomoSearch(c, q));
+  }
+
   function renderPomoTasksPanel() {
     const panel = document.getElementById('pomo-tasks-panel');
     if (!panel) return;
     panel.classList.toggle('collapsed', !pomoRuntime.panelOpen);
 
     const p = ensurePomoState();
+    const subjects = getMasterySubjects();
+    const activeSrc = resolveActiveSource();
+    const isQuick = activeSrc === 'quick';
+    const curSub = isQuick ? null : subjects.find(s => s.id === activeSrc) || null;
+    const M = window.StudyOSMastery;
 
     let totalCount = 0;
     let doneCount = 0;
-    p.tasks.forEach(t => {
-      totalCount++;
-      if (t.status === 'done') doneCount++;
-      (t.subtasks || []).forEach(st => {
+    if (curSub && M) {
+      const sm = M.getSubjectMetrics(curSub);
+      doneCount = sm.doneLeafCount;
+      totalCount = sm.activeLeafCount;
+    } else {
+      p.tasks.forEach(t => {
         totalCount++;
-        if (st.status === 'done') doneCount++;
+        if (t.status === 'done') doneCount++;
+        (t.subtasks || []).forEach(st => {
+          totalCount++;
+          if (st.status === 'done') doneCount++;
+        });
       });
-    });
+    }
     const pct = totalCount ? Math.round((doneCount / totalCount) * 100) : 0;
+    const progressColor = curSub && curSub.color ? curSub.color : 'var(--accent)';
+    const openQuickCount = p.tasks.filter(t => t.status !== 'done' && t.status !== 'canceled').length;
+
+    const sourceTabsHtml = `
+      <div class="pt-source-tabs" id="pt-source-tabs">
+        ${subjects.map(s => `
+          <button type="button" class="pt-source-pill ${activeSrc === s.id ? 'active' : ''}" data-pt-source="${escapeHtml(s.id)}">
+            <span class="pt-source-dot" style="background:${s.color || '#9f85f7'};"></span>
+            <span>${escapeHtml(s.name)}</span>
+          </button>`).join('')}
+        <button type="button" class="pt-source-pill pt-source-quick ${isQuick ? 'active' : ''}" data-pt-source="quick">
+          <span>⚡ Việc nhanh</span>
+          ${openQuickCount > 0 ? `<span class="pt-source-cnt">${openQuickCount}</span>` : ''}
+        </button>
+      </div>
+    `;
 
     const headerHtml = `
       <div class="pt-header">
         <h2>Tasks</h2>
         <div class="pt-header-actions">
-          <button type="button" class="btn-icon" id="pt-btn-search" title="Tìm kiếm">🔍</button>
-          <button type="button" class="btn-icon" id="pt-btn-labels" title="Quản lý nhãn">🏷</button>
+          <button type="button" class="btn-icon ${pomoRuntime.showSearch ? 'active' : ''}" id="pt-btn-search" title="Tìm kiếm">🔍</button>
+          ${isQuick ? '<button type="button" class="btn-icon" id="pt-btn-labels" title="Quản lý nhãn">🏷</button>' : ''}
           <button type="button" class="btn-icon" id="pt-btn-close" title="Thu gọn bảng">✕</button>
         </div>
       </div>
+      ${sourceTabsHtml}
       <div class="pt-progress-wrap">
-        <div class="pt-progress-track"><div class="pt-progress-fill" style="width:${pct}%;"></div></div>
+        <div class="pt-progress-track"><div class="pt-progress-fill" style="width:${pct}%;background:${progressColor};"></div></div>
         <span class="pt-progress-text">${doneCount}/${totalCount}</span>
       </div>
       ${pomoRuntime.showSearch ? `
         <div class="pt-search-bar">
-          <input type="text" id="pt-search-input" value="${escapeHtml(pomoRuntime.searchQuery)}" placeholder="Tìm task / chuyên đề..." style="flex:1;" />
-          <select id="pt-filter-label" style="width:105px;">
-            <option value="all">Tất cả nhãn</option>
-            ${p.labels.map(l => `<option value="${l.id}" ${pomoRuntime.filterLabel === l.id ? 'selected' : ''}>${escapeHtml(l.name)}</option>`).join('')}
-          </select>
+          <input type="text" id="pt-search-input" value="${escapeHtml(pomoRuntime.searchQuery)}" placeholder="${curSub ? 'Tìm chuyên đề, bài học...' : 'Tìm việc nhanh...'}" style="flex:1;" />
+          ${isQuick ? `
+            <select id="pt-filter-label" style="width:105px;">
+              <option value="all">Tất cả nhãn</option>
+              ${p.labels.map(l => `<option value="${l.id}" ${pomoRuntime.filterLabel === l.id ? 'selected' : ''}>${escapeHtml(l.name)}</option>`).join('')}
+            </select>` : ''}
         </div>` : ''}
     `;
 
-    const bodyHtml = pomoRuntime.selectedTaskId ? buildDetailViewHtml(p) : buildListViewHtml(p);
-    panel.innerHTML = `${headerHtml}<div class="pt-body">${bodyHtml}</div>`;
+    const bodyHtml = buildPomoPanelBodyHtml(p, curSub);
+    panel.innerHTML = `${headerHtml}<div class="pt-body" id="pt-body">${bodyHtml}</div>`;
     bindPomoPanelEvents();
+  }
+
+  function buildPomoPanelBodyHtml(p, curSub) {
+    if (!curSub) {
+      return pomoRuntime.selectedTaskId ? buildDetailViewHtml(p) : buildListViewHtml(p);
+    }
+    return pomoRuntime.selectedMasteryNodeId
+      ? buildMasteryDetailViewHtml(curSub, p)
+      : buildMasteryTreeViewHtml(curSub, p);
+  }
+
+  function renderPomoPanelBodyOnly() {
+    const bodyEl = document.getElementById('pt-body');
+    if (!bodyEl) { renderPomoTasksPanel(); return; }
+    const p = ensurePomoState();
+    const subjects = getMasterySubjects();
+    const activeSrc = resolveActiveSource();
+    const curSub = activeSrc === 'quick' ? null : subjects.find(s => s.id === activeSrc) || null;
+    bodyEl.innerHTML = buildPomoPanelBodyHtml(p, curSub);
+    bindPomoPanelBodyEvents(p, curSub);
+  }
+
+  function renderPomoTreeBranch(node, depth, curSub, searchQ, p) {
+    const M = window.StudyOSMastery;
+    if (!M) return '';
+    if (searchQ && !nodeMatchesPomoSearch(node, searchQ)) return '';
+
+    const m = M.getNodeMetrics(node, depth);
+    const subs = Array.isArray(node.subtopics) ? node.subtopics : [];
+    const hasChildren = subs.length > 0;
+    const isExpanded = searchQ ? hasChildren : pomoRuntime.expandedMasteryIds.has(node.id);
+    const isClosed = m.derivedStatus === 'done' || m.derivedStatus === 'canceled';
+    const isFocusing = p.activeFocus?.source === 'mastery' && p.activeFocus?.nodeId === node.id;
+    const lvlIdx = m.derivedLevel || 0;
+    const shortLvl = MASTERY_LEVEL_SHORT[lvlIdx] || 'Chưa ôn';
+    const canAddChild = depth < M.MAX_DEPTH;
+    const nextDepthLabel = (M.DEPTH_LABELS[depth] || 'mục con').toLowerCase();
+
+    const toggleHtml = (hasChildren || canAddChild)
+      ? `<button type="button" class="pt-tree-toggle ${hasChildren ? 'has-children' : 'no-children'}" data-pm-toggle="${escapeHtml(node.id)}" title="${isExpanded ? 'Thu gọn' : 'Mở rộng'}">${isExpanded ? '▾' : '▸'}</button>`
+      : `<span class="pt-tree-toggle-spacer"></span>`;
+
+    const rowHtml = `
+      <div class="pt-task-row pt-tree-row depth-${depth} ${isClosed ? 'is-closed' : ''} ${isFocusing ? 'is-focusing' : ''}" data-pm-open="${escapeHtml(node.id)}">
+        ${toggleHtml}
+        <span class="status-dot ${m.derivedStatus}" data-pm-status="${escapeHtml(node.id)}" title="Đổi trạng thái (${STATUS_LABELS[m.derivedStatus] || m.derivedStatus})">${STATUS_SYMBOL[m.derivedStatus] || ''}</span>
+        <div class="pt-task-main">
+          <div class="pt-task-name">${escapeHtml(node.name)}</div>
+          <div class="pt-task-submeta">
+            <span class="pt-mlvl-tag lvl-${lvlIdx}">${shortLvl}</span>
+            ${hasChildren ? `<span class="pt-sub-pill">${m.doneLeafCount}/${m.activeLeafCount}</span>` : ''}
+            ${node.dueDate ? `<span class="pt-sub-pill">📅 ${escapeHtml(node.dueDate.slice(5))}</span>` : ''}
+          </div>
+        </div>
+        ${m.totalSeconds > 0 ? `<span class="pt-task-time">${formatDurationShort(m.totalSeconds)}</span>` : ''}
+        <button type="button" class="pt-quick-focus-btn ${isFocusing ? 'active' : ''}" data-pm-focus="${escapeHtml(node.id)}" title="Focus mục này ngay">▶</button>
+      </div>
+    `;
+
+    let childrenHtml = '';
+    if (isExpanded) {
+      childrenHtml = subs.map(c => renderPomoTreeBranch(c, depth + 1, curSub, searchQ, p)).join('');
+      if (canAddChild && !searchQ) {
+        if (pomoRuntime.inlineAddParentId === node.id) {
+          childrenHtml += `
+            <form class="pt-inline-add-form depth-${depth + 1}" id="pt-m-inline-form" data-parent-id="${escapeHtml(node.id)}">
+              <input type="text" id="pt-m-inline-input" placeholder="+ Thêm ${escapeHtml(nextDepthLabel)}..." required />
+              <button type="submit" class="btn-primary btn-sm">Thêm</button>
+              <button type="button" class="btn-icon" id="pt-m-inline-cancel" title="Hủy" style="width:26px;height:26px;">✕</button>
+            </form>`;
+        } else {
+          childrenHtml += `
+            <button type="button" class="pt-inline-add-row depth-${depth + 1}" data-pm-inline-add="${escapeHtml(node.id)}">
+              + Thêm ${escapeHtml(nextDepthLabel)}
+            </button>`;
+        }
+      }
+    }
+
+    return rowHtml + childrenHtml;
+  }
+
+  function buildMasteryTreeViewHtml(curSub, p) {
+    const M = window.StudyOSMastery;
+    if (!M || !curSub) return '';
+    const q = pomoRuntime.searchQuery.trim().toLowerCase();
+    const d = pomoRuntime.masteryComposerDraft;
+    const prObj = POMO_PRIORITIES.find(x => x.key === d.priority) || POMO_PRIORITIES[0];
+    const lvlObj = M.MASTERY_LEVELS[d.level || 0] || M.MASTERY_LEVELS[0];
+
+    const composerHtml = pomoRuntime.masteryComposerOpen ? `
+      <div class="pt-composer">
+        <div class="pt-composer-top">
+          <input type="text" id="pt-m-new-title" class="pt-composer-title" value="${escapeHtml(d.title || '')}" placeholder="Tên chuyên đề / sách mới..." />
+          <button type="button" class="btn-icon" id="pt-m-cancel-composer" style="width:24px;height:24px;font-size:12px;">✕</button>
+        </div>
+        <div class="pt-props-grid">
+          <button type="button" class="pt-prop-btn" id="pt-m-comp-level">
+            <span class="pt-label-dot" style="background:${MASTERY_LEVEL_COLORS[d.level || 0]};width:8px;height:8px;"></span>
+            <span>${escapeHtml(lvlObj.label)}</span>
+          </button>
+          <button type="button" class="pt-prop-btn" id="pt-m-comp-priority">
+            <span style="color:${prObj.color};font-family:'JetBrains Mono',monospace;">${prObj.icon}</span>
+            <span>${prObj.key === 'none' ? 'Priority' : prObj.label}</span>
+          </button>
+          <label class="pt-prop-btn" style="cursor:pointer;grid-column:1 / -1;">
+            <span>📅</span>
+            <input type="date" id="pt-m-comp-due" value="${d.dueDate || ''}" style="background:transparent;border:none;padding:0;font-size:11.5px;width:100%;" />
+          </label>
+        </div>
+        <div class="pt-composer-footer">
+          <button type="button" class="btn-primary btn-sm" id="pt-m-comp-submit">Thêm</button>
+        </div>
+      </div>` : `
+      <button type="button" class="pt-add-trigger" id="pt-m-open-composer">
+        <span>+</span><span>Thêm chuyên đề / sách...</span>
+      </button>`;
+
+    const allTopics = Array.isArray(curSub.topics) ? curSub.topics : [];
+    const matched = allTopics.filter(t => nodeMatchesPomoSearch(t, q));
+
+    if (!matched.length) {
+      return `
+        ${composerHtml}
+        <div class="pt-empty-state">
+          ${q ? 'Không tìm thấy mục nào khớp từ khóa.' : `Chưa có chuyên đề nào trong môn ${escapeHtml(curSub.name)}.`}
+        </div>`;
+    }
+
+    if (q) {
+      return `${composerHtml}${matched.map(t => renderPomoTreeBranch(t, 1, curSub, q, p)).join('')}`;
+    }
+
+    const openTopics = [];
+    const closedTopics = [];
+    matched.forEach(t => {
+      const m = M.getNodeMetrics(t, 1);
+      if (m.derivedStatus === 'done' || m.derivedStatus === 'canceled') closedTopics.push(t);
+      else openTopics.push(t);
+    });
+
+    return `
+      ${composerHtml}
+      ${openTopics.map(t => renderPomoTreeBranch(t, 1, curSub, '', p)).join('')}
+      ${closedTopics.length ? `
+        <button type="button" class="pt-closed-toggle" id="pt-m-toggle-closed">
+          ${pomoRuntime.showClosedMastery ? '▾' : '›'} Show closed (${closedTopics.length})
+        </button>
+        ${pomoRuntime.showClosedMastery ? closedTopics.map(t => renderPomoTreeBranch(t, 1, curSub, '', p)).join('') : ''}
+      ` : ''}
+    `;
+  }
+
+  function buildMasteryDetailViewHtml(curSub, p) {
+    const M = window.StudyOSMastery;
+    if (!M || !curSub) return '';
+    const pathInfo = M.getNodePath(pomoRuntime.selectedMasteryNodeId, curSub.id);
+    if (!pathInfo || pathInfo.subject.id !== curSub.id) {
+      pomoRuntime.selectedMasteryNodeId = null;
+      return buildMasteryTreeViewHtml(curSub, p);
+    }
+
+    const node = pathInfo.node;
+    const depth = pathInfo.depth;
+    const m = M.getNodeMetrics(node, depth);
+    const hasChildren = m.hasChildren;
+    const isFocusing = p.activeFocus?.source === 'mastery' && p.activeFocus?.nodeId === node.id;
+    const prObj = POMO_PRIORITIES.find(x => x.key === (node.priority || 'none')) || POMO_PRIORITIES[0];
+    const lvlObj = M.MASTERY_LEVELS[m.derivedLevel] || M.MASTERY_LEVELS[0];
+    const parentAnc = pathInfo.ancestors.length ? pathInfo.ancestors[pathInfo.ancestors.length - 1] : null;
+
+    const crumbHtml = `
+      <div class="pt-breadcrumb">
+        <button type="button" class="pt-crumb-btn" data-pm-crumb="">${escapeHtml(curSub.name)}</button>
+        ${pathInfo.ancestors.map(a => `
+          <span class="pt-crumb-sep">›</span>
+          <button type="button" class="pt-crumb-btn" data-pm-crumb="${escapeHtml(a.id)}">${escapeHtml(a.name)}</button>
+        `).join('')}
+        <span class="pt-crumb-sep">›</span>
+        <span class="pt-crumb-cur">${escapeHtml(node.name)}</span>
+      </div>
+    `;
+
+    const timeSummary = hasChildren
+      ? `${formatDurationShort(m.totalSeconds)} tổng · ${formatDurationShort(m.directSeconds)} trực tiếp + ${formatDurationShort(m.childrenSeconds)} từ ${m.leafCount} mục con`
+      : `${formatDurationShort(m.totalSeconds)} đã học cho mục này`;
+
+    const normalizedLink = (node.link || '').trim() ? normalizeUrl(node.link.trim()) : '';
+    const children = Array.isArray(node.subtopics) ? node.subtopics : [];
+    const canAddChild = depth < M.MAX_DEPTH;
+    const nextDepthLabel = M.DEPTH_LABELS[depth] || 'Mục con';
+
+    const renderChildRow = (child) => {
+      const cm = M.getNodeMetrics(child, depth + 1);
+      const cClosed = cm.derivedStatus === 'done' || cm.derivedStatus === 'canceled';
+      const cFocusing = p.activeFocus?.source === 'mastery' && p.activeFocus?.nodeId === child.id;
+      const cLvl = cm.derivedLevel || 0;
+      return `
+        <div class="pt-task-row pt-tree-row ${cClosed ? 'is-closed' : ''} ${cFocusing ? 'is-focusing' : ''}" data-pm-open="${escapeHtml(child.id)}">
+          <span class="status-dot ${cm.derivedStatus}" data-pm-status="${escapeHtml(child.id)}" title="Đổi trạng thái">${STATUS_SYMBOL[cm.derivedStatus] || ''}</span>
+          <div class="pt-task-main">
+            <div class="pt-task-name">${escapeHtml(child.name)}</div>
+            <div class="pt-task-submeta">
+              <span class="pt-mlvl-tag lvl-${cLvl}">${MASTERY_LEVEL_SHORT[cLvl] || 'Chưa ôn'}</span>
+              ${cm.hasChildren ? `<span class="pt-sub-pill">${cm.doneLeafCount}/${cm.activeLeafCount}</span>` : ''}
+            </div>
+          </div>
+          ${cm.totalSeconds > 0 ? `<span class="pt-task-time">${formatDurationShort(cm.totalSeconds)}</span>` : ''}
+          <button type="button" class="pt-quick-focus-btn ${cFocusing ? 'active' : ''}" data-pm-focus="${escapeHtml(child.id)}" title="Focus mục này ngay">▶</button>
+        </div>`;
+    };
+
+    return `
+      <div class="pt-detail-nav pt-detail-nav-crumb">
+        <button type="button" class="pt-back-btn pt-back-icon-btn" id="pt-m-detail-back" data-parent-id="${parentAnc ? escapeHtml(parentAnc.id) : ''}" title="Quay lại 1 cấp">‹</button>
+        ${crumbHtml}
+        <button type="button" class="btn-icon danger-icon" id="pt-m-detail-delete" title="Xóa mục này">🗑</button>
+      </div>
+
+      <div class="pt-detail-card">
+        <input type="text" class="pt-detail-title-input" id="pt-m-detail-title" value="${escapeHtml(node.name)}" />
+        <button type="button" class="pt-focus-btn ${isFocusing ? 'active' : ''}" id="pt-m-btn-focus-this">
+          ${isFocusing ? '● Đang Focus mục này' : '▶ Focus mục này'}
+        </button>
+        <div class="pt-time-breakdown">${timeSummary}</div>
+
+        <div class="pt-props-grid">
+          <button type="button" class="pt-prop-btn" id="pt-m-det-status">
+            <span class="status-dot ${m.derivedStatus}">${STATUS_SYMBOL[m.derivedStatus] || ''}</span>
+            <span>${STATUS_LABELS[m.derivedStatus] || m.derivedStatus}</span>
+          </button>
+          <button type="button" class="pt-prop-btn" id="pt-m-det-level" title="${hasChildren ? 'Áp dụng mức độ cho toàn bộ mục con' : 'Đổi mức độ hiểu bài'}">
+            <span class="pt-label-dot" style="background:${MASTERY_LEVEL_COLORS[m.derivedLevel]};width:8px;height:8px;"></span>
+            <span>${escapeHtml(lvlObj.label)}</span>
+          </button>
+          <button type="button" class="pt-prop-btn" id="pt-m-det-priority">
+            <span style="color:${prObj.color};font-family:'JetBrains Mono',monospace;">${prObj.icon}</span>
+            <span>${prObj.key === 'none' ? 'Priority' : prObj.label}</span>
+          </button>
+          <label class="pt-prop-btn" style="cursor:pointer;">
+            <span>📅</span>
+            <input type="date" id="pt-m-det-due" value="${node.dueDate || ''}" style="background:transparent;border:none;padding:0;font-size:11.5px;width:100%;" />
+          </label>
+        </div>
+
+        <div class="pt-link-row">
+          <input type="url" id="pt-m-detail-link" class="pt-link-input" value="${escapeHtml(node.link || '')}" placeholder="🔗 Link bài giảng / tài liệu..." />
+          <a class="pt-link-open-btn ${normalizedLink ? '' : 'hidden'}" id="pt-m-detail-link-open" href="${escapeHtml(normalizedLink || '#')}" target="_blank" rel="noopener noreferrer" title="Mở liên kết">↗</a>
+        </div>
+      </div>
+
+      <textarea class="pt-notes-box" id="pt-m-detail-notes" placeholder="+ Ghi chú bài học / lỗi cần tránh...">${escapeHtml(node.note || '')}</textarea>
+
+      ${canAddChild ? `
+        <div class="pt-section-divider">${escapeHtml(nextDepthLabel.toUpperCase())} (${children.length})</div>
+        ${children.map(c => renderChildRow(c)).join('')}
+        <form class="pt-add-sub-form" id="pt-m-add-child-form">
+          <input type="text" id="pt-m-new-child-title" placeholder="+ Thêm ${escapeHtml(nextDepthLabel.toLowerCase())}..." required />
+          <button type="submit" class="btn-ghost btn-sm">Thêm</button>
+        </form>
+      ` : ''}
+    `;
   }
 
   function renderLabelBadges(labelIds = [], allLabels = []) {
@@ -2172,7 +2773,7 @@
     const renderRow = (t, isClosed = false) => {
       const totalSec = getTaskTotalSeconds(t);
       const subCount = (t.subtasks || []).length;
-      const isFocusing = p.activeFocus?.taskId === t.id && !p.activeFocus?.subtaskId;
+      const isFocusing = p.activeFocus?.source !== 'mastery' && p.activeFocus?.taskId === t.id && !p.activeFocus?.subtaskId;
       return `
         <div class="pt-task-row ${isClosed ? 'is-closed' : ''} ${isFocusing ? 'is-focusing' : ''}" data-open-task="${t.id}">
           <span class="status-dot ${t.status}" data-row-status="${t.id}" title="Đổi trạng thái">${STATUS_SYMBOL[t.status] || ''}</span>
@@ -2209,9 +2810,9 @@
     if (isSub && !sub) { pomoRuntime.selectedSubtaskId = null; return buildDetailViewHtml(p); }
 
     const item = isSub ? sub : task;
-    const isFocusing = isSub
+    const isFocusing = p.activeFocus?.source !== 'mastery' && (isSub
       ? (p.activeFocus?.taskId === task.id && p.activeFocus?.subtaskId === sub.id)
-      : (p.activeFocus?.taskId === task.id && !p.activeFocus?.subtaskId);
+      : (p.activeFocus?.taskId === task.id && !p.activeFocus?.subtaskId));
 
     const prObj = POMO_PRIORITIES.find(x => x.key === (item.priority || 'none')) || POMO_PRIORITIES[0];
 
@@ -2228,7 +2829,7 @@
     const closedSubs = !isSub ? (task.subtasks || []).filter(s => s.status === 'done' || s.status === 'canceled') : [];
 
     const renderSubRow = (st, isClosed = false) => {
-      const subFocusing = p.activeFocus?.taskId === task.id && p.activeFocus?.subtaskId === st.id;
+      const subFocusing = p.activeFocus?.source !== 'mastery' && p.activeFocus?.taskId === task.id && p.activeFocus?.subtaskId === st.id;
       return `
         <div class="pt-task-row ${isClosed ? 'is-closed' : ''} ${subFocusing ? 'is-focusing' : ''}" data-open-sub="${st.id}">
           <span class="status-dot ${st.status}" data-sub-status="${st.id}" title="Đổi trạng thái">${STATUS_SYMBOL[st.status] || ''}</span>
@@ -2243,16 +2844,19 @@
     return `
       <div class="pt-detail-nav">
         <button type="button" class="pt-back-btn" id="pt-detail-back">
-          ‹ Back <span style="color:var(--text-dim);font-weight:400;">${isSub ? escapeHtml(task.title) : 'Tasks'}</span>
+          ‹ Back <span style="color:var(--text-dim);font-weight:400;">${isSub ? escapeHtml(task.title) : 'Việc nhanh'}</span>
         </button>
         <button type="button" class="btn-icon danger-icon" id="pt-detail-delete" title="Xóa">🗑</button>
       </div>
 
       <div class="pt-detail-card">
         <input type="text" class="pt-detail-title-input" id="pt-detail-title" value="${escapeHtml(item.title)}" />
-        <button type="button" class="pt-focus-btn ${isFocusing ? 'active' : ''}" id="pt-btn-focus-this">
-          ${isFocusing ? '● Đang Focus mục này' : 'Focus'}
-        </button>
+        <div class="pt-detail-action-row">
+          <button type="button" class="pt-focus-btn ${isFocusing ? 'active' : ''}" id="pt-btn-focus-this">
+            ${isFocusing ? '● Đang Focus mục này' : 'Focus'}
+          </button>
+          ${!isSub ? `<button type="button" class="pt-move-mastery-btn" id="pt-btn-move-to-mastery" title="Chuyển task này (cùng toàn bộ giờ học & subtasks) sang cây Chuyên đề">↗ Chuyển vào Chuyên đề</button>` : ''}
+        </div>
         <div class="pt-time-breakdown">${timeSummary}</div>
 
         <div class="pt-props-grid">
@@ -2508,10 +3112,30 @@
     const p = ensurePomoState();
     const panel = document.getElementById('pomo-tasks-panel');
     if (!panel) return;
+    const subjects = getMasterySubjects();
+    const activeSrc = resolveActiveSource();
+    const curSub = activeSrc === 'quick' ? null : subjects.find(s => s.id === activeSrc) || null;
+
+    panel.querySelectorAll('[data-pt-source]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nextSrc = btn.dataset.ptSource;
+        if (nextSrc === activeSrc) return;
+        pomoRuntime.activeSource = nextSrc;
+        pomoRuntime.selectedMasteryNodeId = null;
+        pomoRuntime.selectedTaskId = null;
+        pomoRuntime.selectedSubtaskId = null;
+        pomoRuntime.inlineAddParentId = null;
+        pomoRuntime.masteryComposerOpen = false;
+        pomoRuntime.composerOpen = false;
+        renderPomoTasksPanel();
+      });
+    });
 
     document.getElementById('pt-btn-search')?.addEventListener('click', () => {
       pomoRuntime.showSearch = !pomoRuntime.showSearch;
+      if (!pomoRuntime.showSearch) pomoRuntime.searchQuery = '';
       renderPomoTasksPanel();
+      if (pomoRuntime.showSearch) document.getElementById('pt-search-input')?.focus();
     });
     document.getElementById('pt-btn-labels')?.addEventListener('click', openManageLabelsModal);
     document.getElementById('pt-btn-close')?.addEventListener('click', () => {
@@ -2520,17 +3144,311 @@
       renderPomoTasksPanel();
     });
 
-    document.getElementById('pt-search-input')?.addEventListener('input', (e) => {
-      pomoRuntime.searchQuery = e.target.value;
-      renderPomoTasksPanel();
-      const inp = document.getElementById('pt-search-input');
-      if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
-    });
+    const searchInp = document.getElementById('pt-search-input');
+    if (searchInp) {
+      searchInp.addEventListener('input', (e) => {
+        if (e.isComposing) return;
+        pomoRuntime.searchQuery = e.target.value;
+        renderPomoPanelBodyOnly();
+      });
+      searchInp.addEventListener('compositionend', (e) => {
+        pomoRuntime.searchQuery = e.target.value;
+        renderPomoPanelBodyOnly();
+      });
+    }
     document.getElementById('pt-filter-label')?.addEventListener('change', (e) => {
       pomoRuntime.filterLabel = e.target.value;
+      renderPomoPanelBodyOnly();
+    });
+
+    bindPomoPanelBodyEvents(p, curSub);
+  }
+
+  function bindPomoPanelBodyEvents(p, curSub) {
+    const body = document.getElementById('pt-body');
+    if (!body) return;
+    if (curSub) {
+      bindMasteryPanelBodyEvents(body, p, curSub);
+    } else {
+      bindQuickPanelBodyEvents(body, p);
+    }
+  }
+
+  function bindMasteryPanelBodyEvents(body, p, curSub) {
+    const M = window.StudyOSMastery;
+    if (!M || !curSub) return;
+
+    // Top-level Mastery composer
+    document.getElementById('pt-m-open-composer')?.addEventListener('click', () => {
+      pomoRuntime.masteryComposerOpen = true;
+      renderPomoTasksPanel();
+      document.getElementById('pt-m-new-title')?.focus();
+    });
+    document.getElementById('pt-m-cancel-composer')?.addEventListener('click', () => {
+      pomoRuntime.masteryComposerOpen = false;
+      pomoRuntime.masteryComposerDraft = { title: '', priority: 'none', dueDate: '', level: 0 };
+      renderPomoTasksPanel();
+    });
+    document.getElementById('pt-m-new-title')?.addEventListener('input', (e) => {
+      pomoRuntime.masteryComposerDraft.title = e.target.value;
+    });
+    document.getElementById('pt-m-comp-level')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openMasteryLevelPopover(e.currentTarget, pomoRuntime.masteryComposerDraft.level || 0, false, (lvl) => {
+        pomoRuntime.masteryComposerDraft.level = lvl;
+        renderPomoTasksPanel();
+      });
+    });
+    document.getElementById('pt-m-comp-priority')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openPriorityPopover(e.currentTarget, pomoRuntime.masteryComposerDraft.priority || 'none', (pr) => {
+        pomoRuntime.masteryComposerDraft.priority = pr;
+        renderPomoTasksPanel();
+      });
+    });
+    document.getElementById('pt-m-comp-due')?.addEventListener('change', (e) => {
+      pomoRuntime.masteryComposerDraft.dueDate = e.target.value;
+    });
+
+    const submitNewMasteryRoot = () => {
+      const name = (pomoRuntime.masteryComposerDraft.title || '').trim();
+      if (!name) return;
+      const d = pomoRuntime.masteryComposerDraft;
+      const lvl = Number(d.level) || 0;
+      const res = M.addNode(curSub.id, null, {
+        name,
+        level: lvl,
+        priority: d.priority || 'none',
+        dueDate: d.dueDate || ''
+      }, { source: 'pomo-ui' });
+      if (res.ok) {
+        pomoRuntime.masteryComposerOpen = false;
+        pomoRuntime.masteryComposerDraft = { title: '', priority: 'none', dueDate: '', level: 0 };
+        renderPomoTasksPanel();
+      }
+    };
+    document.getElementById('pt-m-comp-submit')?.addEventListener('click', submitNewMasteryRoot);
+    document.getElementById('pt-m-new-title')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); submitNewMasteryRoot(); }
+    });
+
+    document.getElementById('pt-m-toggle-closed')?.addEventListener('click', () => {
+      pomoRuntime.showClosedMastery = !pomoRuntime.showClosedMastery;
       renderPomoTasksPanel();
     });
 
+    // Tree toggle expand/collapse
+    body.querySelectorAll('[data-pm-toggle]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const nid = btn.dataset.pmToggle;
+        if (pomoRuntime.expandedMasteryIds.has(nid)) {
+          pomoRuntime.expandedMasteryIds.delete(nid);
+          if (pomoRuntime.inlineAddParentId === nid) pomoRuntime.inlineAddParentId = null;
+        } else {
+          pomoRuntime.expandedMasteryIds.add(nid);
+        }
+        renderPomoTasksPanel();
+      });
+    });
+
+    // Inline add child trigger & form
+    body.querySelectorAll('[data-pm-inline-add]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const pid = btn.dataset.pmInlineAdd;
+        pomoRuntime.inlineAddParentId = pid;
+        pomoRuntime.expandedMasteryIds.add(pid);
+        renderPomoTasksPanel();
+        document.getElementById('pt-m-inline-input')?.focus();
+      });
+    });
+
+    const inlineForm = document.getElementById('pt-m-inline-form');
+    if (inlineForm) {
+      inlineForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const inp = document.getElementById('pt-m-inline-input');
+        const name = (inp?.value || '').trim();
+        const pid = inlineForm.dataset.parentId;
+        if (!name || !pid) return;
+        const res = M.addNode(curSub.id, pid, { name }, { source: 'pomo-ui' });
+        if (res.ok) {
+          pomoRuntime.expandedMasteryIds.add(pid);
+          renderPomoTasksPanel();
+          document.getElementById('pt-m-inline-input')?.focus();
+        }
+      });
+      document.getElementById('pt-m-inline-cancel')?.addEventListener('click', () => {
+        pomoRuntime.inlineAddParentId = null;
+        renderPomoTasksPanel();
+      });
+    }
+
+    // Status dot popover (both tree rows and detail child rows)
+    body.querySelectorAll('[data-pm-status]').forEach(dot => {
+      dot.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const nid = dot.dataset.pmStatus;
+        const found = M.findNode(nid, curSub.id);
+        if (!found) return;
+        const metrics = M.getNodeMetrics(found.node, found.depth);
+        openStatusPopover(dot, metrics.derivedStatus, (newSt) => {
+          M.setNodeStatus(curSub.id, nid, newSt, { source: 'pomo-ui' });
+          renderPomoTasksPanel();
+        });
+      });
+    });
+
+    // Quick 1-tap Focus button on row
+    body.querySelectorAll('[data-pm-focus]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectMasteryFocus(curSub.id, btn.dataset.pmFocus);
+      });
+    });
+
+    // Open node in Breadcrumb Detail
+    body.querySelectorAll('[data-pm-open]').forEach(row => {
+      row.addEventListener('click', () => {
+        pomoRuntime.selectedMasteryNodeId = row.dataset.pmOpen;
+        pomoRuntime.inlineAddParentId = null;
+        renderPomoTasksPanel();
+      });
+    });
+
+    // Breadcrumb Detail View events
+    if (pomoRuntime.selectedMasteryNodeId) {
+      const found = M.findNode(pomoRuntime.selectedMasteryNodeId, curSub.id);
+      if (!found) return;
+      const node = found.node;
+      const metrics = M.getNodeMetrics(node, found.depth);
+
+      document.getElementById('pt-m-detail-back')?.addEventListener('click', (e) => {
+        const pid = e.currentTarget.dataset.parentId;
+        pomoRuntime.selectedMasteryNodeId = pid || null;
+        renderPomoTasksPanel();
+      });
+
+      body.querySelectorAll('[data-pm-crumb]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const cid = btn.dataset.pmCrumb;
+          pomoRuntime.selectedMasteryNodeId = cid || null;
+          renderPomoTasksPanel();
+        });
+      });
+
+      const titleInp = document.getElementById('pt-m-detail-title');
+      if (titleInp) {
+        const syncTitle = (val) => {
+          M.updateNode(curSub.id, node.id, { name: val }, { source: 'pomo-title-input' });
+          const crumbCur = body.querySelector('.pt-crumb-cur');
+          if (crumbCur) crumbCur.textContent = val;
+          updatePomoTimerUI();
+        };
+        titleInp.addEventListener('input', (e) => {
+          if (e.isComposing) return;
+          syncTitle(e.target.value);
+        });
+        titleInp.addEventListener('compositionend', (e) => syncTitle(e.target.value));
+      }
+
+      document.getElementById('pt-m-btn-focus-this')?.addEventListener('click', () => {
+        selectMasteryFocus(curSub.id, node.id);
+      });
+
+      document.getElementById('pt-m-det-status')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openStatusPopover(e.currentTarget, metrics.derivedStatus, (newSt) => {
+          M.setNodeStatus(curSub.id, node.id, newSt, { source: 'pomo-ui' });
+          renderPomoTasksPanel();
+        });
+      });
+
+      document.getElementById('pt-m-det-level')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openMasteryLevelPopover(e.currentTarget, metrics.derivedLevel, metrics.hasChildren, (lvl) => {
+          if (metrics.hasChildren) M.setSubtreeLevel(curSub.id, node.id, lvl, { source: 'pomo-ui' });
+          else M.setNodeLevel(curSub.id, node.id, lvl, { source: 'pomo-ui' });
+          renderPomoTasksPanel();
+        });
+      });
+
+      document.getElementById('pt-m-det-priority')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openPriorityPopover(e.currentTarget, node.priority || 'none', (pr) => {
+          M.updateNode(curSub.id, node.id, { priority: pr }, { source: 'pomo-ui' });
+          renderPomoTasksPanel();
+        });
+      });
+
+      document.getElementById('pt-m-det-due')?.addEventListener('change', (e) => {
+        M.updateNode(curSub.id, node.id, { dueDate: e.target.value }, { source: 'pomo-ui' });
+      });
+
+      const linkInp = document.getElementById('pt-m-detail-link');
+      if (linkInp) {
+        linkInp.addEventListener('input', (e) => {
+          const val = e.target.value;
+          M.updateNode(curSub.id, node.id, { link: val }, { source: 'pomo-link-input' });
+          const openA = document.getElementById('pt-m-detail-link-open');
+          if (openA) {
+            const trimmed = val.trim();
+            if (trimmed) {
+              openA.href = normalizeUrl(trimmed);
+              openA.classList.remove('hidden');
+            } else {
+              openA.href = '#';
+              openA.classList.add('hidden');
+            }
+          }
+        });
+      }
+
+      const notesEl = document.getElementById('pt-m-detail-notes');
+      if (notesEl) {
+        const syncNote = (val) => {
+          M.updateNode(curSub.id, node.id, { note: val }, { source: 'pomo-note-input' });
+        };
+        notesEl.addEventListener('input', (e) => {
+          if (e.isComposing) return;
+          syncNote(e.target.value);
+        });
+        notesEl.addEventListener('compositionend', (e) => syncNote(e.target.value));
+      }
+
+      document.getElementById('pt-m-detail-delete')?.addEventListener('click', async () => {
+        const ok = await askConfirm({
+          title: 'Xóa mục chuyên đề này?',
+          message: `Bạn có chắc muốn xóa "${node.name}"${metrics.hasChildren ? ' và toàn bộ mục con bên trong' : ''}? Hành động này sẽ đồng bộ xóa ở cả tab Chuyên đề.`,
+          confirmText: 'Xóa',
+          danger: true
+        });
+        if (!ok) return;
+        const parentId = found.parent ? found.parent.id : null;
+        M.deleteNode(curSub.id, node.id, { source: 'pomo-ui' });
+        pomoRuntime.selectedMasteryNodeId = parentId;
+        updatePomoTimerUI();
+        renderPomoTasksPanel();
+        showToast('Đã xóa mục chuyên đề.');
+      });
+
+      document.getElementById('pt-m-add-child-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const inp = document.getElementById('pt-m-new-child-title');
+        const name = (inp?.value || '').trim();
+        if (!name) return;
+        const res = M.addNode(curSub.id, node.id, { name }, { source: 'pomo-ui' });
+        if (res.ok) {
+          pomoRuntime.expandedMasteryIds.add(node.id);
+          renderPomoTasksPanel();
+          document.getElementById('pt-m-new-child-title')?.focus();
+        }
+      });
+    }
+  }
+
+  function bindQuickPanelBodyEvents(body, p) {
     document.getElementById('pt-open-composer')?.addEventListener('click', () => {
       pomoRuntime.composerOpen = true;
       renderPomoTasksPanel();
@@ -2606,7 +3524,7 @@
       renderPomoTasksPanel();
     });
 
-    panel.querySelectorAll('[data-row-status]').forEach(dot => {
+    body.querySelectorAll('[data-row-status]').forEach(dot => {
       dot.addEventListener('click', (e) => {
         e.stopPropagation();
         const t = p.tasks.find(x => x.id === dot.dataset.rowStatus);
@@ -2619,7 +3537,7 @@
       });
     });
 
-    panel.querySelectorAll('[data-open-task]').forEach(row => {
+    body.querySelectorAll('[data-open-task]').forEach(row => {
       row.addEventListener('click', () => {
         pomoRuntime.selectedTaskId = row.dataset.openTask;
         pomoRuntime.selectedSubtaskId = null;
@@ -2645,11 +3563,15 @@
 
       document.getElementById('pt-btn-focus-this')?.addEventListener('click', () => {
         flushUnsavedSeconds();
-        p.activeFocus = { taskId: task.id, subtaskId: isSub ? sub.id : null };
+        p.activeFocus = { source: 'quick', taskId: task.id, subtaskId: isSub ? sub.id : null };
         saveState();
         updatePomoTimerUI();
         renderPomoTasksPanel();
         showToast(`Đã chọn Focus: ${getActiveFocusLabel()}`);
+      });
+
+      document.getElementById('pt-btn-move-to-mastery')?.addEventListener('click', () => {
+        if (task) openMoveToMasteryModal(task.id);
       });
 
       document.getElementById('pt-det-status')?.addEventListener('click', (e) => {
@@ -2696,11 +3618,11 @@
         if (!ok) return;
         if (isSub) {
           task.subtasks = task.subtasks.filter(s => s.id !== sub.id);
-          if (p.activeFocus?.subtaskId === sub.id) p.activeFocus = null;
+          if (p.activeFocus?.source !== 'mastery' && p.activeFocus?.subtaskId === sub.id) p.activeFocus = null;
           pomoRuntime.selectedSubtaskId = null;
         } else {
           p.tasks = p.tasks.filter(x => x.id !== task.id);
-          if (p.activeFocus?.taskId === task.id) p.activeFocus = null;
+          if (p.activeFocus?.source !== 'mastery' && p.activeFocus?.taskId === task.id) p.activeFocus = null;
           pomoRuntime.selectedTaskId = null;
         }
         saveState();
@@ -2736,7 +3658,7 @@
         renderPomoTasksPanel();
       });
 
-      panel.querySelectorAll('[data-sub-status]').forEach(dot => {
+      body.querySelectorAll('[data-sub-status]').forEach(dot => {
         dot.addEventListener('click', (e) => {
           e.stopPropagation();
           const st = (task.subtasks || []).find(x => x.id === dot.dataset.subStatus);
@@ -2749,7 +3671,7 @@
         });
       });
 
-      panel.querySelectorAll('[data-open-sub]').forEach(row => {
+      body.querySelectorAll('[data-open-sub]').forEach(row => {
         row.addEventListener('click', () => {
           pomoRuntime.selectedSubtaskId = row.dataset.openSub;
           renderPomoTasksPanel();
@@ -2779,7 +3701,10 @@
       p.tasks.unshift(pt);
     }
     flushUnsavedSeconds();
-    p.activeFocus = { taskId: pt.id, subtaskId: null };
+    p.activeFocus = { source: 'quick', taskId: pt.id, subtaskId: null };
+    pomoRuntime.activeSource = 'quick';
+    pomoRuntime.selectedTaskId = null;
+    pomoRuntime.selectedSubtaskId = null;
     saveState();
     if (typeof switchTab === 'function') switchTab('pomodoro');
     if (!pomoRuntime.running) {
@@ -2791,11 +3716,57 @@
     showToast(`Đang Focus: ${calT.title}`);
   };
 
+  // Focus 1 chạm từ Tab Chuyên đề (cây 4 tầng)
+  window.startFocusForMasteryNode = function (subjectId, nodeId) {
+    const M = window.StudyOSMastery;
+    const found = M ? M.findNode(nodeId, subjectId) : null;
+    if (!found) return;
+    if (pomoRuntime.appMode === 'exam') {
+      showToast('Đang ở chế độ Thi thật — hãy chuyển về Học bình thường trước.');
+      return;
+    }
+
+    pomoRuntime.panelOpen = true;
+    document.getElementById('btn-pomo-toggle-tasks')?.classList.add('active');
+    pomoRuntime.activeSource = found.subject.id;
+    found.path.slice(0, -1).forEach(anc => pomoRuntime.expandedMasteryIds.add(anc.id));
+    pomoRuntime.selectedMasteryNodeId = null;
+    pomoRuntime.inlineAddParentId = null;
+
+    selectMasteryFocus(found.subject.id, found.node.id, { silentToast: true });
+
+    if (typeof switchTab === 'function') switchTab('pomodoro');
+    if (!pomoRuntime.running) {
+      if (pomoRuntime.mode !== 'focus') resetPomoToMode('focus');
+      togglePomoTimer();
+    }
+    updatePomoTimerUI();
+    renderPomoTasksPanel();
+    showToast(`Đang Focus: ${getActiveFocusLabel()}`);
+  };
+
   document.addEventListener('DOMContentLoaded', () => {
     cleanupLegacyExamTimerTab();
     renderPomoShell();
   });
-window.addEventListener('studyos:synced', () => {
+
+  window.addEventListener('studyos:mastery-changed', (e) => {
+    const src = e.detail?.source;
+    if (src === 'pomo-title-input' || src === 'pomo-note-input' || src === 'pomo-link-input') {
+      updatePomoTimerUI();
+      return;
+    }
+    if (src === 'timer') {
+      updatePomoTimerUI();
+      if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
+      return;
+    }
+    if (src === 'pomo-ui' || src === 'pomo-migrate') return;
+    updatePomoTimerUI();
+    if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
+  });
+
+  window.addEventListener('studyos:synced', () => {
     updatePomoTimerUI();
     renderPomoTasksPanel();
   });
