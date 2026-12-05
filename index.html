@@ -13,8 +13,8 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
   <link rel="stylesheet" href="style.css?v=18" />
   <link rel="stylesheet" href="pomodoro.css?v=13" />
-  <link rel="stylesheet" href="mobile.css?v=18" />
-  <link rel="stylesheet" href="mastery.css?v=16" />
+  <link rel="stylesheet" href="mobile.css?v=19" />
+  <link rel="stylesheet" href="mastery.css?v=17" />
 </head>
 <body>
   <div class="app-shell">
@@ -52,10 +52,6 @@
         <button class="nav-item active" data-tab="calendar">
           <span class="nav-icon">◫</span>
           <span>Lịch tuần & TKB</span>
-        </button>
-        <button class="nav-item" data-tab="exams">
-          <span class="nav-icon">▤</span>
-          <span>Bảng luyện đề</span>
         </button>
         <button class="nav-item" data-tab="timer">
           <span class="nav-icon">◔</span>
@@ -143,50 +139,6 @@
               <div class="cal-time-labels" id="cal-time-labels"></div>
               <div class="cal-columns-container" id="cal-columns-container"></div>
             </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 2: EXAMS TABLE -->
-      <section class="view" id="view-exams">
-        <header class="view-header">
-          <div class="header-left">
-            <h1>Bảng theo dõi luyện đề</h1>
-          </div>
-          <div class="header-right">
-            <input type="text" class="input-search" id="exam-search-input" placeholder="Tìm tên đề, chuyên đề, ghi chú..." />
-            <button class="btn-primary" id="btn-open-exam-modal">+ Thêm đề thi</button>
-          </div>
-        </header>
-
-        <div class="filter-bar" id="exam-subject-filters">
-          <button class="filter-pill active" data-subject="all">Tất cả</button>
-          <button class="filter-pill" data-subject="hsg">HSG Toán</button>
-          <button class="filter-pill" data-subject="toan">Toán TN</button>
-          <button class="filter-pill" data-subject="ly">Vật lí</button>
-          <button class="filter-pill" data-subject="hoa">Hóa học</button>
-        </div>
-
-        <div class="table-card">
-          <div class="table-responsive">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th style="width: 48px;">STT</th>
-                  <th>Tên đề & Ngày</th>
-                  <th style="width: 110px;">Môn</th>
-                  <th style="width: 95px;">Thời gian</th>
-                  <th style="width: 95px;">Điểm</th>
-                  <th>Chi tiết điểm & Câu sai</th>
-                  <th>Lỗi sai & Nhận xét</th>
-                  <th style="width: 105px;">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody id="exams-table-body"></tbody>
-            </table>
-          </div>
-          <div class="empty-state hidden" id="exams-empty-state">
-            Chưa có đề thi thử nào được lưu. Nhấn <strong>+ Thêm đề thi</strong> hoặc dùng tab <strong>Bấm giờ thi</strong> để bắt đầu.
           </div>
         </div>
       </section>
@@ -667,13 +619,13 @@
   <!-- TOAST -->
   <div class="toast hidden" id="toast"></div>
 
-  <script src="app.js?v=16"></script>
+  <script src="app.js?v=17"></script>
   <script src="mastery-store.js?v=5"></script>
-  <script src="resources.js?v=2"></script>
+  <script src="resources.js?v=3"></script>
   <script src="automation.js?v=6"></script>
   <script src="pomodoro.js?v=13"></script>
   <script src="music.js?v=12"></script>
-  <script src="mastery.js?v=18"></script>
-  <script type="module" src="sync.js?v=9"></script>
+  <script src="mastery.js?v=19"></script>
+  <script type="module" src="sync.js?v=10"></script>
 </body>
 </html>

@@ -83,6 +83,18 @@
   let activeMasteryLevelFilter = 'all';
   let activeMasteryKindFilter = 'all'; // 'all' | 'topic' | 'exam'
   let masterySearchQuery = '';
+  let activeMasterySubView = 'tree'; // 'tree' | 'history'
+  let mhSubjectFilter = 'all';
+  let mhCategoryFilter = 'all';
+  let mhReasonFilter = 'all';
+  let mhLevelFilter = 'all';
+  let mhSearchQuery = '';
+  let mhGroupMode = 'latest'; // 'latest' | 'grouped'
+  let expandedStandaloneBlock = true;
+  const expandedStandaloneCatIds = new Set();
+  const knownStandaloneCatIds = new Set();
+  const expandedHistoryGroupIds = new Set();
+  const knownHistoryGroupIds = new Set();
   let editingNodeRef = null; // { subId, nodeId, origLevel, origStatus, origKind }
   let editingSubjectId = null;
   const expandedNodeIds = new Set();
@@ -621,10 +633,15 @@
       const btnMastery = document.createElement('button');
       btnMastery.className = 'nav-item';
       btnMastery.dataset.tab = 'mastery';
-      btnMastery.innerHTML = `<span class="nav-icon">▦</span><span>Chuyên đề</span>`;
-      const analyticsBtn = nav.querySelector('[data-tab="analytics"]');
-      if (analyticsBtn) nav.insertBefore(btnMastery, analyticsBtn);
-      else nav.appendChild(btnMastery);
+      btnMastery.innerHTML = `<span class="nav-icon">▦</span><span>Chuyên đề &amp; Luyện đề</span>`;
+      const calBtn = nav.querySelector('[data-tab="calendar"]');
+      if (calBtn && calBtn.parentNode === nav) {
+        calBtn.insertAdjacentElement('afterend', btnMastery);
+      } else {
+        const pomoBtn = nav.querySelector('[data-tab="pomodoro"]');
+        if (pomoBtn) nav.insertBefore(btnMastery, pomoBtn);
+        else nav.appendChild(btnMastery);
+      }
     }
 
     if (!document.getElementById('view-today')) {
@@ -654,73 +671,121 @@
       secMastery.innerHTML = `
         <header class="view-header">
           <div class="header-left">
-            <h1>Bản đồ làm chủ chuyên đề</h1>
+            <h1>Chuyên đề &amp; Luyện đề</h1>
           </div>
           <div class="header-right">
+            <button type="button" class="btn-primary btn-sm" id="btn-mastery-add-exam">+ Thêm đề thi</button>
             <button type="button" class="btn-ghost btn-sm" id="btn-mastery-ai-syllabus">✨ AI Tách mục lục</button>
             <button type="button" class="btn-ghost btn-sm accent-outline" id="btn-mastery-auto-schedule">⚡ Xếp lịch ôn dạng yếu</button>
             <button type="button" class="btn-ghost btn-sm" id="btn-mastery-add-sub">+ Thêm môn</button>
           </div>
         </header>
         <div class="mastery-scroll-wrap">
-          <div class="filter-bar" id="mastery-subject-tabs"></div>
-          <div class="mastery-summary-card" id="mastery-summary-card"></div>
-          <div id="mastery-hsg-sync-panel"></div>
-          <form class="mastery-add-form" id="form-mastery-add-topic">
-            <input type="text" id="input-mastery-topic-name" placeholder="Nhập tên chuyên đề / sách / khóa học mới..." required />
-            <input type="text" id="input-mastery-topic-note" placeholder="Ghi chú ngắn (tùy chọn)..." />
-            <div class="mastery-add-form-btns">
-              <button type="submit" class="btn-primary btn-sm">+ Thêm mục</button>
-              <button type="button" class="btn-ghost btn-sm" id="btn-mastery-subject-outline" title="Dán mục lục thụt lề nhiều tầng (tối đa 4 cấp)">📋 Dán mục lục</button>
-              <button type="button" class="btn-ghost btn-sm accent-outline" id="btn-mastery-batch-exams" title="Tạo nhanh Bộ đề / Sách luyện đề N câu (VD: 40 đề)">+ Bộ đề nhanh</button>
-            </div>
-          </form>
-          <div class="mastery-subject-outline-box hidden" id="mastery-subject-outline-box">
-            <div class="mastery-outline-head">
-              <div class="mastery-bulk-hint">
-                Thụt đầu dòng bằng phím <code>Tab</code> hoặc dấu cách (2 hoặc 4 khoảng trắng) để tạo cây tới <strong>4 cấp</strong>: <em>Sách/Khóa → Chương → Dạng → Bài tập</em>. Tự bỏ dấu <code>-</code>, <code>•</code>, <code>*</code> và gộp thông minh không trùng lặp.
-              </div>
-              <button type="button" class="btn-ghost btn-sm" id="btn-mastery-outline-sample">Dán mẫu thử</button>
-            </div>
-            <textarea id="input-mastery-subject-outline" class="ms-bulk-textarea ms-outline-textarea" rows="6" placeholder="Sách Chinh phục Toán 12&#10;  Chương 1: Ứng dụng đạo hàm&#10;    Dạng 1: Tính đơn điệu&#10;      Bài tập 1–10: Cơ bản&#10;      Bài tập 11–20: Chứa tham số m&#10;    Dạng 2: Cực trị hàm số"></textarea>
-            <div class="mastery-outline-footer">
-              <div class="mastery-outline-preview-col">
-                <div class="outline-live-preview" id="mastery-subject-outline-preview">Nhập hoặc dán mục lục để xem trước số mục theo cấp.</div>
-                <label class="mastery-outline-detect-chk">
-                  <input type="checkbox" id="chk-mastery-outline-detect-exams" checked />
-                  <span>Tự nhận diện Bộ đề &amp; Đề thi</span>
-                </label>
-              </div>
-              <div class="mastery-bulk-actions">
-                <button type="button" class="btn-ghost btn-sm" id="btn-mastery-outline-close">Đóng</button>
-                <button type="button" class="btn-primary btn-sm" id="btn-mastery-outline-import">✓ Nhập mục lục</button>
-              </div>
-            </div>
+          <div class="ms-subview-switch" id="mastery-subview-switch" role="tablist">
+            <button type="button" class="ms-subview-btn active" data-ms-subview="tree" role="tab">🌳 Cây Chuyên đề &amp; Bộ đề</button>
+            <button type="button" class="ms-subview-btn" data-ms-subview="history" role="tab">📋 Lịch sử đề đã làm <span class="ms-pending-pill hidden" id="ms-history-pending-pill"></span></button>
           </div>
-          <div class="mastery-toolbar-row">
-            <div class="mastery-filter-groups">
-              <div class="filter-bar compact" id="mastery-kind-filters">
-                <button type="button" class="filter-pill active" data-mkind="all">Tất cả</button>
-                <button type="button" class="filter-pill" data-mkind="topic">📚 Chuyên đề</button>
-                <button type="button" class="filter-pill" data-mkind="exam">📝 Bộ đề / Đề thi</button>
+
+          <div id="mastery-tree-pane">
+            <div class="filter-bar" id="mastery-subject-tabs"></div>
+            <div class="mastery-summary-card" id="mastery-summary-card"></div>
+            <div id="mastery-hsg-sync-panel"></div>
+            <form class="mastery-add-form" id="form-mastery-add-topic">
+              <input type="text" id="input-mastery-topic-name" placeholder="Nhập tên chuyên đề / sách / khóa học mới..." required />
+              <input type="text" id="input-mastery-topic-note" placeholder="Ghi chú ngắn (tùy chọn)..." />
+              <div class="mastery-add-form-btns">
+                <button type="submit" class="btn-primary btn-sm">+ Thêm mục</button>
+                <button type="button" class="btn-ghost btn-sm" id="btn-mastery-subject-outline" title="Dán mục lục thụt lề nhiều tầng (tối đa 4 cấp)">📋 Dán mục lục</button>
+                <button type="button" class="btn-ghost btn-sm accent-outline" id="btn-mastery-batch-exams" title="Tạo nhanh Bộ đề / Sách luyện đề N câu (VD: 40 đề)">+ Bộ đề nhanh</button>
               </div>
-              <div class="filter-bar compact" id="mastery-level-filters">
-                <button type="button" class="filter-pill active" data-mlvl="all">Tất cả mức</button>
-                <button type="button" class="filter-pill" data-mlvl="0">Chưa ôn</button>
-                <button type="button" class="filter-pill" data-mlvl="1">Còn yếu</button>
-                <button type="button" class="filter-pill" data-mlvl="2">Tạm ổn</button>
-                <button type="button" class="filter-pill" data-mlvl="3">Vững</button>
+            </form>
+            <div class="mastery-subject-outline-box hidden" id="mastery-subject-outline-box">
+              <div class="mastery-outline-head">
+                <div class="mastery-bulk-hint">
+                  Thụt đầu dòng bằng phím <code>Tab</code> hoặc dấu cách (2 hoặc 4 khoảng trắng) để tạo cây tới <strong>4 cấp</strong>: <em>Sách/Khóa → Chương → Dạng → Bài tập</em>. Tự bỏ dấu <code>-</code>, <code>•</code>, <code>*</code> và gộp thông minh không trùng lặp.
+                </div>
+                <button type="button" class="btn-ghost btn-sm" id="btn-mastery-outline-sample">Dán mẫu thử</button>
+              </div>
+              <textarea id="input-mastery-subject-outline" class="ms-bulk-textarea ms-outline-textarea" rows="6" placeholder="Sách Chinh phục Toán 12&#10;  Chương 1: Ứng dụng đạo hàm&#10;    Dạng 1: Tính đơn điệu&#10;      Bài tập 1–10: Cơ bản&#10;      Bài tập 11–20: Chứa tham số m&#10;    Dạng 2: Cực trị hàm số"></textarea>
+              <div class="mastery-outline-footer">
+                <div class="mastery-outline-preview-col">
+                  <div class="outline-live-preview" id="mastery-subject-outline-preview">Nhập hoặc dán mục lục để xem trước số mục theo cấp.</div>
+                  <label class="mastery-outline-detect-chk">
+                    <input type="checkbox" id="chk-mastery-outline-detect-exams" checked />
+                    <span>Tự nhận diện Bộ đề &amp; Đề thi</span>
+                  </label>
+                </div>
+                <div class="mastery-bulk-actions">
+                  <button type="button" class="btn-ghost btn-sm" id="btn-mastery-outline-close">Đóng</button>
+                  <button type="button" class="btn-primary btn-sm" id="btn-mastery-outline-import">✓ Nhập mục lục</button>
+                </div>
               </div>
             </div>
-            <div class="mastery-search-tools">
-              <div class="mastery-search-box">
-                <input type="text" class="input-search" id="input-mastery-search" placeholder="🔍 Tìm sách, chương, đề thi..." autocomplete="off" />
-                <button type="button" class="mastery-search-clear hidden" id="btn-mastery-search-clear" title="Xóa tìm kiếm">✕</button>
+            <div class="mastery-toolbar-row">
+              <div class="mastery-filter-groups">
+                <div class="filter-bar compact" id="mastery-kind-filters">
+                  <button type="button" class="filter-pill active" data-mkind="all">Tất cả</button>
+                  <button type="button" class="filter-pill" data-mkind="topic">📚 Chuyên đề</button>
+                  <button type="button" class="filter-pill" data-mkind="exam">📝 Bộ đề / Đề thi</button>
+                </div>
+                <div class="filter-bar compact" id="mastery-level-filters">
+                  <button type="button" class="filter-pill active" data-mlvl="all">Tất cả mức</button>
+                  <button type="button" class="filter-pill" data-mlvl="0">Chưa ôn</button>
+                  <button type="button" class="filter-pill" data-mlvl="1">Còn yếu</button>
+                  <button type="button" class="filter-pill" data-mlvl="2">Tạm ổn</button>
+                  <button type="button" class="filter-pill" data-mlvl="3">Vững</button>
+                </div>
               </div>
-              <button type="button" class="btn-ghost btn-sm" id="btn-mastery-toggle-all" title="Mở rộng hoặc thu gọn tất cả nhánh">Mở rộng hết</button>
+              <div class="mastery-search-tools">
+                <div class="mastery-search-box">
+                  <input type="text" class="input-search" id="input-mastery-search" placeholder="🔍 Tìm sách, chương, đề thi..." autocomplete="off" />
+                  <button type="button" class="mastery-search-clear hidden" id="btn-mastery-search-clear" title="Xóa tìm kiếm">✕</button>
+                </div>
+                <button type="button" class="btn-ghost btn-sm" id="btn-mastery-toggle-all" title="Mở rộng hoặc thu gọn tất cả nhánh">Mở rộng hết</button>
+              </div>
             </div>
+            <div class="mastery-topic-list" id="mastery-topic-list"></div>
+            <div class="mastery-standalone-wrap" id="mastery-standalone-exams-block"></div>
           </div>
-          <div class="mastery-topic-list" id="mastery-topic-list"></div>
+
+          <div id="mastery-history-pane" class="hidden">
+            <div class="mh-toolbar">
+              <div class="filter-bar compact" id="mh-subject-filters">
+                <button type="button" class="filter-pill active" data-mh-sub="all">Tất cả</button>
+                <button type="button" class="filter-pill" data-mh-sub="hsg">HSG Toán</button>
+                <button type="button" class="filter-pill" data-mh-sub="toan">Toán TN</button>
+                <button type="button" class="filter-pill" data-mh-sub="ly">Vật lí</button>
+                <button type="button" class="filter-pill" data-mh-sub="hoa">Hóa học</button>
+                <button type="button" class="filter-pill pending-filter-pill" id="mh-filter-pill-pending" data-mh-sub="pending">⏳ Chờ chấm (0)</button>
+              </div>
+              <div class="mh-controls-row">
+                <div class="mh-cat-group">
+                  <select id="mh-category-filter" class="select-control" title="Lọc theo loại đề"></select>
+                  <button type="button" class="btn-ghost btn-sm" id="btn-mh-manage-cats" title="Quản lý &amp; gộp loại đề">⚙ Loại đề</button>
+                </div>
+                <select id="mh-reason-filter" class="select-control" title="Lọc theo nguyên nhân mất điểm"></select>
+                <select id="mh-level-filter" class="select-control" title="Lọc theo mức độ câu sai">
+                  <option value="all">Mức độ câu sai (tất cả)</option>
+                  <option value="NB">NB · Nhận biết</option>
+                  <option value="TH">TH · Thông hiểu</option>
+                  <option value="VDT">VDT · Vận dụng thấp</option>
+                  <option value="VDC">VDC · Vận dụng cao</option>
+                </select>
+              </div>
+              <div class="mh-search-mode-row">
+                <div class="mastery-search-box mh-search-box">
+                  <input type="text" class="input-search" id="mh-search-input" placeholder="🔍 Tìm tên đề, chuyên đề, lỗi sai, nhận xét..." autocomplete="off" />
+                  <button type="button" class="mastery-search-clear hidden" id="btn-mh-search-clear" title="Xóa tìm kiếm">✕</button>
+                </div>
+                <div class="mastery-view-switcher mh-mode-switch" id="mh-group-mode-switch">
+                  <button type="button" class="mastery-view-btn active" data-mh-mode="latest">🕒 Mới nhất</button>
+                  <button type="button" class="mastery-view-btn" data-mh-mode="grouped">🗂 Gom theo Bộ đề / Loại đề</button>
+                </div>
+              </div>
+            </div>
+            <div class="mh-results-meta" id="mh-results-meta"></div>
+            <div class="mh-exams-list" id="mh-exams-list"></div>
+          </div>
         </div>
       `;
       main.appendChild(secMastery);
@@ -1654,6 +1719,7 @@
 
   window.jumpToMasteryNode = function (subjectId, nodeId) {
     ensureMasteryState();
+    activeMasterySubView = 'tree';
     const M = window.StudyOSMastery;
     const found = M ? M.findNode(nodeId, subjectId) : null;
     if (!found) {
@@ -1677,7 +1743,7 @@
     }
 
     if (typeof window.switchTab === 'function') window.switchTab('mastery');
-    else renderMastery();
+    else renderActiveMasterySubView();
 
     setTimeout(() => {
       const esc = (id) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
@@ -2449,8 +2515,601 @@
     btn.dataset.mode = hasExpandedInSub ? 'collapse' : 'expand';
   }
 
+  function syncPendingPillBadge() {
+    const pendingCount = (typeof state !== 'undefined' && Array.isArray(state?.exams))
+      ? state.exams.filter(e => Boolean(e && e.pending)).length
+      : 0;
+    const subPill = document.getElementById('ms-history-pending-pill');
+    if (subPill) {
+      subPill.textContent = `⏳ ${pendingCount}`;
+      subPill.classList.toggle('hidden', pendingCount === 0);
+    }
+    const filterPill = document.getElementById('mh-filter-pill-pending');
+    if (filterPill) {
+      filterPill.textContent = `⏳ Chờ chấm (${pendingCount})`;
+    }
+  }
+
+  function syncSubviewButtonsUI() {
+    const switchEl = document.getElementById('mastery-subview-switch');
+    const treePane = document.getElementById('mastery-tree-pane');
+    const historyPane = document.getElementById('mastery-history-pane');
+    if (switchEl) {
+      switchEl.querySelectorAll('.ms-subview-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.msSubview === activeMasterySubView);
+      });
+    }
+    if (treePane) treePane.classList.toggle('hidden', activeMasterySubView !== 'tree');
+    if (historyPane) historyPane.classList.toggle('hidden', activeMasterySubView !== 'history');
+  }
+
+  function isViewMasteryActive() {
+    return Boolean(document.getElementById('view-mastery')?.classList.contains('active'));
+  }
+
+  function mapMasterySubToExamSubKey(sub) {
+    if (!sub) return null;
+    if (typeof SUBJECTS !== 'undefined' && SUBJECTS[sub.id] && sub.id !== 'other') return sub.id;
+    const low = stripDiacritics(String(sub.name || '')).toLowerCase().trim();
+    if (low.includes('hsg')) return 'hsg';
+    if (low.includes('toan')) return 'toan';
+    if (low.includes('ly') || low.includes('li')) return 'ly';
+    if (low.includes('hoa')) return 'hoa';
+    return null;
+  }
+
+  function examMatchesSearch(ex, normQ, foldQ, extraLabel = '') {
+    if (!normQ) return true;
+    const cat = typeof getExamCategoryObj === 'function' ? getExamCategoryObj(ex.categoryId) : getExamCategoryObjSafe(ex.categoryId);
+    const wrongs = typeof window.extractWrongItemsFromExam === 'function'
+      ? window.extractWrongItemsFromExam(ex)
+      : (typeof extractWrongItemsFromExam === 'function' ? extractWrongItemsFromExam(ex) : []);
+    const wrongNotes = wrongs.map(w => w.note || '').join(' ');
+    const subName = (typeof SUBJECTS !== 'undefined' && SUBJECTS[ex.subject]?.name) || '';
+    const corpus = `${ex.name || ''} ${ex.topics || ''} ${ex.mistakes || ''} ${ex.comment || ''} ${cat?.name || ''} ${subName} ${extraLabel} ${wrongNotes}`.toLowerCase();
+    if (corpus.includes(normQ)) return true;
+    if (foldQ && stripDiacritics(corpus).includes(foldQ)) return true;
+    return false;
+  }
+
+  function renderStandaloneExamRowHtml(ex) {
+    const sub = (typeof SUBJECTS !== 'undefined' && SUBJECTS[ex.subject]) || { name: ex.subject, defaultTime: 50, maxScore: 10 };
+    const scoreCls = getExamScoreLevelClass(ex);
+    const isPending = Boolean(ex.pending);
+    const wrongs = typeof window.extractWrongItemsFromExam === 'function'
+      ? window.extractWrongItemsFromExam(ex)
+      : (typeof extractWrongItemsFromExam === 'function' ? extractWrongItemsFromExam(ex) : []);
+
+    let resultMetaHtml = '';
+    let detailChipsHtml = '';
+    if (isPending) {
+      const estTag = (ex.estimatedScore !== null && ex.estimatedScore !== undefined)
+        ? `<span class="mastery-exam-date">Ước lượng: ${Number(ex.estimatedScore).toFixed(2)}đ</span>`
+        : '';
+      resultMetaHtml = `<span class="mastery-exam-score-pill is-pending">⏳ Chờ chấm</span>${estTag}<span class="mastery-exam-date">${formatDateVN(ex.date)} · ${ex.duration || sub.defaultTime}p</span>`;
+    } else {
+      const details = buildExamDetailChipsHtml(ex);
+      resultMetaHtml = `<span class="mastery-exam-score-pill ${scoreCls}">${Number(ex.totalScore).toFixed(2)} / ${ex.maxScore}đ</span><span class="mastery-exam-date">${formatDateVN(ex.date)} · ${ex.duration || sub.defaultTime}p</span>`;
+      const levelCounts = {};
+      wrongs.forEach(w => { if (w.level) levelCounts[w.level] = (levelCounts[w.level] || 0) + 1; });
+      const levelBadgesHtml = Object.entries(levelCounts)
+        .map(([lvl, cnt]) => `<span class="level-badge ${lvl}">Sai ${cnt} ${lvl}</span>`)
+        .join('');
+      if (details.partsHtml || details.reasonsHtml || levelBadgesHtml) {
+        detailChipsHtml = `<div class="mastery-exam-detail-chips">${details.partsHtml}${levelBadgesHtml}${details.reasonsHtml}</div>`;
+      }
+    }
+
+    const notePreview = (ex.mistakes || ex.comment || '').trim();
+    const rowLvlCls = isPending ? 'lvl-ok' : (scoreCls === 'is-done-strong' ? 'lvl-strong' : (scoreCls === 'is-done-weak' ? 'lvl-weak' : 'lvl-ok'));
+
+    return `
+      <div class="mastery-sub-row mastery-exam-row ${rowLvlCls}" data-ms-sa-detail="${escapeHtml(ex.id)}" title="Nhấn để xem chi tiết đề & lỗi sai">
+        <div class="mastery-node-main">
+          <div class="mastery-sub-info">
+            <div class="mastery-sub-name-row">
+              <span class="mastery-sub-name">${escapeHtml(ex.name || 'Đề thi')}</span>
+              ${resultMetaHtml}
+            </div>
+            ${ex.topics ? `<div class="mastery-sub-note" style="color:var(--text-dim);">Chuyên đề: ${escapeHtml(ex.topics)}</div>` : ''}
+            ${detailChipsHtml}
+            ${notePreview ? `<div class="mastery-sub-note">${escapeHtml(notePreview)}</div>` : ''}
+          </div>
+        </div>
+        <div class="exam-action-group">
+          <button type="button" class="btn-ghost btn-sm mastery-exam-timer-btn" data-ms-sa-retake="${escapeHtml(ex.id)}" title="Bấm giờ Thi lại đề này">⏱ Thi</button>
+          <button type="button" class="btn-ghost btn-sm ${isPending ? 'accent-outline' : ''}" data-ms-sa-edit="${escapeHtml(ex.id)}">${isPending ? '✎ Nhập điểm' : '✎ Sửa'}</button>
+          <button type="button" class="btn-icon" data-ms-sa-del="${escapeHtml(ex.id)}" title="Xóa đề">✕</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderStandaloneExamsBlock(curSub, ctx) {
+    const wrap = document.getElementById('mastery-standalone-exams-block');
+    if (!wrap) return;
+    if (!curSub || ctx?.filterKind === 'topic') {
+      wrap.innerHTML = '';
+      return;
+    }
+
+    const subKey = mapMasterySubToExamSubKey(curSub);
+    if (!subKey) {
+      wrap.innerHTML = '';
+      return;
+    }
+
+    const M = window.StudyOSMastery;
+    const allExams = Array.isArray(state?.exams) ? state.exams : [];
+    const standaloneAll = allExams.filter(ex => {
+      if (!ex || ex.subject !== subKey) return false;
+      if (ex.masteryRef?.nodeId && M && typeof M.findNode === 'function') {
+        const hit = M.findNode(ex.masteryRef.nodeId, ex.masteryRef.subjectId);
+        if (hit) return false;
+      }
+      return true;
+    });
+
+    const visibleStandalone = standaloneAll.filter(ex => {
+      if (ctx?.isLevelFiltered) {
+        if (ctx.filterLvl === '0') {
+          if (!ex.pending) return false;
+        } else {
+          if (ex.pending || ex.totalScore === null || ex.totalScore === undefined) return false;
+          const lvl = M && typeof M.suggestLevelFromScore === 'function'
+            ? M.suggestLevelFromScore(ex.totalScore, ex.maxScore, ex.subject)
+            : 2;
+          if (lvl !== Number(ctx.filterLvl)) return false;
+        }
+      }
+      if (ctx?.hasSearch && !examMatchesSearch(ex, ctx.normQuery, ctx.foldQuery)) {
+        return false;
+      }
+      return true;
+    });
+
+    if (!visibleStandalone.length) {
+      wrap.innerHTML = '';
+      return;
+    }
+
+    visibleStandalone.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
+
+    const gradedCount = visibleStandalone.filter(ex => !ex.pending && ex.totalScore !== null && ex.totalScore !== undefined).length;
+    const pendingCount = visibleStandalone.filter(ex => Boolean(ex.pending)).length;
+    const isBlockOpen = expandedStandaloneBlock || Boolean(ctx?.hasSearch || ctx?.isLevelFiltered);
+
+    const groupsMap = new Map();
+    visibleStandalone.forEach(ex => {
+      const cat = typeof getExamCategoryObj === 'function' ? getExamCategoryObj(ex.categoryId) : { id: ex.categoryId || 'uncat', name: 'Chưa phân loại', color: '#9aa0a6' };
+      if (!groupsMap.has(cat.id)) groupsMap.set(cat.id, { cat, exams: [] });
+      groupsMap.get(cat.id).exams.push(ex);
+    });
+    const groups = Array.from(groupsMap.values());
+
+    let categoriesHtml = '';
+    if (isBlockOpen) {
+      categoriesHtml = `
+        <div class="mastery-subtopics-panel">
+          <div class="ms-standalone-groups">
+            ${groups.map(g => {
+              if (!knownStandaloneCatIds.has(g.cat.id)) {
+                knownStandaloneCatIds.add(g.cat.id);
+                expandedStandaloneCatIds.add(g.cat.id);
+              }
+              const isCatOpen = expandedStandaloneCatIds.has(g.cat.id) || Boolean(ctx?.hasSearch || ctx?.isLevelFiltered);
+              const gGraded = g.exams.filter(x => !x.pending && x.totalScore !== null && x.totalScore !== undefined);
+              const gPending = g.exams.filter(x => Boolean(x.pending)).length;
+              const scores = gGraded.map(x => Number(x.totalScore));
+              const avgStr = scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(2) : null;
+              const bestStr = scores.length ? Math.max(...scores).toFixed(2) : null;
+
+              return `
+                <div class="ms-standalone-cat-card">
+                  <div class="ms-standalone-cat-head" data-ms-sa-cat="${escapeHtml(g.cat.id)}">
+                    <div class="ms-standalone-cat-left">
+                      <button type="button" class="mastery-expand-btn is-sm ${isCatOpen ? 'is-open' : ''}" aria-label="Thu gọn/mở rộng">
+                        <span>${isCatOpen ? '▾' : '▸'}</span><span class="m-sub-cnt">${g.exams.length}</span>
+                      </button>
+                      <span class="cat-dot" style="background:${escapeHtml(g.cat.color || '#9aa0a6')};flex-shrink:0;"></span>
+                      <div class="ms-standalone-cat-info">
+                        <strong>${escapeHtml(g.cat.name)}</strong>
+                        <span class="mastery-mini-text">
+                          ${gGraded.length}/${g.exams.length} đã chấm${gPending ? ` · ${gPending} chờ` : ''}${avgStr !== null ? ` · TB ${avgStr}đ · Cao nhất ${bestStr}đ` : ''}
+                        </span>
+                      </div>
+                    </div>
+                    <button type="button" class="btn-ghost btn-sm" data-ms-sa-analytics="${escapeHtml(subKey)}|${escapeHtml(g.cat.id)}" title="Xem biểu đồ phong độ nhóm này">📊 Biểu đồ</button>
+                  </div>
+                  ${isCatOpen ? `<div class="mastery-sub-list ms-standalone-list">${g.exams.map(renderStandaloneExamRowHtml).join('')}</div>` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    wrap.innerHTML = `
+      <div class="mastery-topic-card ms-standalone-card ${isBlockOpen ? 'is-expanded' : ''}">
+        <div class="mastery-topic-row">
+          <div class="mastery-node-main">
+            <button type="button" class="mastery-expand-btn ${isBlockOpen ? 'is-open' : ''}" data-ms-sa-toggle-block="1" title="${isBlockOpen ? 'Thu gọn' : 'Mở rộng'}">
+              <span>${isBlockOpen ? '▾' : '▸'}</span><span class="m-sub-cnt">${visibleStandalone.length}</span>
+            </button>
+            <div class="mastery-topic-info" data-ms-sa-toggle-block="1">
+              <div class="mastery-topic-name-row">
+                <span class="mastery-topic-name">📝 Đề lẻ / Ngoài sách (${visibleStandalone.length})</span>
+                <span class="mastery-cat-chip">${groups.length} loại đề</span>
+              </div>
+              <div class="mastery-topic-submeta">
+                <span class="mastery-mini-text">Đề thi thử Sở/Trường hoặc đề nhận từ HSG · ${gradedCount} đã chấm${pendingCount ? ` · ${pendingCount} chờ chấm` : ''}</span>
+              </div>
+            </div>
+          </div>
+          <div class="mastery-topic-actions">
+            <button type="button" class="btn-ghost btn-sm" data-ms-sa-add="${escapeHtml(subKey)}">+ Thêm đề</button>
+            <button type="button" class="btn-ghost btn-sm" data-ms-sa-history="${escapeHtml(subKey)}">📋 Lịch sử</button>
+          </div>
+        </div>
+        ${categoriesHtml}
+      </div>
+    `;
+  }
+
+  function renderHistoryExamCardHtml(ex, opts = {}) {
+    const sub = (typeof SUBJECTS !== 'undefined' && SUBJECTS[ex.subject]) || SUBJECTS.toan || { name: ex.subject, defaultTime: 50, maxScore: 10 };
+    const cat = typeof getExamCategoryObj === 'function' ? getExamCategoryObj(ex.categoryId) : { id: 'uncat', name: 'Chưa phân loại', color: '#9aa0a6' };
+    const isPending = Boolean(ex.pending);
+    const scoreCls = getExamScoreLevelClass(ex);
+    const cardLvlCls = isPending ? 'lvl-ok' : (scoreCls === 'is-done-strong' ? 'lvl-strong' : (scoreCls === 'is-done-weak' ? 'lvl-weak' : 'lvl-ok'));
+
+    const M = window.StudyOSMastery;
+    let refBadgeHtml = '';
+    if (ex.masteryRef?.nodeId && M && typeof M.findNode === 'function') {
+      const hit = M.findNode(ex.masteryRef.nodeId, ex.masteryRef.subjectId);
+      if (hit) {
+        let badgeLabel = 'Bộ đề';
+        if (ex.masteryRef.setNodeId) {
+          const setHit = M.findNode(ex.masteryRef.setNodeId, ex.masteryRef.subjectId);
+          if (setHit?.node?.name) badgeLabel = setHit.node.name;
+        } else if (hit.path?.length > 1) {
+          badgeLabel = hit.path[hit.path.length - 2].name;
+        }
+        refBadgeHtml = `<button type="button" class="exam-mastery-ref-badge" data-mh-jump-mastery="${escapeHtml(hit.subject.id)}|${escapeHtml(hit.node.id)}" title="Xem đề này trong Cây Chuyên đề">📘 ${escapeHtml(badgeLabel)}</button>`;
+      }
+    }
+
+    const cats = Array.isArray(state?.examCategories) ? state.examCategories : [];
+    const catSelectHtml = `
+      <div class="cat-inline-wrap" title="Nhấn để đổi nhanh loại đề">
+        <span class="cat-dot" style="background:${escapeHtml(cat.color || '#9aa0a6')};"></span>
+        <select class="cat-inline-select" data-mh-quick-cat="${escapeHtml(ex.id)}">
+          ${cats.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === ex.categoryId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+        </select>
+      </div>
+    `;
+
+    const hasEst = ex.estimatedScore !== null && ex.estimatedScore !== undefined;
+    const scoreHtml = isPending
+      ? `<span class="mastery-exam-score-pill is-pending">⏳ Chờ chấm</span>${hasEst ? `<span class="mh-est-sub">Ước lượng: ${Number(ex.estimatedScore).toFixed(2)}đ</span>` : ''}`
+      : `<span class="mastery-exam-score-pill ${scoreCls}">${Number(ex.totalScore).toFixed(2)} <small>/ ${ex.maxScore}</small></span>`;
+
+    const wrongs = typeof window.extractWrongItemsFromExam === 'function'
+      ? window.extractWrongItemsFromExam(ex)
+      : (typeof extractWrongItemsFromExam === 'function' ? extractWrongItemsFromExam(ex) : []);
+
+    let partsHtml = '';
+    let reasonsHtml = '';
+    let levelBadgesHtml = '';
+    if (!isPending) {
+      const details = buildExamDetailChipsHtml(ex);
+      partsHtml = details.partsHtml || '';
+      reasonsHtml = details.reasonsHtml || '';
+      const levelCounts = {};
+      wrongs.forEach(w => { if (w.level) levelCounts[w.level] = (levelCounts[w.level] || 0) + 1; });
+      levelBadgesHtml = Object.entries(levelCounts)
+        .map(([lvl, cnt]) => `<span class="level-badge ${lvl}">Sai ${cnt} ${lvl}</span>`)
+        .join('');
+    }
+
+    const mistakeStr = (ex.mistakes || '').trim();
+    const commentStr = (ex.comment || '').trim();
+    const excerptParts = [];
+    if (mistakeStr) excerptParts.push(`<strong>${isPending ? 'Phân vân' : 'Lỗi'}:</strong> ${escapeHtml(mistakeStr)}`);
+    if (commentStr) excerptParts.push(`<span style="color:var(--text-muted);">${escapeHtml(commentStr)}</span>`);
+    const excerptHtml = excerptParts.length
+      ? `<div class="mh-card-excerpt">${excerptParts.join(' · ')}</div>`
+      : '';
+
+    return `
+      <div class="mastery-topic-card mh-exam-card ${cardLvlCls}" data-mh-open-detail="${escapeHtml(ex.id)}" title="Nhấn để xem Chi tiết Đề thi & Lỗi sai">
+        <div class="mh-card-top">
+          <div class="mh-card-head-left">
+            <div class="mh-card-title-row">
+              <span class="mh-card-title">${escapeHtml(ex.name || 'Đề thi')}</span>
+              <span class="subject-badge ${escapeHtml(ex.subject)}">${escapeHtml(sub.name)}</span>
+            </div>
+            <div class="mh-card-subline">
+              <span>📅 ${formatDateVN(ex.date)}</span>
+              <span>· ⏱ ${ex.duration || sub.defaultTime}p</span>
+              ${ex.topics ? `<span class="mh-topics-inline">· ${escapeHtml(ex.topics)}</span>` : ''}
+            </div>
+          </div>
+          <div class="mh-card-score-col">
+            ${scoreHtml}
+          </div>
+        </div>
+
+        <div class="mh-meta-row">
+          ${catSelectHtml}
+          ${opts.hideRefBadge ? '' : refBadgeHtml}
+        </div>
+
+        ${(partsHtml || levelBadgesHtml || reasonsHtml) ? `
+          <div class="mh-chips-block">
+            ${partsHtml || levelBadgesHtml ? `<div class="mastery-exam-detail-chips" style="margin-top:0;">${partsHtml}${levelBadgesHtml}</div>` : ''}
+            ${reasonsHtml ? `<div class="reason-tags-wrap" style="margin:0;">${reasonsHtml}</div>` : ''}
+          </div>
+        ` : ''}
+
+        ${excerptHtml}
+
+        <div class="mh-card-actions">
+          <button type="button" class="btn-ghost btn-sm" data-mh-open-detail-btn="${escapeHtml(ex.id)}">🔍 Chi tiết</button>
+          <button type="button" class="btn-ghost btn-sm mastery-exam-timer-btn" data-mh-retake="${escapeHtml(ex.id)}">⏱ Thi lại</button>
+          <button type="button" class="btn-ghost btn-sm ${isPending ? 'accent-outline' : ''}" data-mh-edit="${escapeHtml(ex.id)}">${isPending ? '✎ Nhập điểm' : '✎ Sửa'}</button>
+          <button type="button" class="btn-icon" data-mh-del="${escapeHtml(ex.id)}" title="Xóa đề">✕</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function syncHistoryFilterControls() {
+    syncPendingPillBadge();
+
+    document.querySelectorAll('#mh-subject-filters .filter-pill').forEach(p => {
+      p.classList.toggle('active', p.dataset.mhSub === mhSubjectFilter);
+    });
+
+    const catSel = document.getElementById('mh-category-filter');
+    const cats = Array.isArray(state?.examCategories) ? state.examCategories : [];
+    if (mhCategoryFilter !== 'all' && !cats.some(c => c.id === mhCategoryFilter)) {
+      mhCategoryFilter = 'all';
+    }
+    if (catSel) {
+      catSel.innerHTML = `<option value="all">Tất cả loại đề</option>` +
+        cats.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('');
+      catSel.value = mhCategoryFilter;
+    }
+
+    const reasonSel = document.getElementById('mh-reason-filter');
+    if (reasonSel) {
+      const reasons = typeof ALL_ERROR_REASONS !== 'undefined' ? ALL_ERROR_REASONS : [];
+      reasonSel.innerHTML = `<option value="all">Tất cả nguyên nhân mất điểm</option>` +
+        reasons.map(r => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('');
+      reasonSel.value = reasons.includes(mhReasonFilter) ? mhReasonFilter : 'all';
+      mhReasonFilter = reasonSel.value;
+    }
+
+    const levelSel = document.getElementById('mh-level-filter');
+    if (levelSel) {
+      levelSel.value = ['all', 'NB', 'TH', 'VDT', 'VDC'].includes(mhLevelFilter) ? mhLevelFilter : 'all';
+      mhLevelFilter = levelSel.value;
+    }
+
+    const searchInp = document.getElementById('mh-search-input');
+    if (searchInp && document.activeElement !== searchInp && searchInp.value !== mhSearchQuery) {
+      searchInp.value = mhSearchQuery;
+    }
+    document.getElementById('btn-mh-search-clear')?.classList.toggle('hidden', !mhSearchQuery.trim());
+
+    document.querySelectorAll('#mh-group-mode-switch .mastery-view-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.mhMode === mhGroupMode);
+    });
+  }
+
+  function renderExamHistoryView() {
+    ensureMasteryState();
+    syncHistoryFilterControls();
+
+    const listWrap = document.getElementById('mh-exams-list');
+    const metaWrap = document.getElementById('mh-results-meta');
+    if (!listWrap) return;
+
+    const allExams = Array.isArray(state?.exams) ? state.exams : [];
+    const normQ = mhSearchQuery.trim().toLowerCase();
+    const foldQ = normQ ? stripDiacritics(normQ) : '';
+    const M = window.StudyOSMastery;
+
+    let filtered = allExams.filter(ex => {
+      if (!ex) return false;
+      if (mhSubjectFilter === 'pending') {
+        if (!ex.pending) return false;
+      } else if (mhSubjectFilter !== 'all') {
+        if (ex.subject !== mhSubjectFilter) return false;
+      }
+      if (mhCategoryFilter !== 'all' && ex.categoryId !== mhCategoryFilter) {
+        return false;
+      }
+      if (mhReasonFilter !== 'all') {
+        if (!Array.isArray(ex.reasons) || !ex.reasons.includes(mhReasonFilter)) return false;
+      }
+      if (mhLevelFilter !== 'all') {
+        const wrongs = typeof window.extractWrongItemsFromExam === 'function'
+          ? window.extractWrongItemsFromExam(ex)
+          : (typeof extractWrongItemsFromExam === 'function' ? extractWrongItemsFromExam(ex) : []);
+        if (!wrongs.some(w => w.level === mhLevelFilter)) return false;
+      }
+      if (normQ) {
+        let extra = '';
+        if (ex.masteryRef?.setNodeId && M && typeof M.findNode === 'function') {
+          const sh = M.findNode(ex.masteryRef.setNodeId, ex.masteryRef.subjectId);
+          if (sh?.node?.name) extra = sh.node.name;
+        }
+        if (!examMatchesSearch(ex, normQ, foldQ, extra)) return false;
+      }
+      return true;
+    });
+
+    filtered.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
+
+    const hasAnyFilter = mhSubjectFilter !== 'all' || mhCategoryFilter !== 'all' || mhReasonFilter !== 'all' || mhLevelFilter !== 'all' || Boolean(normQ);
+    if (metaWrap) {
+      metaWrap.innerHTML = `
+        <span>Hiển thị <strong>${filtered.length}</strong> / ${allExams.length} đề thi</span>
+        ${hasAnyFilter ? `<button type="button" class="btn-link-muted" id="btn-mh-reset-filters">↺ Xóa bộ lọc</button>` : ''}
+      `;
+    }
+
+    if (!filtered.length) {
+      listWrap.innerHTML = allExams.length === 0
+        ? `<div class="empty-state" style="padding:28px 14px;">Chưa có đề thi nào được lưu. Nhấn <strong>+ Thêm đề thi</strong> ở góc trên hoặc bấm <strong>⏱ Thi thật</strong> trong Bộ đề để bắt đầu.</div>`
+        : `<div class="empty-state" style="padding:28px 14px;">Không tìm thấy đề thi nào khớp với bộ lọc hiện tại. ${hasAnyFilter ? `<button type="button" class="btn-ghost btn-sm" id="btn-mh-empty-reset" style="margin-left:6px;">↺ Hiện tất cả</button>` : ''}</div>`;
+      return;
+    }
+
+    if (mhGroupMode === 'latest') {
+      listWrap.innerHTML = filtered.map(ex => renderHistoryExamCardHtml(ex)).join('');
+      return;
+    }
+
+    // Grouped mode: Gom theo Bộ đề (nếu gắn node) hoặc Loại đề (nếu đề lẻ)
+    const groupsMap = new Map();
+    filtered.forEach(ex => {
+      let key = '';
+      let groupTitle = '';
+      let isSet = false;
+      let dotColor = '';
+      let setSubjectId = '';
+      let setNodeId = '';
+      let catId = ex.categoryId || 'uncat';
+
+      if (ex.masteryRef?.nodeId && M && typeof M.findNode === 'function') {
+        const hit = M.findNode(ex.masteryRef.nodeId, ex.masteryRef.subjectId);
+        if (hit) {
+          const setHit = ex.masteryRef.setNodeId
+            ? M.findNode(ex.masteryRef.setNodeId, ex.masteryRef.subjectId)
+            : (hit.parent ? { subject: hit.subject, node: hit.parent } : null);
+          if (setHit?.node) {
+            key = `set:${setHit.node.id}`;
+            groupTitle = setHit.node.name;
+            isSet = true;
+            setSubjectId = setHit.subject?.id || hit.subject.id;
+            setNodeId = setHit.node.id;
+            catId = setHit.node.examCategoryId || ex.categoryId || 'uncat';
+          }
+        }
+      }
+
+      const cat = typeof getExamCategoryObj === 'function' ? getExamCategoryObj(catId) : { id: catId, name: 'Chưa phân loại', color: '#9aa0a6' };
+      if (!key) {
+        key = `cat:${cat.id}`;
+        groupTitle = cat.name;
+        dotColor = cat.color || '#9aa0a6';
+      } else {
+        dotColor = cat.color || '#8ab4f8';
+      }
+
+      if (!groupsMap.has(key)) {
+        groupsMap.set(key, {
+          key,
+          title: groupTitle,
+          isSet,
+          dotColor,
+          setSubjectId,
+          setNodeId,
+          catId: cat.id,
+          exams: []
+        });
+      }
+      groupsMap.get(key).exams.push(ex);
+    });
+
+    const groups = Array.from(groupsMap.values());
+    listWrap.innerHTML = groups.map((g, idx) => {
+      if (!knownHistoryGroupIds.has(g.key)) {
+        knownHistoryGroupIds.add(g.key);
+        if (idx === 0) expandedHistoryGroupIds.add(g.key);
+      }
+      const isOpen = expandedHistoryGroupIds.has(g.key) || Boolean(normQ);
+      const graded = g.exams.filter(x => !x.pending && x.totalScore !== null && x.totalScore !== undefined);
+      const pendingCnt = g.exams.filter(x => Boolean(x.pending)).length;
+      const maxSet = new Set(graded.map(x => Number(x.maxScore) || 10));
+      const sameScale = maxSet.size <= 1;
+      const scores = graded.map(x => Number(x.totalScore));
+      const avgStr = sameScale && scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(2) : null;
+      const bestStr = sameScale && scores.length ? Math.max(...scores).toFixed(2) : null;
+      const analyticsSub = g.exams[0]?.subject || 'hsg';
+
+      return `
+        <div class="mastery-topic-card mh-group-card ${isOpen ? 'is-expanded' : ''}">
+          <div class="mastery-topic-row mh-group-head" data-mh-group-toggle="${escapeHtml(g.key)}">
+            <div class="mastery-node-main">
+              <button type="button" class="mastery-expand-btn ${isOpen ? 'is-open' : ''}">
+                <span>${isOpen ? '▾' : '▸'}</span><span class="m-sub-cnt">${g.exams.length}</span>
+              </button>
+              <span class="cat-dot" style="background:${escapeHtml(g.dotColor)};flex-shrink:0;"></span>
+              <div class="mastery-topic-info">
+                <div class="mastery-topic-name-row">
+                  <span class="mastery-topic-name">${escapeHtml(g.title)}</span>
+                  ${g.isSet ? `<span class="mastery-exam-set-badge">🗂 Bộ đề</span>` : `<span class="mastery-cat-chip">📝 Đề lẻ</span>`}
+                </div>
+                <div class="mastery-topic-submeta">
+                  <span class="mastery-mini-text">${graded.length}/${g.exams.length} đã chấm${pendingCnt ? ` · ${pendingCnt} chờ chấm` : ''}${avgStr !== null ? ` · TB ${avgStr}đ · Cao nhất ${bestStr}đ` : ''}</span>
+                </div>
+              </div>
+            </div>
+            <div class="mastery-topic-actions">
+              ${g.isSet && g.setNodeId ? `<button type="button" class="btn-ghost btn-sm" data-mh-jump-mastery="${escapeHtml(g.setSubjectId)}|${escapeHtml(g.setNodeId)}">🌳 Xem bộ</button>` : ''}
+              <button type="button" class="btn-ghost btn-sm" data-mh-group-analytics="${escapeHtml(analyticsSub)}|${escapeHtml(g.catId)}">📊 Biểu đồ</button>
+            </div>
+          </div>
+          ${isOpen ? `<div class="mh-group-body">${g.exams.map(ex => renderHistoryExamCardHtml(ex, { hideRefBadge: g.isSet })).join('')}</div>` : ''}
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderActiveMasterySubView() {
+    syncSubviewButtonsUI();
+    syncPendingPillBadge();
+    if (activeMasterySubView === 'history') {
+      renderExamHistoryView();
+    } else {
+      renderMastery();
+    }
+  }
+
+  window.openMasteryHistoryView = function (opts = {}) {
+    ensureMasteryState();
+    activeMasterySubView = 'history';
+    if (opts && typeof opts === 'object') {
+      if (opts.subject !== undefined) mhSubjectFilter = opts.subject || 'all';
+      if (opts.categoryId !== undefined) mhCategoryFilter = opts.categoryId || 'all';
+      if (opts.reason !== undefined) mhReasonFilter = opts.reason || 'all';
+      if (opts.level !== undefined) mhLevelFilter = opts.level || 'all';
+      if (opts.groupMode === 'latest' || opts.groupMode === 'grouped') mhGroupMode = opts.groupMode;
+      if (opts.search !== undefined) mhSearchQuery = String(opts.search || '');
+    }
+    if (typeof window.switchTab === 'function') {
+      window.switchTab('mastery');
+    } else {
+      renderActiveMasterySubView();
+    }
+  };
+
+  window.refreshUnifiedExamsView = function () {
+    syncPendingPillBadge();
+    if (isViewMasteryActive()) {
+      renderActiveMasterySubView();
+    }
+  };
+
   function renderMastery() {
     ensureMasteryState();
+    syncSubviewButtonsUI();
+    syncPendingPillBadge();
     const tabsWrap = document.getElementById('mastery-subject-tabs');
     const summaryWrap = document.getElementById('mastery-summary-card');
     const listWrap = document.getElementById('mastery-topic-list');
@@ -2521,17 +3180,6 @@
       return res.show;
     });
 
-    if (!visibleTop.length) {
-      const msg = hasSearch
-        ? `Không tìm thấy mục nào khớp với "${escapeHtml(masterySearchQuery.trim())}".`
-        : (activeMasteryKindFilter === 'exam'
-            ? 'Chưa có Bộ đề hay Đề thi nào trong môn này. Hãy bấm "+ Bộ đề nhanh" để tạo!'
-            : 'Không có mục nào khớp với bộ lọc hiện tại.');
-      listWrap.innerHTML = `<div class="empty-state" style="padding:26px 12px;">${msg}</div>`;
-      if (scrollWrap) scrollWrap.scrollTop = prevScrollTop;
-      return;
-    }
-
     const { nodeStats } = computeMasteryMistakeStats();
     const ctx = {
       filterLvl: activeMasteryLevelFilter,
@@ -2547,11 +3195,30 @@
       todayISO: formatDateISO(new Date())
     };
 
+    if (!visibleTop.length) {
+      renderStandaloneExamsBlock(curSub, ctx);
+      const standaloneBlock = document.getElementById('mastery-standalone-exams-block');
+      const hasStandaloneShown = Boolean(standaloneBlock && standaloneBlock.innerHTML.trim());
+      if (hasStandaloneShown) {
+        listWrap.innerHTML = '';
+      } else {
+        const msg = hasSearch
+          ? `Không tìm thấy mục nào khớp với "${escapeHtml(masterySearchQuery.trim())}".`
+          : (activeMasteryKindFilter === 'exam'
+              ? 'Chưa có Bộ đề hay Đề thi nào trong môn này. Hãy bấm "+ Bộ đề nhanh" hoặc "+ Thêm đề thi" để tạo!'
+              : 'Không có mục nào khớp với bộ lọc hiện tại.');
+        listWrap.innerHTML = `<div class="empty-state" style="padding:26px 12px;">${msg}</div>`;
+      }
+      if (scrollWrap) scrollWrap.scrollTop = prevScrollTop;
+      return;
+    }
+
     listWrap.innerHTML = visibleTop.map(t => {
       const realIdx = topics.findIndex(x => x.id === t.id);
       return renderMasteryNode(curSub, t, 1, realIdx, topics.length, ctx);
     }).join('');
 
+    renderStandaloneExamsBlock(curSub, ctx);
     if (scrollWrap) scrollWrap.scrollTop = prevScrollTop;
   }
 
@@ -2824,8 +3491,9 @@
 
   function handleExamSavedForMastery(exam) {
     ensureMasteryState();
-    if (document.getElementById('view-mastery')?.classList.contains('active')) {
-      renderMastery();
+    syncPendingPillBadge();
+    if (isViewMasteryActive()) {
+      renderActiveMasterySubView();
     }
     if (!exam || exam.pending || !examHasLostPoints(exam)) return;
 
@@ -2874,7 +3542,7 @@
           detail: { source: 'exam-weak-mark', subjectId: sub.id, action: 'bulk-weak' }
         }));
       }
-      renderMastery();
+      if (isViewMasteryActive()) renderActiveMasterySubView();
       showToast(`Đã chuyển ${candidates.length} mục sang trạng thái "Còn yếu".`);
     }, 150);
   }
@@ -2973,9 +3641,13 @@
   function bindEvents() {
     const origSwitchTab = window.switchTab;
     window.switchTab = function (tabName) {
+      if (tabName === 'exams' || tabName === 'mistakes') {
+        window.openMasteryHistoryView();
+        return;
+      }
       if (typeof origSwitchTab === 'function') origSwitchTab(tabName);
       if (tabName === 'today') renderTodayDashboard();
-      if (tabName === 'mastery') renderMastery();
+      if (tabName === 'mastery') renderActiveMasterySubView();
       const fab = document.getElementById('mobile-menu-fab');
       if (fab) fab.classList.toggle('hidden', tabName === 'pomodoro');
     };
@@ -2996,8 +3668,7 @@
     const todayBody = document.getElementById('today-dashboard-body');
     todayBody?.addEventListener('click', (e) => {
       if (e.target.closest('#btn-today-open-pending')) {
-        window.switchTab('exams');
-        document.getElementById('filter-pill-pending')?.click();
+        window.openMasteryHistoryView({ subject: 'pending' });
         return;
       }
 
@@ -3063,6 +3734,311 @@
         }
       };
     }
+
+    // Unified Subview Switcher & + Thêm đề thi
+    document.getElementById('mastery-subview-switch')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-ms-subview]');
+      if (!btn) return;
+      activeMasterySubView = btn.dataset.msSubview === 'history' ? 'history' : 'tree';
+      renderActiveMasterySubView();
+    });
+
+    document.getElementById('btn-mastery-add-exam')?.addEventListener('click', () => {
+      if (typeof openExamModal !== 'function') return;
+      let defaultSub = 'hsg';
+      if (activeMasterySubView === 'history' && typeof SUBJECTS !== 'undefined' && SUBJECTS[mhSubjectFilter] && mhSubjectFilter !== 'other') {
+        defaultSub = mhSubjectFilter;
+      } else {
+        const curSub = state.mastery?.find(s => s.id === activeMasterySubId);
+        defaultSub = mapMasterySubToExamSubKey(curSub) || 'hsg';
+      }
+      const preset = { subject: defaultSub };
+      if (activeMasterySubView === 'history' && mhCategoryFilter && mhCategoryFilter !== 'all') {
+        preset.categoryId = mhCategoryFilter;
+      }
+      openExamModal(null, preset);
+    });
+
+    // Standalone Exams Block (Đề lẻ / Ngoài sách trong góc nhìn Cây)
+    document.getElementById('mastery-standalone-exams-block')?.addEventListener('click', async (e) => {
+      const toggleBlock = e.target.closest('[data-ms-sa-toggle-block]');
+      if (toggleBlock) {
+        expandedStandaloneBlock = !expandedStandaloneBlock;
+        renderMastery();
+        return;
+      }
+      const addBtn = e.target.closest('[data-ms-sa-add]');
+      if (addBtn) {
+        e.stopPropagation();
+        if (typeof openExamModal === 'function') {
+          openExamModal(null, { subject: addBtn.dataset.msSaAdd || 'hsg' });
+        }
+        return;
+      }
+      const histBtn = e.target.closest('[data-ms-sa-history]');
+      if (histBtn) {
+        e.stopPropagation();
+        window.openMasteryHistoryView({ subject: histBtn.dataset.msSaHistory || 'all' });
+        return;
+      }
+      const analyticsBtn = e.target.closest('[data-ms-sa-analytics]');
+      if (analyticsBtn) {
+        e.stopPropagation();
+        const [subKey, catId] = (analyticsBtn.dataset.msSaAnalytics || '').split('|');
+        if (typeof window.openAnalyticsForCategory === 'function') {
+          window.openAnalyticsForCategory(subKey, catId);
+        } else {
+          window.switchTab('analytics');
+        }
+        return;
+      }
+      const catHead = e.target.closest('[data-ms-sa-cat]');
+      if (catHead) {
+        const cid = catHead.dataset.msSaCat;
+        if (expandedStandaloneCatIds.has(cid)) expandedStandaloneCatIds.delete(cid);
+        else expandedStandaloneCatIds.add(cid);
+        renderMastery();
+        return;
+      }
+      const retakeBtn = e.target.closest('[data-ms-sa-retake]');
+      if (retakeBtn) {
+        e.stopPropagation();
+        const ex = (state.exams || []).find(x => x.id === retakeBtn.dataset.msSaRetake);
+        if (!ex) return;
+        if (typeof window.startStandaloneExamTimer === 'function') {
+          window.startStandaloneExamTimer({ subject: ex.subject, name: ex.name, duration: ex.duration });
+        } else {
+          window.switchTab('pomodoro');
+        }
+        return;
+      }
+      const editBtn = e.target.closest('[data-ms-sa-edit]');
+      if (editBtn) {
+        e.stopPropagation();
+        const ex = (state.exams || []).find(x => x.id === editBtn.dataset.msSaEdit);
+        if (ex && typeof openExamModal === 'function') {
+          openExamModal(ex, { autoGrade: Boolean(ex.pending) });
+        }
+        return;
+      }
+      const delBtn = e.target.closest('[data-ms-sa-del]');
+      if (delBtn) {
+        e.stopPropagation();
+        const ex = (state.exams || []).find(x => x.id === delBtn.dataset.msSaDel);
+        if (!ex) return;
+        const deletedExam = { ...ex };
+        const ok = await askConfirm({
+          title: 'Xóa kết quả đề thi?',
+          message: `Bạn có chắc chắn muốn xóa đề "${ex.name || ''}" không?`,
+          confirmText: 'Xóa đề',
+          danger: true
+        });
+        if (!ok) return;
+        state.exams = state.exams.filter(x => x.id !== ex.id);
+        saveState();
+        if (typeof renderAnalytics === 'function') renderAnalytics();
+        window.dispatchEvent(new CustomEvent('studyos:exam-deleted', { detail: { exam: deletedExam } }));
+        renderActiveMasterySubView();
+        showToast('Đã xóa đề thi.');
+        return;
+      }
+      if (e.target.closest('button, a, select, input')) return;
+      const detailRow = e.target.closest('[data-ms-sa-detail]');
+      if (detailRow && typeof window.openExamDetailModal === 'function') {
+        window.openExamDetailModal(detailRow.dataset.msSaDetail);
+      }
+    });
+
+    // Exam History Subview events (#mastery-history-pane)
+    document.getElementById('mh-subject-filters')?.addEventListener('click', (e) => {
+      const pill = e.target.closest('[data-mh-sub]');
+      if (!pill) return;
+      mhSubjectFilter = pill.dataset.mhSub || 'all';
+      mhCategoryFilter = 'all';
+      renderExamHistoryView();
+    });
+
+    document.getElementById('mh-category-filter')?.addEventListener('change', (e) => {
+      mhCategoryFilter = e.target.value || 'all';
+      renderExamHistoryView();
+    });
+
+    document.getElementById('btn-mh-manage-cats')?.addEventListener('click', () => {
+      if (typeof window.openManageExamCatsModal === 'function') {
+        window.openManageExamCatsModal();
+      }
+    });
+
+    document.getElementById('mh-reason-filter')?.addEventListener('change', (e) => {
+      mhReasonFilter = e.target.value || 'all';
+      renderExamHistoryView();
+    });
+
+    document.getElementById('mh-level-filter')?.addEventListener('change', (e) => {
+      mhLevelFilter = e.target.value || 'all';
+      renderExamHistoryView();
+    });
+
+    const mhSearchInp = document.getElementById('mh-search-input');
+    if (mhSearchInp) {
+      const applyMhSearch = () => {
+        mhSearchQuery = mhSearchInp.value || '';
+        renderExamHistoryView();
+      };
+      mhSearchInp.addEventListener('input', (e) => {
+        if (!e.isComposing) applyMhSearch();
+      });
+      mhSearchInp.addEventListener('compositionend', applyMhSearch);
+    }
+
+    document.getElementById('btn-mh-search-clear')?.addEventListener('click', () => {
+      mhSearchQuery = '';
+      const inp = document.getElementById('mh-search-input');
+      if (inp) {
+        inp.value = '';
+        inp.focus();
+      }
+      renderExamHistoryView();
+    });
+
+    document.getElementById('mh-group-mode-switch')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-mh-mode]');
+      if (!btn) return;
+      mhGroupMode = btn.dataset.mhMode === 'grouped' ? 'grouped' : 'latest';
+      renderExamHistoryView();
+    });
+
+    const resetHistoryFilters = () => {
+      mhSubjectFilter = 'all';
+      mhCategoryFilter = 'all';
+      mhReasonFilter = 'all';
+      mhLevelFilter = 'all';
+      mhSearchQuery = '';
+      const inp = document.getElementById('mh-search-input');
+      if (inp) inp.value = '';
+      renderExamHistoryView();
+    };
+
+    document.getElementById('mh-results-meta')?.addEventListener('click', (e) => {
+      if (e.target.closest('#btn-mh-reset-filters')) resetHistoryFilters();
+    });
+
+    const mhListEl = document.getElementById('mh-exams-list');
+    mhListEl?.addEventListener('change', (e) => {
+      const sel = e.target.closest('[data-mh-quick-cat]');
+      if (!sel) return;
+      const ex = (state.exams || []).find(x => x.id === sel.dataset.mhQuickCat);
+      if (!ex) return;
+      ex.categoryId = sel.value;
+      saveState();
+      if (typeof renderAnalytics === 'function') renderAnalytics();
+      renderExamHistoryView();
+      const catName = (typeof getExamCategoryObj === 'function' ? getExamCategoryObj(ex.categoryId).name : '') || 'Loại đề đã chọn';
+      showToast(`Đã chuyển loại đề sang: ${catName}`);
+    });
+
+    mhListEl?.addEventListener('click', async (e) => {
+      if (e.target.closest('#btn-mh-empty-reset')) {
+        resetHistoryFilters();
+        return;
+      }
+
+      const jumpBtn = e.target.closest('[data-mh-jump-mastery]');
+      if (jumpBtn) {
+        e.stopPropagation();
+        const [subId, nodeId] = (jumpBtn.dataset.mhJumpMastery || '').split('|');
+        if (typeof window.jumpToMasteryNode === 'function') {
+          window.jumpToMasteryNode(subId, nodeId);
+        }
+        return;
+      }
+
+      const groupAnalyticsBtn = e.target.closest('[data-mh-group-analytics]');
+      if (groupAnalyticsBtn) {
+        e.stopPropagation();
+        const [subKey, catId] = (groupAnalyticsBtn.dataset.mhGroupAnalytics || '').split('|');
+        if (typeof window.openAnalyticsForCategory === 'function') {
+          window.openAnalyticsForCategory(subKey, catId);
+        } else {
+          window.switchTab('analytics');
+        }
+        return;
+      }
+
+      const groupToggle = e.target.closest('[data-mh-group-toggle]');
+      if (groupToggle) {
+        const gKey = groupToggle.dataset.mhGroupToggle;
+        if (expandedHistoryGroupIds.has(gKey)) expandedHistoryGroupIds.delete(gKey);
+        else expandedHistoryGroupIds.add(gKey);
+        renderExamHistoryView();
+        return;
+      }
+
+      const editBtn = e.target.closest('[data-mh-edit]');
+      if (editBtn) {
+        e.stopPropagation();
+        const ex = (state.exams || []).find(x => x.id === editBtn.dataset.mhEdit);
+        if (ex && typeof openExamModal === 'function') {
+          openExamModal(ex, {
+            autoGrade: Boolean(ex.pending),
+            masteryRef: ex.masteryRef || undefined
+          });
+        }
+        return;
+      }
+
+      const retakeBtn = e.target.closest('[data-mh-retake]');
+      if (retakeBtn) {
+        e.stopPropagation();
+        const ex = (state.exams || []).find(x => x.id === retakeBtn.dataset.mhRetake);
+        if (!ex) return;
+        if (ex.masteryRef?.nodeId && typeof window.startExamTimerForMasteryNode === 'function') {
+          window.startExamTimerForMasteryNode(ex.masteryRef.subjectId, ex.masteryRef.nodeId);
+        } else if (typeof window.startStandaloneExamTimer === 'function') {
+          window.startStandaloneExamTimer({ subject: ex.subject, name: ex.name, duration: ex.duration });
+        } else {
+          window.switchTab('pomodoro');
+        }
+        return;
+      }
+
+      const delBtn = e.target.closest('[data-mh-del]');
+      if (delBtn) {
+        e.stopPropagation();
+        const ex = (state.exams || []).find(x => x.id === delBtn.dataset.mhDel);
+        if (!ex) return;
+        const deletedExam = { ...ex };
+        const ok = await askConfirm({
+          title: 'Xóa kết quả đề thi?',
+          message: `Bạn có chắc chắn muốn xóa đề "${ex.name || ''}" không?`,
+          confirmText: 'Xóa đề',
+          danger: true
+        });
+        if (!ok) return;
+        state.exams = state.exams.filter(x => x.id !== ex.id);
+        saveState();
+        if (typeof renderAnalytics === 'function') renderAnalytics();
+        window.dispatchEvent(new CustomEvent('studyos:exam-deleted', { detail: { exam: deletedExam } }));
+        renderActiveMasterySubView();
+        showToast('Đã xóa đề thi.');
+        return;
+      }
+
+      const detailBtn = e.target.closest('[data-mh-open-detail-btn]');
+      if (detailBtn) {
+        e.stopPropagation();
+        if (typeof window.openExamDetailModal === 'function') {
+          window.openExamDetailModal(detailBtn.dataset.mhOpenDetailBtn);
+        }
+        return;
+      }
+
+      if (e.target.closest('select, button, a, input')) return;
+      const card = e.target.closest('[data-mh-open-detail]');
+      if (card && typeof window.openExamDetailModal === 'function') {
+        window.openExamDetailModal(card.dataset.mhOpenDetail);
+      }
+    });
 
     // Topic Mastery events
     document.getElementById('mastery-subject-tabs')?.addEventListener('click', (e) => {
@@ -4166,7 +5142,6 @@
     }
 
     document.getElementById('exam-subject')?.addEventListener('change', renderExamTopicSuggestions);
-    document.getElementById('btn-open-exam-modal')?.addEventListener('click', () => setTimeout(renderExamTopicSuggestions, 30));
     document.getElementById('exam-topics')?.addEventListener('input', (e) => {
       if (!e.isComposing) renderExamTopicSuggestions();
     });
@@ -4275,7 +5250,7 @@
       });
     }
 
-    // Bridge Modal actions (Nộp bài -> Bảng luyện đề)
+    // Bridge Modal actions (Nộp bài -> Chuyên đề & Luyện đề)
     const closeBridge = () => document.getElementById('modal-exam-submit-bridge')?.classList.add('hidden');
     document.getElementById('btn-close-exam-bridge')?.addEventListener('click', closeBridge);
     document.getElementById('btn-bridge-cancel')?.addEventListener('click', closeBridge);
@@ -4293,7 +5268,16 @@
       }
 
       closeBridge();
-      window.switchTab('exams');
+      if (activeRef && activeRef.nodeId) {
+        if (typeof window.jumpToMasteryNode === 'function') {
+          window.jumpToMasteryNode(activeRef.subjectId, activeRef.nodeId);
+        } else {
+          activeMasterySubView = 'tree';
+          window.switchTab('mastery');
+        }
+      } else {
+        window.openMasteryHistoryView({ subject: subject || 'all' });
+      }
 
       if (typeof openExamModal === 'function') {
         if (activeRef && activeRef.nodeId) {
@@ -4372,26 +5356,29 @@
     });
 
     window.addEventListener('studyos:exam-deleted', () => {
-      if (document.getElementById('view-mastery')?.classList.contains('active')) renderMastery();
+      syncPendingPillBadge();
+      if (isViewMasteryActive()) renderActiveMasterySubView();
       if (document.getElementById('view-today')?.classList.contains('active')) renderTodayDashboard();
     });
 
     window.addEventListener('studyos:synced', () => {
       ensureMasteryState();
+      syncPendingPillBadge();
       if (document.getElementById('view-today')?.classList.contains('active')) renderTodayDashboard();
-      if (document.getElementById('view-mastery')?.classList.contains('active')) renderMastery();
+      if (isViewMasteryActive()) renderActiveMasterySubView();
     });
 
     window.addEventListener('studyos:hsg-synced', () => {
       if (document.getElementById('view-today')?.classList.contains('active')) renderTodayDashboard();
-      if (document.getElementById('view-mastery')?.classList.contains('active')) renderMastery();
+      if (isViewMasteryActive()) renderActiveMasterySubView();
     });
 
     window.addEventListener('studyos:mastery-changed', (e) => {
       const src = e.detail?.source;
       if (src === 'mastery-render' || src === 'mastery-ui') return;
-      if (document.getElementById('view-mastery')?.classList.contains('active')) {
-        renderMastery();
+      syncPendingPillBadge();
+      if (isViewMasteryActive()) {
+        renderActiveMasterySubView();
       }
       if (e.detail?.kind !== 'seconds' && document.getElementById('view-today')?.classList.contains('active')) {
         renderTodayDashboard();
@@ -4404,6 +5391,7 @@
     injectViewsAndNav();
     initExamSubmitBridge();
     bindEvents();
+    syncPendingPillBadge();
 
     if (window.innerWidth <= 960 && document.getElementById('view-today')) {
       window.switchTab('today');

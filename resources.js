@@ -1233,7 +1233,11 @@
       }
 
       setTimeout(() => {
-        if (typeof window.switchTab === 'function') window.switchTab('exams');
+        if (typeof window.openMasteryHistoryView === 'function') {
+          window.openMasteryHistoryView({ subject: 'hsg' });
+        } else if (typeof window.switchTab === 'function') {
+          window.switchTab('mastery');
+        }
         if (typeof openExamModal === 'function') {
           openExamModal(null, {
             subject: 'hsg',

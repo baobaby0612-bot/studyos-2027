@@ -1886,3 +1886,306 @@
 .mastery-grid-selected-card .is-detail-clickable:hover {
   opacity: 0.92;
 }
+
+/* ================= PHASE 2 (UNIFIED): SUBVIEW SWITCH, STANDALONE EXAMS & EXAM HISTORY ================= */
+.ms-subview-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  align-self: flex-start;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.ms-subview-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 7px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.ms-subview-btn:hover {
+  color: var(--text-main);
+}
+.ms-subview-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  box-shadow: inset 0 0 0 1px rgba(159, 133, 247, 0.35);
+}
+.ms-pending-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(253, 214, 99, 0.18);
+  border: 1px solid rgba(253, 214, 99, 0.45);
+  color: #fdd663;
+}
+
+#mastery-tree-pane,
+#mastery-history-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* Standalone Exams (Đề lẻ / Ngoài sách trong góc nhìn Cây) */
+.mastery-standalone-wrap:empty {
+  display: none;
+}
+.ms-standalone-card {
+  border-left-color: #8ab4f8;
+}
+.ms-standalone-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ms-standalone-cat-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.ms-standalone-cat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.ms-standalone-cat-head:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+.ms-standalone-cat-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.ms-standalone-cat-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.ms-standalone-cat-info strong {
+  font-size: 13px;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+.ms-standalone-list {
+  padding: 0 8px 8px;
+  gap: 6px;
+}
+
+/* Exam History Pane (#mastery-history-pane) */
+.mh-toolbar {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mh-toolbar .filter-bar {
+  margin-bottom: 0;
+}
+.mh-controls-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.4fr) minmax(170px, 1fr) minmax(170px, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+.mh-cat-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mh-cat-group select {
+  flex: 1;
+  min-width: 0;
+}
+.mh-cat-group button {
+  flex-shrink: 0;
+}
+.mh-controls-row .select-control {
+  width: 100%;
+  min-width: 0;
+}
+.mh-search-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mh-search-box {
+  flex: 1 1 240px;
+  max-width: none;
+}
+.mh-mode-switch {
+  flex-shrink: 0;
+}
+.mh-results-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 0 2px;
+}
+.mh-exams-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+/* Exam History Card */
+.mh-exam-card {
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+}
+.mh-exam-card:hover {
+  border-color: var(--border-light);
+}
+.mh-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.mh-card-head-left {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mh-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.mh-card-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+.mh-card-subline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.mh-topics-inline {
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.mh-card-score-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.mh-card-score-col .mastery-exam-score-pill {
+  font-size: 13px;
+  padding: 3px 10px;
+}
+.mh-card-score-col .mastery-exam-score-pill small {
+  font-weight: 400;
+  opacity: 0.75;
+  margin-left: 2px;
+}
+.mh-est-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: 'JetBrains Mono', monospace;
+}
+.mh-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.mh-meta-row .cat-inline-wrap {
+  margin-top: 0;
+}
+.mh-chips-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.mh-card-excerpt {
+  font-size: 12px;
+  color: var(--text-main);
+  line-height: 1.45;
+  background: var(--bg-root);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 9px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.mh-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+/* History Grouped Card */
+.mh-group-head {
+  cursor: pointer;
+}
+.mh-group-body {
+  background: var(--bg-root);
+  border-top: 1px solid var(--border);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (max-width: 960px) {
+  .mh-controls-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .mh-cat-group {
+    grid-column: 1 / -1;
+  }
+}

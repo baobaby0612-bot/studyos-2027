@@ -526,11 +526,11 @@ function initMobileNavigation() {
     menuBtn.classList.toggle('hidden', tabName === 'pomodoro');
   };
 
-  document.querySelectorAll('.nav-item').forEach(btn => {
-    btn.addEventListener('click', () => {
-      document.body.classList.remove('mobile-menu-open');
-      syncMenuFabVisibility(btn.dataset.tab);
-    });
+  document.querySelector('.nav-menu')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.nav-item');
+    if (!btn) return;
+    document.body.classList.remove('mobile-menu-open');
+    syncMenuFabVisibility(btn.dataset.tab);
   });
 
   document.addEventListener('click', (e) => {

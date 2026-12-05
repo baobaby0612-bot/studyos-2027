@@ -299,26 +299,7 @@ function injectDynamicControls() {
     document.head.appendChild(stEl);
   }
 
-  // 1. Bảng luyện đề: nút "Chờ chấm" + dropdown lọc Loại đề
-  const filterBar = document.getElementById('exam-subject-filters');
-  if (filterBar && !document.getElementById('filter-pill-pending')) {
-    const btn = document.createElement('button');
-    btn.className = 'filter-pill pending-filter-pill';
-    btn.dataset.subject = 'pending';
-    btn.id = 'filter-pill-pending';
-    btn.textContent = 'Chờ chấm (0)';
-    filterBar.appendChild(btn);
-  }
-
-  const examsHeaderRight = document.querySelector('#view-exams .header-right');
-  if (examsHeaderRight && !document.getElementById('exam-filter-category')) {
-    const sel = document.createElement('select');
-    sel.id = 'exam-filter-category';
-    sel.className = 'select-control';
-    sel.style.maxWidth = '195px';
-    const addBtn = document.getElementById('btn-open-exam-modal');
-    examsHeaderRight.insertBefore(sel, addBtn);
-  }
+  // 1. Bảng luyện đề đã được hợp nhất vào tab Chuyên đề & Luyện đề (#view-mastery)
 
   // 2. Modal Thêm / Sửa đề thi: Banner nguồn sách + Loại đề + Chờ chấm
   const formExam = document.getElementById('form-exam');
@@ -511,13 +492,13 @@ function refreshCategorySelects() {
     if (prev && cats.some(c => c.id === prev)) modalSel.value = prev;
   }
 
-  // 2. Dropdown lọc ở Bảng luyện đề
-  const tblSel = document.getElementById('exam-filter-category');
-  if (tblSel) {
-    tblSel.innerHTML = `<option value="all">Tất cả loại đề</option>` +
+  // 2. Dropdown lọc ở Lịch sử đề trong Tab Chuyên đề & Luyện đề
+  const mhCatSel = document.getElementById('mh-category-filter');
+  if (mhCatSel) {
+    const prevMh = mhCatSel.value || 'all';
+    mhCatSel.innerHTML = `<option value="all">Tất cả loại đề</option>` +
       cats.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
-    tblSel.value = cats.some(c => c.id === examFilterCategory) ? examFilterCategory : 'all';
-    examFilterCategory = tblSel.value;
+    mhCatSel.value = cats.some(c => c.id === prevMh) ? prevMh : 'all';
   }
 
   // 3. Dropdown lọc lỗi sai ở Tab Analytics
@@ -716,6 +697,7 @@ function openManageExamCatsModal() {
   renderManageExamCatsList();
   document.getElementById('modal-exam-cats').classList.remove('hidden');
 }
+window.openManageExamCatsModal = openManageExamCatsModal;
 
 // ================= CUSTOM CONFIRM DIALOG =================
 let confirmResolver = null;
@@ -1035,7 +1017,13 @@ function renderCountdowns() {
 }
 
 function switchTab(tabName) {
-  if (tabName === 'mistakes') tabName = 'exams';
+  if (tabName === 'exams' || tabName === 'mistakes') {
+    if (typeof window.openMasteryHistoryView === 'function') {
+      window.openMasteryHistoryView();
+      return;
+    }
+    tabName = 'mastery';
+  }
   document.querySelectorAll('.nav-item').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
   });
@@ -1043,7 +1031,6 @@ function switchTab(tabName) {
     v.classList.toggle('active', v.id === `view-${tabName}`);
   });
   if (tabName === 'calendar') renderCalendar();
-  if (tabName === 'exams') renderExamsTable();
   if (tabName === 'analytics') renderAnalytics();
 }
 
@@ -2284,164 +2271,12 @@ function extractWrongItemsFromExam(exam) {
   }
   return list;
 }
+window.extractWrongItemsFromExam = extractWrongItemsFromExam;
 
 function renderExamsTable() {
-  const tbody = document.getElementById('exams-table-body');
-  const emptyEl = document.getElementById('exams-empty-state');
-  const q = document.getElementById('exam-search-input').value.trim().toLowerCase();
-
-  const pendingCount = state.exams.filter(e => Boolean(e.pending)).length;
-  const pendingPill = document.getElementById('filter-pill-pending');
-  if (pendingPill) pendingPill.textContent = `Chờ chấm (${pendingCount})`;
-
-  let list = [...state.exams].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
-  if (examFilterSubject === 'pending') {
-    list = list.filter(e => Boolean(e.pending));
-  } else if (examFilterSubject !== 'all') {
-    list = list.filter(e => e.subject === examFilterSubject);
+  if (typeof window.refreshUnifiedExamsView === 'function') {
+    window.refreshUnifiedExamsView();
   }
-
-  if (examFilterCategory !== 'all') {
-    list = list.filter(e => e.categoryId === examFilterCategory);
-  }
-
-  if (q) {
-    list = list.filter(e =>
-      (e.name || '').toLowerCase().includes(q) ||
-      (e.topics || '').toLowerCase().includes(q) ||
-      (e.mistakes || '').toLowerCase().includes(q) ||
-      (e.comment || '').toLowerCase().includes(q)
-    );
-  }
-
-  if (!list.length) {
-    tbody.innerHTML = '';
-    emptyEl.classList.remove('hidden');
-    return;
-  }
-  emptyEl.classList.add('hidden');
-
-  const buildNotesHtml = (reasons = [], mistakeLabel, mistakes = '', comment = '') => {
-    const reasonsHtml = reasons.length
-      ? `<div class="reason-tags-wrap">${reasons.map(r => `<span class="reason-tag-sm">${escapeHtml(r)}</span>`).join('')}</div>`
-      : '';
-    const textParts = [];
-    if (mistakes) textParts.push(`<strong>${mistakeLabel}:</strong> ${escapeHtml(mistakes)}`);
-    if (comment) textParts.push(`<span style="color:var(--text-muted);">${escapeHtml(comment)}</span>`);
-    const combinedText = textParts.join('<br/>');
-    const isLong = (mistakes.length + comment.length) > 95;
-
-    return `
-      ${reasonsHtml}
-      ${combinedText ? `<div class="exam-note-clamp" data-toggle-note>${combinedText}</div>` : ''}
-      ${isLong ? `<button type="button" class="btn-expand-note" data-toggle-note>Xem thêm ▾</button>` : ''}`;
-  };
-
-  tbody.innerHTML = list.map((e, idx) => {
-    const sub = SUBJECTS[e.subject] || SUBJECTS.toan;
-    const cat = getExamCategoryObj(e.categoryId);
-    const catHtml = `
-      <div class="cat-inline-wrap" title="Nhấn để đổi nhanh loại đề">
-        <span class="cat-dot" style="background:${cat.color};"></span>
-        <select class="cat-inline-select" data-quick-cat="${e.id}">
-          ${(state.examCategories || []).map(c => `<option value="${c.id}" ${c.id === e.categoryId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
-        </select>
-      </div>`;
-    let refBadgeHtml = '';
-    if (e.masteryRef?.nodeId) {
-      let badgeLabel = 'Bộ đề';
-      const M = window.StudyOSMastery;
-      if (M && typeof M.findNode === 'function' && e.masteryRef.setNodeId) {
-        const setHit = M.findNode(e.masteryRef.setNodeId, e.masteryRef.subjectId);
-        if (setHit?.node?.name) badgeLabel = setHit.node.name;
-      }
-      refBadgeHtml = `<button type="button" class="exam-mastery-ref-badge" data-jump-mastery="${escapeHtml(e.masteryRef.subjectId || '')}|${escapeHtml(e.masteryRef.nodeId)}" title="Xem đề này trong tab Chuyên đề">📘 ${escapeHtml(badgeLabel)}</button>`;
-    }
-    const catAndRefHtml = `<div class="exam-cat-ref-row">${catHtml}${refBadgeHtml}</div>`;
-    const isPending = Boolean(e.pending);
-
-    if (isPending) {
-      const hasEst = e.estimatedScore !== null && e.estimatedScore !== undefined;
-      return `
-        <tr class="exam-row-clickable" data-open-exam-detail="${e.id}" title="Nhấn để xem chi tiết đề thi">
-          <td style="color:var(--text-dim);font-family:'JetBrains Mono',monospace;">${idx + 1}</td>
-          <td>
-            <div style="font-weight:600;">${escapeHtml(e.name)}</div>
-            <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">
-              ${formatDateVN(e.date)} ${e.topics ? `· ${escapeHtml(e.topics)}` : ''}
-            </div>
-            ${catAndRefHtml}
-          </td>
-          <td><span class="subject-badge ${e.subject}">${sub.name}</span></td>
-          <td style="font-family:'JetBrains Mono',monospace;font-size:12.5px;">${e.duration}p</td>
-          <td>
-            <span class="pending-badge">⏳ Chờ chấm</span>
-            ${hasEst ? `<div style="font-size:11px;color:var(--text-muted);margin-top:4px;font-family:'JetBrains Mono',monospace;">Ước lượng: ${Number(e.estimatedScore).toFixed(2)}</div>` : ''}
-          </td>
-          <td>
-            <span style="font-size:12px;color:var(--text-dim);font-style:italic;">Chưa vào điểm chi tiết</span>
-          </td>
-          <td class="exam-notes-cell">
-            ${buildNotesHtml([], 'Phân vân', e.mistakes, e.comment)}
-          </td>
-          <td>
-            <div style="display:flex;gap:6px;">
-              <button class="btn-ghost btn-sm accent-outline" data-grade-exam="${e.id}">Nhập điểm</button>
-              <button class="btn-icon" data-del-exam="${e.id}" title="Xóa">✕</button>
-            </div>
-          </td>
-        </tr>`;
-    }
-
-    const wrongs = extractWrongItemsFromExam(e);
-
-    let partsSummary = '';
-    if (e.subject === 'hsg' && e.scoring?.questions) {
-      partsSummary = e.scoring.questions
-        .map(item => `<span class="mini-chip">C${item.num}: ${item.score}/${item.max}</span>`)
-        .join('');
-    } else if (e.scoring?.parts) {
-      const p = e.scoring.parts;
-      partsSummary = `
-        <span class="mini-chip">PI: ${p.p1.score}</span>
-        <span class="mini-chip">PII: ${p.p2.score}</span>
-        <span class="mini-chip">PIII: ${p.p3.score}</span>`;
-    }
-
-    const levelCounts = {};
-    wrongs.forEach(w => { if (w.level) levelCounts[w.level] = (levelCounts[w.level] || 0) + 1; });
-    const levelSummary = Object.entries(levelCounts)
-      .map(([lvl, cnt]) => `<span class="level-badge ${lvl}">Sai ${cnt} ${lvl}</span>`)
-      .join(' ');
-
-    return `
-      <tr class="exam-row-clickable" data-open-exam-detail="${e.id}" title="Nhấn để xem chi tiết đề & lỗi sai">
-        <td style="color:var(--text-dim);font-family:'JetBrains Mono',monospace;">${idx + 1}</td>
-        <td>
-          <div style="font-weight:600;">${escapeHtml(e.name)}</div>
-          <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">
-            ${formatDateVN(e.date)} ${e.topics ? `· ${escapeHtml(e.topics)}` : ''}
-          </div>
-          ${catAndRefHtml}
-        </td>
-        <td><span class="subject-badge ${e.subject}">${sub.name}</span></td>
-        <td style="font-family:'JetBrains Mono',monospace;font-size:12.5px;">${e.duration}p</td>
-        <td><div class="score-pill">${Number(e.totalScore).toFixed(2)} <small>/ ${e.maxScore}</small></div></td>
-        <td>
-          <div class="part-mini-list">${partsSummary}</div>
-          ${levelSummary ? `<div style="margin-top:4px;">${levelSummary}</div>` : ''}
-        </td>
-        <td class="exam-notes-cell">
-          ${buildNotesHtml(e.reasons || [], 'Lỗi', e.mistakes, e.comment)}
-        </td>
-        <td>
-          <div style="display:flex;gap:6px;">
-            <button class="btn-ghost btn-sm" data-edit-exam="${e.id}">Sửa</button>
-            <button class="btn-icon" data-del-exam="${e.id}" title="Xóa">✕</button>
-          </div>
-        </td>
-      </tr>`;
-  }).join('');
 }
 
 // ================= MISTAKES SHIM & EXAM DETAIL POPUP (#modal-exam-detail) =================
@@ -3849,116 +3684,7 @@ function bindEvents() {
     renderCalendar();
   });
 
-  // Exams Tab filters & modal
-  document.getElementById('exam-subject-filters').addEventListener('click', (e) => {
-    const pill = e.target.closest('.filter-pill');
-    if (!pill) return;
-    examFilterSubject = pill.dataset.subject;
-    examFilterCategory = 'all';
-    const catSel = document.getElementById('exam-filter-category');
-    if (catSel) catSel.value = 'all';
-    document.querySelectorAll('#exam-subject-filters .filter-pill').forEach(p => p.classList.remove('active'));
-    pill.classList.add('active');
-    renderExamsTable();
-  });
-
-  document.getElementById('exams-table-body').addEventListener('change', (e) => {
-    const sel = e.target.closest('[data-quick-cat]');
-    if (!sel) return;
-    const ex = state.exams.find(x => x.id === sel.dataset.quickCat);
-    if (!ex) return;
-    ex.categoryId = sel.value;
-    saveState();
-    renderExamsTable();
-    renderMistakes();
-    renderAnalytics();
-    showToast(`Đã chuyển loại đề sang: ${getExamCategoryObj(ex.categoryId).name}`);
-  });
-
-  document.getElementById('exam-filter-category')?.addEventListener('change', (e) => {
-    examFilterCategory = e.target.value;
-    renderExamsTable();
-  });
-
-  document.getElementById('exam-search-input').addEventListener('input', (e) => {
-    if (!e.isComposing) renderExamsTable();
-  });
-  document.getElementById('exam-search-input').addEventListener('compositionend', renderExamsTable);
-  document.getElementById('btn-open-exam-modal').addEventListener('click', () => {
-    const activeSub = SUBJECTS[examFilterSubject] ? examFilterSubject : 'hsg';
-    openExamModal(null, { subject: activeSub });
-  });
-
-  document.getElementById('exams-table-body').addEventListener('click', async (e) => {
-    const toggleNote = e.target.closest('[data-toggle-note]');
-    if (toggleNote) {
-      const cell = toggleNote.closest('.exam-notes-cell');
-      const box = cell?.querySelector('.exam-note-clamp');
-      const btn = cell?.querySelector('.btn-expand-note');
-      if (box) {
-        const expanded = box.classList.toggle('expanded');
-        if (btn) btn.textContent = expanded ? 'Thu gọn ▴' : 'Xem thêm ▾';
-      }
-      return;
-    }
-
-    const jumpBtn = e.target.closest('[data-jump-mastery]');
-    if (jumpBtn) {
-      const [subId, nodeId] = (jumpBtn.dataset.jumpMastery || '').split('|');
-      if (typeof window.jumpToMasteryNode === 'function') {
-        window.jumpToMasteryNode(subId, nodeId);
-      } else if (typeof window.switchTab === 'function') {
-        window.switchTab('mastery');
-      } else {
-        switchTab('mastery');
-      }
-      return;
-    }
-
-    const gradeBtn = e.target.closest('[data-grade-exam]');
-    if (gradeBtn) {
-      const ex = state.exams.find(x => x.id === gradeBtn.dataset.gradeExam);
-      if (ex) openExamModal(ex, { autoGrade: true });
-      return;
-    }
-
-    const editBtn = e.target.closest('[data-edit-exam]');
-    if (editBtn) {
-      const ex = state.exams.find(x => x.id === editBtn.dataset.editExam);
-      if (ex) openExamModal(ex);
-      return;
-    }
-
-    const delBtn = e.target.closest('[data-del-exam]');
-    if (delBtn) {
-      const ex = state.exams.find(x => x.id === delBtn.dataset.delExam);
-      const deletedExam = ex ? { ...ex } : null;
-      const ok = await askConfirm({
-        title: 'Xóa kết quả đề thi?',
-        message: `Bạn có chắc chắn muốn xóa đề "${ex?.name || ''}" không?`,
-        confirmText: 'Xóa đề',
-        danger: true
-      });
-      if (!ok) return;
-      state.exams = state.exams.filter(x => x.id !== delBtn.dataset.delExam);
-      saveState();
-      renderExamsTable();
-      renderMistakes();
-      renderAnalytics();
-      if (deletedExam) {
-        window.dispatchEvent(new CustomEvent('studyos:exam-deleted', { detail: { exam: deletedExam } }));
-      }
-      showToast('Đã xóa đề thi.');
-      return;
-    }
-
-    if (e.target.closest('select, button, a, input')) return;
-    const detailRow = e.target.closest('[data-open-exam-detail]');
-    if (detailRow) {
-      openExamDetailModal(detailRow.dataset.openExamDetail);
-    }
-  });
-
+  // Modal Đề thi events (bảng luyện đề đã gộp vào mastery.js)
   document.getElementById('exam-is-pending')?.addEventListener('change', syncExamPendingUI);
 
   document.getElementById('exam-subject').addEventListener('change', (e) => {
