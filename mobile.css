@@ -770,6 +770,33 @@
   .smart-sched-row-meta {
     padding-left: 0 !important;
   }
+  .smart-sched-dup-pill {
+    white-space: normal;
+    line-height: 1.3;
+  }
+  .smart-sched-filter-bar {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 8px;
+  }
+  .smart-sched-filter-bar > button {
+    width: 100%;
+    text-align: center;
+  }
+  .smart-sched-rules-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .smart-sched-rules-head > button {
+    width: 100%;
+  }
+  .smart-sched-rule-add-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .smart-sched-rule-add-row > button {
+    width: 100%;
+  }
   .smart-sched-footer {
     flex-direction: column;
     align-items: stretch;

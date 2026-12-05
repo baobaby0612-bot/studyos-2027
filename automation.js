@@ -1,6 +1,8 @@
 /* ============================================================================
-   StudyOS 2027 — Automation & Gemini AI Module (Phase 3 + Phase 6)
+   StudyOS 2027 — Automation & Gemini AI Module (Phase 3 + Phase 6 + Multi-Source TKB)
    - Phase 3 (A3): getBusyIntervalsForDate, findConflicts, parseVietnameseScheduleText, openSmartScheduleModal
+   - Multi-Source TKB Upgrade: FB text/links unwrap, Web HTML paste link recovery, Image OCR,
+     Channel quick-filter chips, saved "Khóa mình học" rules, & duplicate task detection.
    - Phase 6 (C1 + C2 + A3 AI): Gemini Client (local key only), #modal-gemini-settings,
      #exam-ai-scan-bar (OCR score sheet), #modal-ai-syllabus (Syllabus tree extractor)
 ============================================================================ */
@@ -8,15 +10,19 @@
   'use strict';
 
   const SAMPLE_SCHEDULE_TEXT = [
-    'T3 20h00: Live Toán TE - Nguyên hàm từng phần https://tenschool.vn/bai1',
-    'T5 19h30-21h30: Chữa đề Hóa EN số 04 https://facebook.com/groups/123',
-    'Thứ 7 (12/12):',
-    '- 08h30: Tổng ôn Vật lí hạt nhân (Mapstudy)',
-    'https://mapstudy.edu.vn/bai-hoc',
-    '- 19h-21h: Luyện đề HSG Toán TP.HCM'
+    '(Tuần 30/11-6/12) Khóa T & E.N Hóa 12',
+    '1/ 21h00 Thứ 2 (LIVE KHÓA E.N) Chữa đề Tinh Hoa số 02 https://tenschool.vn/bai1',
+    '2/ 17H45 Thứ 3 (VIDEO WEB) Đề HSG môn Hóa tỉnh Phú Thọ',
+    'Thứ 7 (05/12):',
+    '- 19h00: Live chữa bài tập Từ Thông (Nhóm I1) https://mapstudy.edu.vn/bai-hoc',
+    '- 21h30: (nghỉ - thầy ốm)'
   ].join('\n');
 
   let parsedItems = [];
+  let smartScheduleImage = null;
+  let lastParseSource = 'text'; // 'text' | 'ai'
+  let detectedWeekLabel = '';
+  let showRulesPanel = false;
 
   // ================= BUSY INTERVALS & CONFLICT ENGINE =================
 
@@ -94,40 +100,359 @@
     return busy.filter((b) => startMin < b.endMin && endMin > b.startMin);
   }
 
-  // ================= VIETNAMESE SCHEDULE PARSER =================
+  // ================= URL UNWRAPPING & RICH HTML CLIPBOARD =================
 
-  function labelForUrl(url) {
+  function unwrapTrackingUrl(rawUrl) {
+    let cur = String(rawUrl || '').trim().replace(/[.,;:!?]+$/, '');
+    if (!cur) return '';
+    if (typeof normalizeUrl === 'function') {
+      cur = normalizeUrl(cur);
+    }
+
+    for (let hop = 0; hop < 2; hop++) {
+      let parsed;
+      try {
+        parsed = new URL(cur);
+      } catch (_) {
+        break;
+      }
+      const host = parsed.hostname.toLowerCase();
+      if ((host === 'l.facebook.com' || host === 'lm.facebook.com' || host === 'l.instagram.com') && parsed.searchParams.has('u')) {
+        const inner = parsed.searchParams.get('u');
+        if (inner && /^https?:\/\//i.test(inner)) {
+          cur = inner;
+          continue;
+        }
+      }
+      break;
+    }
+
+    try {
+      const cleanObj = new URL(cur);
+      const dropKeys = ['fbclid', 'h', '__tn__', 'mibextid'];
+      Array.from(cleanObj.searchParams.keys()).forEach((k) => {
+        const lk = k.toLowerCase();
+        if (dropKeys.includes(lk) || lk.startsWith('utm_') || /^c\[\d+\]$/.test(lk)) {
+          cleanObj.searchParams.delete(k);
+        }
+      });
+      cur = cleanObj.toString();
+    } catch (_) {
+      // keep cur as-is
+    }
+
+    return typeof normalizeUrl === 'function' ? normalizeUrl(cur) : cur;
+  }
+
+  function labelForUrl(url, preferredLabel) {
+    const cleanPref = String(preferredLabel || '')
+      .normalize('NFC')
+      .replace(/\s*[→➜➔➝▶>]+\s*$/g, '')
+      .replace(/[:;,.\-–—]+$/, '')
+      .trim();
+    if (cleanPref && !/^https?:\/\//i.test(cleanPref) && !/^(?:link|url)$/i.test(cleanPref)) {
+      return cleanPref;
+    }
     const lower = String(url || '').toLowerCase();
     if (lower.includes('facebook.com') || lower.includes('fb.com') || lower.includes('fb.watch')) {
       return 'Link Group FB';
     }
     if (lower.includes('tenschool')) return 'Link TenSchool';
     if (lower.includes('mapstudy')) return 'Link Mapstudy';
-    if (lower.includes('drive.google') || lower.includes('docs.google')) return 'Tài liệu Drive';
+    if (lower.includes('drive.google') || lower.includes('docs.google')) return cleanPref || 'Tài liệu Drive';
     if (lower.includes('youtube.com') || lower.includes('youtu.be')) return 'Video YouTube';
     if (lower.includes('zoom.us') || lower.includes('meet.google')) return 'Phòng học online';
-    return 'Link bài học';
+    return cleanPref || 'Link bài học';
   }
 
-  function extractUrlsFromLine(line) {
+  function extractUrlsFromLine(line, preferredLabel) {
     const urls = [];
-    const cleaned = line.replace(/https?:\/\/[^\s)\]>"'»]+/gi, (raw) => {
-      let url = raw.replace(/[.,;:!?]+$/, '');
-      if (typeof normalizeUrl === 'function') {
-        const norm = normalizeUrl(url);
-        if (norm) url = norm;
-      }
-      if (url && !urls.some((u) => u.url === url)) {
+    const addUniqueUrl = (rawHref, explicitLabel) => {
+      const clean = unwrapTrackingUrl(rawHref);
+      if (!clean) return;
+      if (!urls.some((u) => u.url === clean)) {
         urls.push({
           id: uid(),
-          title: labelForUrl(url),
-          url
+          title: labelForUrl(clean, explicitLabel || preferredLabel),
+          url: clean
         });
       }
+    };
+
+    // 1. Bóc Markdown links [text](url) trước (FB & Web copy)
+    let cleaned = String(line || '').replace(/\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/gi, (_, rawText, rawHref) => {
+      const txt = String(rawText || '').trim();
+      const looksLikeUrl = /^https?:\/\//i.test(txt) || /^(?:drive|docs)\.google\.com/i.test(txt);
+      addUniqueUrl(rawHref, looksLikeUrl ? '' : txt);
       return ' ';
     });
+
+    // 2. Bóc URL trần còn lại (bỏ qua URL cắt cụt "..." nếu đã lấy được URL đầy đủ)
+    const hadFullUrls = urls.length > 0;
+    cleaned = cleaned.replace(/https?:\/\/[^\s)\]>"'»]+/gi, (raw) => {
+      if ((hadFullUrls || raw.includes('/.../')) && raw.includes('...')) {
+        return ' ';
+      }
+      addUniqueUrl(raw, '');
+      return ' ';
+    });
+
     return { cleaned, urls };
   }
+
+  function convertClipboardHtmlToRichText(html) {
+    const rawHtml = String(html || '').trim();
+    if (!rawHtml || typeof DOMParser === 'undefined') {
+      return { text: '', recoveredLinksCount: 0 };
+    }
+    let doc;
+    try {
+      doc = new DOMParser().parseFromString(rawHtml, 'text/html');
+    } catch (_) {
+      return { text: '', recoveredLinksCount: 0 };
+    }
+    const root = doc && doc.body;
+    if (!root) return { text: '', recoveredLinksCount: 0 };
+
+    root.querySelectorAll('script, style, noscript, svg, template').forEach((el) => el.remove());
+
+    let recoveredLinksCount = 0;
+    const BLOCK_TAGS = new Set([
+      'DIV', 'P', 'LI', 'TR', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER',
+      'BLOCKQUOTE', 'PRE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'TABLE', 'THEAD', 'TBODY'
+    ]);
+
+    function isNoiseFacebookLink(url) {
+      return /^https?:\/\/(?:www\.|m\.)?facebook\.com\/(?:hashtag\/|photo|watch\/\?|login|reg|policies)/i.test(url);
+    }
+
+    function walk(node) {
+      if (!node) return '';
+      if (node.nodeType === 3) {
+        return String(node.nodeValue || '').replace(/[\r\n\t]+/g, ' ');
+      }
+      if (node.nodeType !== 1) return '';
+
+      const tag = (node.tagName || '').toUpperCase();
+      if (tag === 'BR') return '\n';
+      if (tag === 'HR') return '\n---\n';
+
+      if (tag === 'A') {
+        const rawHref = (node.getAttribute('href') || '').trim();
+        const unwrapped = /^https?:\/\//i.test(rawHref) ? unwrapTrackingUrl(rawHref) : '';
+        const hasBlockChild = Array.from(node.children || []).some((ch) => BLOCK_TAGS.has((ch.tagName || '').toUpperCase()));
+        let innerText = '';
+        node.childNodes.forEach((ch) => { innerText += walk(ch); });
+        const cleanInner = innerText.replace(/\s+/g, ' ').trim();
+
+        if (unwrapped && !isNoiseFacebookLink(unwrapped)) {
+          recoveredLinksCount += 1;
+          if (hasBlockChild || cleanInner.length > 140) {
+            return `\n${innerText}\n${unwrapped}\n`;
+          }
+          const looksLikeUrl = /^https?:\/\//i.test(cleanInner) || /^(?:drive|docs)\.google\.com/i.test(cleanInner);
+          if (!cleanInner || looksLikeUrl) {
+            return ` ${unwrapped} `;
+          }
+          const label = cleanInner.replace(/\s*[→➜➔➝▶>]+\s*$/g, '').replace(/[\[\]]/g, '').trim();
+          return label ? ` [${label}](${unwrapped}) ` : ` ${unwrapped} `;
+        }
+        return innerText;
+      }
+
+      let content = '';
+      node.childNodes.forEach((ch) => { content += walk(ch); });
+
+      if (tag === 'TD' || tag === 'TH') {
+        return content.trim() ? `${content.trim()} | ` : '';
+      }
+      if (BLOCK_TAGS.has(tag)) {
+        const trimmed = content.replace(/[ \t]+/g, ' ').trim();
+        return trimmed ? `\n${trimmed}\n` : '\n';
+      }
+      return content;
+    }
+
+    let out = walk(root);
+    out = out
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n[ \t]+/g, '\n')
+      .replace(/\s+\|\s*\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
+    return { text: out, recoveredLinksCount };
+  }
+
+  // ================= SAVED COURSE RULES & DUPLICATE DETECTION =================
+
+  function normalizeChannelTag(raw) {
+    const s = String(raw || '')
+      .normalize('NFC')
+      .replace(/^[\s(\[\-–—:,]+|[\s)\]\-–—:,]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!s) return '';
+
+    if (/anh\s*huy/i.test(s)) return 'Anh Huy hỗ trợ';
+    if (/live\s*(?:kh[óo]a\s*)?e\.?\s*n/i.test(s)) return 'LIVE KHÓA E.N';
+    if (/b[ổo]\s*tr[ợo]\s*tsa|\btsa\b/i.test(s)) return 'TSA';
+    if (/video\s*web/i.test(s)) return 'Video web';
+    if (/live\s*web/i.test(s)) return 'Live web';
+    if (/live\s*page/i.test(s)) return 'Live page';
+    if (/fanpage/i.test(s)) return 'Fanpage';
+    if (/youtube/i.test(s)) return 'Youtube';
+    if (/live\s*zoom|\bzoom\b/i.test(s)) return 'Live Zoom';
+    const nhomMatch = s.match(/nh[óo]m\s*(i\d+|m)\b/i);
+    if (nhomMatch) return 'Nhóm ' + nhomMatch[1].toUpperCase();
+
+    return s.length > 36 ? s.slice(0, 36).trim() : s;
+  }
+
+  function getSmartScheduleRules() {
+    const raw = (typeof state !== 'undefined' && state?.settings?.smartScheduleRules) || {};
+    const normList = (arr) => {
+      if (!Array.isArray(arr)) return [];
+      const seen = new Set();
+      const out = [];
+      arr.forEach((v) => {
+        const clean = String(v || '').normalize('NFC').trim();
+        const key = clean.toLowerCase();
+        if (clean && !seen.has(key)) {
+          seen.add(key);
+          out.push(clean);
+        }
+      });
+      return out;
+    };
+    return {
+      autoSkipChannels: normList(raw.autoSkipChannels),
+      autoSkipKeywords: normList(raw.autoSkipKeywords)
+    };
+  }
+
+  function saveSmartScheduleRules(rules) {
+    if (typeof state === 'undefined') return;
+    if (!state.settings || typeof state.settings !== 'object') {
+      state.settings = {};
+    }
+    const normList = (arr) => {
+      const seen = new Set();
+      const out = [];
+      (Array.isArray(arr) ? arr : []).forEach((v) => {
+        const clean = String(v || '').normalize('NFC').trim();
+        const key = clean.toLowerCase();
+        if (clean && !seen.has(key)) {
+          seen.add(key);
+          out.push(clean);
+        }
+      });
+      return out;
+    };
+    state.settings.smartScheduleRules = {
+      autoSkipChannels: normList(rules?.autoSkipChannels),
+      autoSkipKeywords: normList(rules?.autoSkipKeywords)
+    };
+    if (typeof saveState === 'function') saveState();
+  }
+
+  function matchesAutoSkipRule(item, rules) {
+    const r = rules || getSmartScheduleRules();
+    const ch = String(item?.channel || '').normalize('NFC').trim().toLowerCase();
+    if (ch && r.autoSkipChannels.length) {
+      const matchedCh = r.autoSkipChannels.find((c) => c.toLowerCase() === ch);
+      if (matchedCh) return matchedCh;
+    }
+    if (r.autoSkipKeywords.length) {
+      const timeStr = Number.isFinite(item?.startMin) ? minToTimeStr(item.startMin) : '';
+      const haystack = `${item?.channel || ''} ${item?.title || ''} ${timeStr}`.normalize('NFC').toLowerCase();
+      const matchedKw = r.autoSkipKeywords.find((kw) => haystack.includes(kw.toLowerCase()));
+      if (matchedKw) return matchedKw;
+    }
+    return '';
+  }
+
+  function normalizeTitleForDup(title) {
+    return String(title || '')
+      .normalize('NFC')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/\b(?:live|chữa|buổi|khóa|video|bài|đề)\b/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function titleTokenSimilarity(normA, normB) {
+    if (!normA || !normB) return 0;
+    const setA = new Set(normA.split(' ').filter((w) => w.length >= 2));
+    const setB = new Set(normB.split(' ').filter((w) => w.length >= 2));
+    if (!setA.size || !setB.size) return normA === normB ? 1 : 0;
+    let inter = 0;
+    setA.forEach((w) => { if (setB.has(w)) inter++; });
+    const union = setA.size + setB.size - inter;
+    return union > 0 ? inter / union : 0;
+  }
+
+  function findDuplicateCalendarTask(item) {
+    if (!item || !item.date || typeof state === 'undefined' || !Array.isArray(state.tasks)) return null;
+    const normA = normalizeTitleForDup(item.title);
+    for (let i = 0; i < state.tasks.length; i++) {
+      const t = state.tasks[i];
+      if (!t || t.status === 'canceled' || t.date !== item.date) continue;
+      const normB = normalizeTitleForDup(t.title);
+      const sim = titleTokenSimilarity(normA, normB);
+
+      const titleMatch = Boolean(
+        normA && normB && (
+          normA === normB ||
+          (Math.min(normA.length, normB.length) >= 8 && (normA.includes(normB) || normB.includes(normA))) ||
+          sim >= 0.65
+        )
+      );
+      if (titleMatch) return t;
+
+      const sameSlot = t.subject === item.subject &&
+        Number.isFinite(item.startMin) &&
+        Math.abs(Number(t.startMin) - Number(item.startMin)) <= 15;
+      if (sameSlot && (sim >= 0.3 || !normA || !normB)) {
+        return t;
+      }
+    }
+    return null;
+  }
+
+  function findConflictsForItem(item) {
+    const conflicts = findConflicts(item.date, item.startMin, item.endMin);
+    if (!item.duplicateTask) return conflicts;
+    const dup = item.duplicateTask;
+    const dupLabel = (dup.title || 'Nhiệm vụ').trim();
+    return conflicts.filter((c) => !(
+      c.source === 'task' &&
+      c.startMin === Number(dup.startMin) &&
+      c.endMin === Number(dup.endMin) &&
+      c.label === dupLabel
+    ));
+  }
+
+  function isCanceledTitle(title) {
+    const s = String(title || '').normalize('NFC').toLowerCase();
+    return /(?:^|[\s(\[-])(nghỉ|tạm\s*nghỉ|hủy\s*live|không\s*live|thầy\s*ốm|nghỉ\s*học)(?=$|[\s)\],.:\-–—])/i.test(s);
+  }
+
+  function postProcessParsedItems(items) {
+    const rules = getSmartScheduleRules();
+    return (Array.isArray(items) ? items : []).map((item) => {
+      const next = { ...item };
+      next.channel = normalizeChannelTag(next.channel || '');
+      next.isCanceled = Boolean(next.isCanceled) || isCanceledTitle(next.title);
+      next.duplicateTask = findDuplicateCalendarTask(next);
+      next.autoSkipReason = matchesAutoSkipRule(next, rules);
+      next.selected = !(next.isCanceled || Boolean(next.duplicateTask) || Boolean(next.autoSkipReason));
+      return next;
+    });
+  }
+
+  // ================= DATE, SUBJECT & VIETNAMESE SCHEDULE PARSER =================
 
   function resolveDayMonthToISO(day, month, explicitYear, refMonday) {
     if (month < 1 || month > 12 || day < 1 || day > 31) return null;
@@ -175,29 +500,61 @@
     return total;
   }
 
-  function guessSubjectFromLine(line, defaultSubject) {
-    const s = String(line || '').toLowerCase();
-    if (/(?:^|[\s(\[.,:\-–—])(hsg|đội\s*tuyển|doi\s*tuyen|tphcm|tp\.?\s*hcm)(?=$|[\s)\],.:\-–—])/i.test(s)) {
+  function detectDocumentSubject(headerLines) {
+    const joined = (headerLines || []).join(' ').normalize('NFC').toLowerCase();
+    if (!joined) return '';
+    if (/(?:hsg\s*to[áa]n|đ[ộo]i\s*tuy[ểe]n\s*to[áa]n|hsg\s*toan)/i.test(joined)) return 'hsg';
+    if (/(?:m[ôo]n\s*h[óo]a|h[óo]a\s*12|h[óo]a\s*h[ọo]c|kh[óo]a\s*t\s*&\s*e\.?\s*n|th[ầa]y\s*tr[ọo]ng)/i.test(joined)) return 'hoa';
+    if (/(?:m[ôo]n\s*to[áa]n|kh[óo]a\s*tens|to[áa]n\s*12|to[áa]n\s*2k9|th[ầa]y\s*đ[ứu]c)/i.test(joined)) return 'toan';
+    if (/(?:v[ậa]t\s*l[íý]|m[ôo]n\s*l[íý]|th[ầa]y\s*vna|mapstudy)/i.test(joined)) return 'ly';
+    return '';
+  }
+
+  function guessSubjectFromLine(line, defaultSubject, docSubject) {
+    const s = String(line || '').normalize('NFC').toLowerCase();
+
+    // 1. HSG Toán tường minh
+    if (/(?:^|[\s(\[.,:\-–—])(hsg\s*to[áa]n|đ[ộo]i\s*tuy[ểe]n\s*to[áa]n|hsg\s*(?:tp\.?\s*)?hcm|tp\.?\s*hcm)(?=$|[\s)\],.:\-–—])/i.test(s)) {
       return 'hsg';
     }
-    if (/(?:^|[\s(\[.,:\-–—])(toán|toan|thầy\s*đức|thay\s*duc|te|ns|tích\s*phân|tich\s*phan|nguyên\s*hàm|nguyen\s*ham|oxyz|hàm\s*số|ham\s*so|logarit|xác\s*suất|xac\s*suat)(?=$|[\s)\],.:\-–—])/i.test(s)) {
-      return 'toan';
-    }
-    if (/(?:^|[\s(\[.,:\-–—])(hóa|hoa|thầy\s*trọng|thay\s*trong|este|ester|polymer|polime|điện\s*phân|dien\s*phan|peptit|amin)(?=$|[\s)\],.:\-–—])/i.test(s)) {
+
+    // 2. Hóa học (loại trừ "tọa độ hóa", "tối ưu hóa", "hưng hóa", "văn hóa", và không khớp nhầm chữ "khóa")
+    if (
+      /(?:^|[\s(\[.,:\-–—])(m[ôo]n\s*h[óo]a|h[óo]a\s*12|h[óo]a\s*h[ọo]c|kh[óo]a\b[^.!?\n]{0,30}[\s&]h[óo]a|đ[ềe]\s*(?:thi\s*)?h[óo]a|th[ầa]y\s*tr[ọo]ng|este|ester|polymer|polime|đ[iệ]n\s*ph[âa]n|peptit|amin|h[ọo]c\s*k[ỳì]\s*\d+\s*h[óo]a)(?=$|[\s)\],.:\-–—])/i.test(s) ||
+      (/(?:^|[\s(\[.,:\-–—])h[óo]a(?=$|[\s)\],.:\-–—])/i.test(s) && !/(?:t[ọo]a\s*đ[ộo]|đ[ạa]i\s*s[ốo]|t[ốo]i\s*[ưu]u|h[ưư]ng|v[ăa]n|chu[ẩa]n)\s*h[óo]a/i.test(s))
+    ) {
       return 'hoa';
     }
-    if (/(?:^|[\s(\[.,:\-–—])(vật\s*l[íý]|vat\s*l[iy]|l[íý]|mapstudy|nhiệt|nhiet|hạt\s*nhân|hat\s*nhan|từ\s*trường|tu\s*truong|sóng|dao\s*động)(?=$|[\s)\],.:\-–—])/i.test(s)) {
+
+    // 3. Vật lí
+    if (/(?:^|[\s(\[.,:\-–—])(v[ậa]t\s*l[íý]|m[ôo]n\s*l[íý]|th[ầa]y\s*vna|mapstudy|nh[iệ]t\s*h[ọo]c|h[ạa]t\s*nh[âa]n|t[ừu]\s*tr[ườư][ờo]ng|t[ừu]\s*th[ôo]ng|s[óo]ng\s*c[ơơ]|dao\s*đ[ộo]ng|nh[óo]m\s*i[13]|nh[óo]m\s*m)(?=$|[\s)\],.:\-–—])/i.test(s)) {
       return 'ly';
     }
-    return defaultSubject || 'toan';
+
+    // 4. Toán
+    if (/(?:^|[\s(\[.,:\-–—])(to[áa]n|th[ầa]y\s*đ[ứu]c|tensa|tens|t[íi]ch\s*ph[âa]n|nguy[êe]n\s*h[àa]m|oxyz|h[àa]m\s*s[ốo]|logarit|x[áa]c\s*su[ấa]t|vect[ơo]|h[ệe]\s*th[ứu]c\s*l[ườư][ợo]ng|kh[ốo]i\s*tr[òo]n\s*xoay|t[ốo]i\s*[ưu]u\s*h[àa]m)(?=$|[\s)\],.:\-–—])/i.test(s)) {
+      return 'toan';
+    }
+
+    // 5. Từ khóa HSG chung: chỉ xếp HSG Toán nếu không thuộc tài liệu Hóa / Lý
+    const effectiveFallback = (defaultSubject && defaultSubject !== 'auto') ? defaultSubject : (docSubject || 'toan');
+    if (
+      /(?:^|[\s(\[.,:\-–—])(hsg|đ[ộo]i\s*tuy[ểe]n)(?=$|[\s)\],.:\-–—])/i.test(s) &&
+      docSubject !== 'hoa' &&
+      docSubject !== 'ly' &&
+      effectiveFallback !== 'hoa' &&
+      effectiveFallback !== 'ly'
+    ) {
+      return 'hsg';
+    }
+
+    return effectiveFallback;
   }
 
   function cleanTitleText(text) {
-    let t = String(text || '');
-    // Xóa ngoặc rỗng còn sót lại sau khi bóc ngày/giờ
+    let t = String(text || '').normalize('NFC');
     t = t.replace(/\(\s*[-–—:,./]*\s*\)/g, ' ');
     t = t.replace(/\[\s*[-–—:,./]*\s*\]/g, ' ');
-    // Xóa dấu gạch đầu dòng / emoji mở đầu / dấu phân cách đầu-cuối
     t = t.replace(/^[\s\-–—•*+👉📌📅📆⏰🕐🕒✅🔥✨|>]+/u, '');
     t = t.replace(/^[:;,.\-–—|]+\s*/, '');
     t = t.replace(/\s*[:;,.\-–—|]+$/, '');
@@ -207,69 +564,220 @@
 
   function parseVietnameseScheduleText(rawText, options) {
     const opts = options || {};
-    const weekStartDate = opts.weekStartDate instanceof Date && !isNaN(opts.weekStartDate.getTime())
+    const baseWeekStart = opts.weekStartDate instanceof Date && !isNaN(opts.weekStartDate.getTime())
       ? getMonday(opts.weekStartDate)
       : (typeof currentWeekStart !== 'undefined' && currentWeekStart ? getMonday(currentWeekStart) : getMonday(new Date()));
     const defaultDurationMin = Number(opts.defaultDurationMin) > 0 ? Number(opts.defaultDurationMin) : 90;
-    const defaultSubject = opts.defaultSubject || 'toan';
+    const defaultSubject = opts.defaultSubject || 'auto';
+    const weekMode = opts.weekMode || 'auto';
 
-    const lines = String(rawText || '').split(/\r?\n/);
+    const lines = String(rawText || '').normalize('NFC').split(/\r?\n/);
+
+    const timeLineRe = /(?:^|[\s(\[,:\-–—•*/\]])(?:(?:lúc|luc|vào|vao)\s+)?(?:\d{1,2}\s*[hg](?:\d{2})?|\d{1,2}:\d{2})(?=$|[\s)\],.;:\-–—])/i;
+    const weekRangeRe = /(?:tuần|từ)?\s*(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s*[-–—~đến]+\s*(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/i;
+
+    // Pre-scan các dòng tiêu đề đầu tiên trước buổi học có giờ đầu tiên
+    const headerLines = [];
+    for (let i = 0; i < lines.length && headerLines.length < 10; i++) {
+      const ln = lines[i].trim();
+      if (!ln) continue;
+      if (timeLineRe.test(ln)) break;
+      headerLines.push(ln);
+    }
+
+    let explicitHeaderYear = null;
+    for (let i = 0; i < headerLines.length; i++) {
+      const ym = headerLines[i].match(/(?:tháng[^;\n]*\s+)?năm\s*(20\d{2})\b/i);
+      if (ym) {
+        explicitHeaderYear = parseInt(ym[1], 10);
+        break;
+      }
+    }
+
+    let detectedWeekMonday = null;
+    let detectedWeekLabelLocal = '';
+    for (let i = 0; i < headerLines.length; i++) {
+      const wm = headerLines[i].match(weekRangeRe);
+      if (wm) {
+        const d1 = parseInt(wm[1], 10);
+        const m1 = parseInt(wm[2], 10);
+        const y1 = wm[3] ? parseInt(wm[3], 10) : explicitHeaderYear;
+        const d2 = parseInt(wm[4], 10);
+        const m2 = parseInt(wm[5], 10);
+        const iso1 = resolveDayMonthToISO(d1, m1, y1, baseWeekStart);
+        if (iso1) {
+          const dt1 = parseDateISO(iso1);
+          const y2 = wm[6]
+            ? parseInt(wm[6], 10)
+            : (m2 < m1 ? dt1.getFullYear() + 1 : dt1.getFullYear());
+          const iso2 = resolveDayMonthToISO(d2, m2, y2, dt1);
+          if (iso2) {
+            const diffDays = Math.round((parseDateISO(iso2).getTime() - dt1.getTime()) / 86400000);
+            if (diffDays >= 3 && diffDays <= 7) {
+              detectedWeekMonday = getMonday(dt1);
+              const pad2 = (n) => String(n).padStart(2, '0');
+              detectedWeekLabelLocal = `${pad2(d1)}/${pad2(m1)}–${pad2(d2)}/${pad2(m2)}`;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    const weekStartDate = (weekMode === 'auto' && detectedWeekMonday) ? detectedWeekMonday : baseWeekStart;
+    const docSubject = detectDocumentSubject(headerLines);
+
     const results = [];
     let contextDate = null;
+    let pendingBlock = null;
+    let lastSessionForLinks = null;
+    let pendingLinkLabel = '';
+
+    function finalizePendingBlock() {
+      if (!pendingBlock) return;
+      const joinedRaw = pendingBlock.rawLines.join(' ');
+      const title = cleanTitleText(pendingBlock.title) || 'Buổi học livestream';
+      const subject = guessSubjectFromLine(`${title} ${joinedRaw}`, defaultSubject, docSubject);
+      const item = {
+        id: pendingBlock.id,
+        selected: true,
+        date: pendingBlock.date,
+        startMin: pendingBlock.startMin,
+        endMin: pendingBlock.endMin,
+        subject,
+        title,
+        channel: pendingBlock.channel || '',
+        isCanceled: isCanceledTitle(title),
+        lessonLinks: pendingBlock.lessonLinks
+      };
+      results.push(item);
+      lastSessionForLinks = item;
+      pendingBlock = null;
+    }
+
+    function extractInlineChannel(text) {
+      let channel = '';
+      const remaining = String(text || '').replace(/\(\s*([^()]{2,50})\s*\)/g, (full, inner) => {
+        if (/(?:live|video\s*web|\btsa\b|anh\s*huy|fanpage|youtube|\bzoom\b|nh[óo]m\s*(?:i\d+|m)\b)/i.test(inner)) {
+          const norm = normalizeChannelTag(inner);
+          if (norm && !channel) channel = norm;
+          return ' ';
+        }
+        return full;
+      });
+      return { remaining, channel };
+    }
+
+    const noiseLineRe = /^(?:l[ộo]\s*tr[ìi]nh\s*h[ọo]c\b|trang\s*ch[ủu]|b[àa]i\s*h[ọo]c|th[ờo]i\s*kh[óo]a\s*bi[ểe]u\b|tin\s*t[ứu]c|kh[ôo]ng\s*c[óo]\s*l[ịi]ch\s*h[ọo]c\.?|group\s*c[ộo]ng\s*đ[ồo]ng|group\s*chi[ếe]n|d[ấa]u\s*t[íi]ch\s*đ[ãa]\s*h[ọo]c|c[ậa]p\s*nh[ậa]t\s*ng[àa]y\b|th[ốo]ng\s*k[êe]\s*b[àa]i\s*gi[ảa]ng|\(th[ầa]y\s*s[ẽe]\s*c[ậa]p\s*nh[ậa]t)/i;
+    const pureChannelLineRe = /^(?:live\s*web|live\s*page|video\s*web|youtube|fanpage|live\s*zoom|nh[óo]m\s*(?:i\d+|m))$/i;
+    const sepLineRe = /^[-=_*•·~]{3,}$/;
 
     for (let i = 0; i < lines.length; i++) {
       const rawLine = lines[i].trim();
       if (!rawLine) continue;
 
-      const { cleaned: lineNoUrls, urls } = extractUrlsFromLine(rawLine);
+      if (sepLineRe.test(rawLine)) {
+        finalizePendingBlock();
+        lastSessionForLinks = null;
+        pendingLinkLabel = '';
+        continue;
+      }
 
-      // Dòng chỉ chứa URL (hoặc "Link: https://...") → gộp vào item ngay phía trên
-      const strippedAfterUrl = lineNoUrls.replace(/^[\s\-–—•*👉🔗📌]*(?:link|url|tài\s*liệu|tai\s*lieu|video)?[\s:.\-–—]*/i, '').trim();
+      const displayLine = rawLine.replace(/\[([^\]]*)\]\([^)]+\)/g, '$1').trim();
+      if (noiseLineRe.test(displayLine)) {
+        finalizePendingBlock();
+        lastSessionForLinks = null;
+        pendingLinkLabel = '';
+        continue;
+      }
+
+      const { cleaned: lineNoUrls, urls } = extractUrlsFromLine(rawLine, pendingLinkLabel);
+      if (urls.length > 0) {
+        pendingLinkLabel = '';
+      }
+
+      const strippedAfterUrl = lineNoUrls
+        .replace(/^[\s\-–—•*👉🔗📌]*(?:link|url|tài\s*liệu|tai\s*lieu|video)?[\s:.\-–—]*/i, '')
+        .replace(/^xem\s+b[àa]i\s+[^\s]{1,24}\s*[→➜➔➝▶>]*\s*$/i, '')
+        .trim();
+
+      // Dòng chỉ chứa URL (hoặc "Xem bài T3$9 →" đã tách link) -> gắn vào block/buổi phía trên
       if (urls.length > 0 && !strippedAfterUrl) {
-        if (results.length > 0) {
-          const prev = results[results.length - 1];
+        const target = pendingBlock || lastSessionForLinks;
+        if (target) {
           urls.forEach((u) => {
-            if (!prev.lessonLinks.some((x) => x.url === u.url)) {
-              prev.lessonLinks.push(u);
+            if (!target.lessonLinks.some((x) => x.url === u.url)) {
+              target.lessonLinks.push(u);
             }
           });
         }
         continue;
       }
 
+      // Dòng CTA "Xem bài ... →" không kèm URL (copy plain text) -> bỏ qua tránh dính vào tiêu đề
+      if (urls.length === 0 && /^xem\s+b[àa]i\s+[^\n]{1,40}(?:→|➜|->)?\s*$/i.test(rawLine)) {
+        continue;
+      }
+
+      // Dòng nhãn link (VD: "Link:", "Link đề:", "Link đề TSA 03:")
+      if (urls.length === 0) {
+        const lblMatch = rawLine.match(/^(?:link|t[àa]i\s*li[ệe]u)\s*(?:([^:]{0,40}))?:\s*$/i);
+        if (lblMatch) {
+          const subLbl = String(lblMatch[1] || '').trim();
+          if (/^đ[ềe]$/i.test(subLbl)) pendingLinkLabel = 'Link đề';
+          else if (/^đ[ềe]\s+/i.test(subLbl)) pendingLinkLabel = subLbl.replace(/^đ[ềe]\s+/i, 'Đề ');
+          else pendingLinkLabel = subLbl || 'Link tài liệu';
+          continue;
+        }
+      }
+
+      // Dòng chrome / footer / không có lịch học
+      if (noiseLineRe.test(lineNoUrls.trim())) {
+        finalizePendingBlock();
+        lastSessionForLinks = null;
+        pendingLinkLabel = '';
+        continue;
+      }
+
+      // Bỏ qua dòng tiêu đề tuần (không chứa giờ)
+      if (weekRangeRe.test(lineNoUrls) && !timeLineRe.test(lineNoUrls)) {
+        continue;
+      }
+
+      // Dòng chỉ ghi kênh/địa điểm ngay trong block nhiều dòng (VD: "Live web", "Video web", "Live page")
+      if (pendingBlock && pureChannelLineRe.test(lineNoUrls.trim())) {
+        pendingBlock.channel = normalizeChannelTag(lineNoUrls.trim());
+        continue;
+      }
+
+      // Badge "HÔM NAY" đứng riêng 1 dòng dưới "Thứ 6"
+      if (contextDate && /^h[ôo]m\s*nay$/i.test(lineNoUrls.trim())) {
+        continue;
+      }
+
       let work = lineNoUrls;
       let detectedDate = null;
 
-      // 1. Nhận diện ngày cụ thể: dd/mm/yyyy hoặc dd/mm (ưu tiên cao nhất)
-      const explicitDateRe = /(?:^|[\s(\[,:\-–—•*📅📌👉])(?:ngày|ngay)?\s*(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?(?=$|[\s)\],.:\-–—])/i;
-      const dateMatch = work.match(explicitDateRe);
-      if (dateMatch) {
-        const d = parseInt(dateMatch[1], 10);
-        const m = parseInt(dateMatch[2], 10);
-        const y = dateMatch[3] ? parseInt(dateMatch[3], 10) : null;
+      // 1. Nhận diện ngày cụ thể: dd/mm/yyyy hoặc dd/mm (tránh nhầm "thi ngày 29/11")
+      const explicitDateRe = /(?:^|[\s(\[,:\-–—•*📅📌👉])(?:ngày|ngay)?\s*(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?(?=$|[\s)\],.:\-–—])/gi;
+      let dm;
+      while ((dm = explicitDateRe.exec(work)) !== null) {
+        const beforeStr = work.slice(0, dm.index);
+        if (/(?:thi|ki[ểe]m\s*tra|kt)\s*$/i.test(beforeStr)) {
+          continue;
+        }
+        const d = parseInt(dm[1], 10);
+        const m = parseInt(dm[2], 10);
+        const y = dm[3] ? parseInt(dm[3], 10) : explicitHeaderYear;
         const iso = resolveDayMonthToISO(d, m, y, weekStartDate);
         if (iso) {
           detectedDate = iso;
-          work = work.replace(dateMatch[0], ' ');
+          work = work.slice(0, dm.index) + ' ' + work.slice(dm.index + dm[0].length);
+          break;
         }
       }
 
-      // 2. Nhận diện từ khóa ngày tương đối: hôm nay / ngày mai / ngày kia
-      const relDateRe = /(?:^|[\s(\[,:\-–—•*📅📌👉])(hôm\s*nay|hom\s*nay|ngày\s*mai|ngay\s*mai|ngày\s*kia|ngay\s*kia)(?=$|[\s)\],.:\-–—])/i;
-      const relMatch = work.match(relDateRe);
-      if (relMatch) {
-        const token = relMatch[1].toLowerCase().replace(/\s+/g, ' ');
-        const today = new Date();
-        let offset = 0;
-        if (token.includes('mai')) offset = 1;
-        else if (token.includes('kia')) offset = 2;
-        if (!detectedDate) {
-          detectedDate = formatDateISO(addDays(today, offset));
-        }
-        work = work.replace(relMatch[0], ' ');
-      }
-
-      // 3. Nhận diện Thứ 2..Thứ 7, T2..T7, Chủ nhật, CN
+      // 2. Nhận diện Thứ 2..Thứ 7, T2..T7, Chủ nhật, CN (ưu tiên trước badge HÔM NAY)
       const weekdayRe = /(?:^|[\s(\[,:\-–—•*📅📌👉])(?:th[ứu]\s*([2-7])|t([2-7])|(ch[ủu]\s*nh[ậa]t|cn))(?=$|[\s)\],.:\-–—])/i;
       const wdMatch = work.match(weekdayRe);
       if (wdMatch) {
@@ -277,22 +785,41 @@
           let offset = 0;
           if (wdMatch[1]) offset = parseInt(wdMatch[1], 10) - 2;
           else if (wdMatch[2]) offset = parseInt(wdMatch[2], 10) - 2;
-          else if (wdMatch[3]) offset = 6; // Chủ nhật = weekStartDate (T2) + 6
+          else if (wdMatch[3]) offset = 6;
           detectedDate = formatDateISO(addDays(weekStartDate, offset));
         }
         work = work.replace(wdMatch[0], ' ');
+        work = work.replace(/\b(?:h[ôo]m\s*nay|hom\s*nay)\b/ig, ' ');
       }
 
-      if (detectedDate) {
-        contextDate = detectedDate;
+      // 3. Nhận diện từ khóa ngày tương đối (bảo toàn buổi tối/chiều/sáng cho parse giờ)
+      const relDateRe = /(?:^|[\s(\[,:\-–—•*📅📌👉])(?:(s[áa]ng|tr[ưu]a|chi[ềe]u|t[ốo]i|đ[êe]m)\s*nay|(h[ôo]m\s*nay|hom\s*nay|ng[àa]y\s*mai|ngay\s*mai|ng[àa]y\s*kia|ngay\s*kia))(?=$|[\s)\],.:\-–—])/i;
+      const relMatch = work.match(relDateRe);
+      if (relMatch) {
+        if (relMatch[1]) {
+          // "tối nay" / "chiều nay"... -> giữ lại từ buổi ("tối"), và nếu đã có contextDate trong tuần thì giữ contextDate!
+          work = work.replace(relMatch[0], ' ' + relMatch[1] + ' ');
+          if (!detectedDate) {
+            detectedDate = contextDate || formatDateISO(new Date());
+          }
+        } else if (relMatch[2]) {
+          const token = relMatch[2].toLowerCase().replace(/\s+/g, ' ');
+          const today = new Date();
+          let offset = 0;
+          if (token.includes('mai')) offset = 1;
+          else if (token.includes('kia')) offset = 2;
+          if (!detectedDate) {
+            detectedDate = formatDateISO(addDays(today, offset));
+          }
+          work = work.replace(relMatch[0], ' ');
+        }
       }
 
-      // 4. Nhận diện khung giờ (ưu tiên khoảng giờ trước, sau đó mới giờ đơn lẻ)
+      // 4. Nhận diện khung giờ (khoảng giờ trước, sau đó giờ đơn lẻ)
       let startMin = null;
       let endMin = null;
 
-      // 4a. Khoảng giờ: 19h30-21h30, 20h-21h30, 19:30 - 21:00, 7h30-9h, 19h-21h, 8 - 10h
-      const rangeRe = /(?:(?:từ|tu)\s+)?\b(\d{1,2})(?:\s*([hg])\s*(\d{2})?|:(\d{2}))?\s*(sáng|sang|trưa|trua|chiều|chieu|tối|toi|đêm|dem|am|pm)?\s*(?:[-–—~]|đến|den|tới|toi)\s*(\d{1,2})(?:\s*([hg])\s*(\d{2})?|:(\d{2}))\s*(sáng|sang|trưa|trua|chiều|chieu|tối|toi|đêm|dem|am|pm)?(?=$|[\s)\],.;:\-–—])/i;
+      const rangeRe = /(?:(?:t[ừu])\s+)?\b(\d{1,2})(?:([hg])(\d{2})?|:(\d{2}))?\s*(s[áa]ng|tr[ưu]a|chi[ềe]u|t[ốo]i|đ[êe]m|am|pm)?\s*(?:[-–—~]|đ[ếe]n|t[ớo]i)\s*(\d{1,2})(?:([hg])(\d{2})?|:(\d{2}))\s*(s[áa]ng|tr[ưu]a|chi[ềe]u|t[ốo]i|đ[êe]m|am|pm)?(?=$|[\s)\],.;:\-–—])/i;
       const rangeMatch = work.match(rangeRe);
       if (rangeMatch) {
         const lh = rangeMatch[1];
@@ -304,8 +831,7 @@
         const rMin = rUnit ? rangeMatch[8] : rangeMatch[9];
         const rHint = rangeMatch[10];
 
-        const effectiveLHint = lHint || rHint || '';
-        const s = parseMeridiemHour(lh, lMin, effectiveLHint);
+        const s = parseMeridiemHour(lh, lMin, lHint || rHint || '');
         let e = parseMeridiemHour(rh, rMin, rHint || lHint || '');
         if (s !== null && e !== null) {
           if (e <= s && e < 12 * 60 && s >= 12 * 60) {
@@ -319,9 +845,8 @@
         }
       }
 
-      // 4b. Giờ đơn lẻ (bắt buộc có đơn vị h / g hoặc :MM, không bắt nhầm số bài/đề như "số 04" hay "Câu 12")
       if (startMin === null) {
-        const singleRe = /(?:(?:lúc|luc|vào|vao)\s+)?\b(?:(\d{1,2})\s*([hg])\s*(\d{2})?|(\d{1,2}):(\d{2}))\s*(sáng|sang|trưa|trua|chiều|chieu|tối|toi|đêm|dem|am|pm)?(?=$|[\s)\],.;:\-–—])/i;
+        const singleRe = /(?:(?:l[úu]c|v[àa]o)\s+)?\b(?:(\d{1,2})([hg])(\d{2})?|(\d{1,2}):(\d{2}))\s*(s[áa]ng|tr[ưu]a|chi[ềe]u|t[ốo]i|đ[êe]m|am|pm)?(?=$|[\s)\],.;:\-–—])/i;
         const singleMatch = work.match(singleRe);
         if (singleMatch) {
           const h = singleMatch[1] || singleMatch[4];
@@ -336,32 +861,95 @@
         }
       }
 
-      // Nếu dòng không có giờ: chỉ giữ vai trò header ngày (nếu có detectedDate), bỏ qua không tạo task
+      // Dòng không có giờ
       if (startMin === null) {
+        if (detectedDate) {
+          // Header ngày mới (VD: "Thứ 2", "Thứ 6 HÔM NAY", "Thứ 7 (12/12):")
+          finalizePendingBlock();
+          contextDate = detectedDate;
+          lastSessionForLinks = null;
+          pendingLinkLabel = '';
+          continue;
+        }
+        if (pendingBlock) {
+          const { remaining, channel: inlineCh } = extractInlineChannel(work);
+          if (inlineCh && !pendingBlock.channel) {
+            pendingBlock.channel = inlineCh;
+          }
+          const partTitle = cleanTitleText(remaining);
+          if (partTitle) {
+            pendingBlock.title = pendingBlock.title ? `${pendingBlock.title} + ${partTitle}` : partTitle;
+          }
+          pendingBlock.rawLines.push(rawLine);
+          urls.forEach((u) => {
+            if (!pendingBlock.lessonLinks.some((x) => x.url === u.url)) {
+              pendingBlock.lessonLinks.push(u);
+            }
+          });
+        }
         continue;
       }
 
-      // Chuẩn hóa khung giờ nằm trong [START_MIN, END_MIN]
+      // Có giờ -> chốt block cũ (nếu đang mở) trước khi tạo buổi mới
+      finalizePendingBlock();
+      pendingLinkLabel = '';
+      if (detectedDate) {
+        contextDate = detectedDate;
+      }
+
       startMin = Math.max(START_MIN, Math.min(END_MIN - 15, startMin));
       endMin = Math.max(startMin + 15, Math.min(END_MIN, endMin));
-
       const itemDate = detectedDate || contextDate || formatDateISO(new Date());
-      const title = cleanTitleText(work) || 'Buổi học livestream';
-      const subject = guessSubjectFromLine(rawLine, defaultSubject);
 
-      results.push({
-        id: uid(),
-        selected: true,
-        date: itemDate,
-        startMin,
-        endMin,
-        subject,
-        title,
-        lessonLinks: urls
-      });
+      // Bóc số thứ tự đầu dòng ("1/", "7[TB]") & nhãn kênh trong ngoặc
+      work = work
+        .replace(/^\s*\d+\s*\[TB\]\s*/i, '')
+        .replace(/^\s*\[TB\]\s*/i, '')
+        .replace(/^\s*\d+\s*[/.)]\s*/, '');
+
+      const { remaining: afterCh, channel: inlineCh } = extractInlineChannel(work);
+      const inlineTitle = cleanTitleText(afterCh);
+
+      if (!inlineTitle) {
+        // Dòng chỉ có giờ (bố cục nhiều dòng kiểu Web Toán: "19h" -> dòng sau mới là tên bài)
+        pendingBlock = {
+          id: uid(),
+          date: itemDate,
+          startMin,
+          endMin,
+          title: '',
+          channel: inlineCh || '',
+          rawLines: [rawLine],
+          lessonLinks: urls.slice()
+        };
+        lastSessionForLinks = pendingBlock;
+      } else {
+        const subject = guessSubjectFromLine(`${inlineTitle} ${rawLine}`, defaultSubject, docSubject);
+        const item = {
+          id: uid(),
+          selected: true,
+          date: itemDate,
+          startMin,
+          endMin,
+          subject,
+          title: inlineTitle,
+          channel: inlineCh || '',
+          isCanceled: isCanceledTitle(inlineTitle),
+          lessonLinks: urls
+        };
+        results.push(item);
+        lastSessionForLinks = item;
+      }
     }
 
-    return results;
+    finalizePendingBlock();
+
+    parseVietnameseScheduleText.lastMeta = {
+      detectedWeekLabel: detectedWeekLabelLocal,
+      docSubject
+    };
+
+    return postProcessParsedItems(results);
   }
 
   // ================= MODAL UI & INTERACTIONS =================
@@ -375,26 +963,47 @@
           <div class="modal-header">
             <div>
               <h2>📋 Dán lịch học nhanh (Smart Paste)</h2>
-              <div class="smart-sched-subtitle">Dán tin nhắn lịch livestream từ Group Facebook / Zalo — tự tách ngày, giờ, môn, link và kiểm tra trùng TKB.</div>
+              <div class="smart-sched-subtitle">Dán lịch từ Group Facebook, copy trực tiếp từ Web TKB (giữ link), hoặc Ctrl+V dán ảnh lịch (Vật lí / chụp màn hình).</div>
             </div>
             <button type="button" class="btn-icon" data-close-modal="modal-smart-schedule">✕</button>
           </div>
           <div class="modal-body">
             <div class="smart-sched-input-head">
-              <label for="smart-schedule-input">Nội dung lịch học tiếng Việt</label>
+              <label for="smart-schedule-input">Nội dung lịch học (Text / Web TKB / Group FB)</label>
               <div class="smart-sched-input-actions">
                 <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-sample">✨ Dán ví dụ mẫu</button>
                 <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-clear">Xóa</button>
               </div>
             </div>
-            <textarea id="smart-schedule-input" class="smart-sched-textarea" rows="5" placeholder="VD:&#10;T3 20h00: Live Toán TE - Nguyên hàm từng phần https://tenschool.vn/bai1&#10;Thứ 7 (12/12):&#10;- 08h30: Tổng ôn Vật lí hạt nhân (Mapstudy)&#10;- 19h-21h: Luyện đề HSG Toán TP.HCM"></textarea>
+            <textarea id="smart-schedule-input" class="smart-sched-textarea" rows="5" placeholder="Dán lịch học từ Group Facebook (Hóa), copy trực tiếp từ trang Thời khóa biểu (Toán — tự giữ link Xem bài), hoặc Ctrl+V dán ảnh lịch (Vật lí)..."></textarea>
+
+            <div class="smart-sched-img-box">
+              <div class="ai-image-dropzone compact smart-sched-img-dropzone" id="smart-sched-img-dropzone">
+                <div class="ai-drop-text">
+                  📷 <strong>Ctrl+V dán ảnh lịch</strong> hoặc <span class="dropzone-pick-link">chọn file ảnh</span> <span class="smart-sched-img-sub">(Lịch ảnh Thầy VNA / chụp màn hình Web TKB)</span>
+                </div>
+                <input type="file" id="smart-sched-img-input" accept="image/*" hidden />
+              </div>
+              <div class="ai-img-preview-row hidden" id="smart-sched-img-preview-wrap">
+                <img id="smart-sched-img-thumb" class="ai-img-thumb" alt="Ảnh lịch học" />
+                <div class="ai-img-preview-meta">
+                  <div class="ai-img-preview-name" id="smart-sched-img-name">Ảnh lịch học</div>
+                  <div class="ai-img-preview-actions">
+                    <button type="button" class="btn-primary btn-sm" id="btn-smart-sched-scan-img">✨ Quét ảnh bằng Gemini</button>
+                    <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-clear-img">✕ Xóa ảnh</button>
+                  </div>
+                </div>
+              </div>
+              <div class="ai-inline-status hidden" id="smart-sched-ai-status"></div>
+            </div>
 
             <div class="smart-sched-config">
               <div class="form-group">
                 <label for="smart-sched-default-subject">Môn mặc định</label>
                 <select id="smart-sched-default-subject">
+                  <option value="auto" selected>✨ Tự nhận theo nội dung</option>
                   <option value="hsg">HSG Toán</option>
-                  <option value="toan" selected>Toán TN</option>
+                  <option value="toan">Toán TN</option>
                   <option value="ly">Vật lí</option>
                   <option value="hoa">Hóa học</option>
                   <option value="other">Khác</option>
@@ -411,7 +1020,8 @@
               <div class="form-group">
                 <label for="smart-sched-week-mode">Tuần áp dụng (khi ghi T2–CN)</label>
                 <select id="smart-sched-week-mode">
-                  <option value="current" selected>Tuần đang xem trên Lịch</option>
+                  <option value="auto" selected>Tự nhận theo tiêu đề tuần</option>
+                  <option value="current">Tuần đang xem trên Lịch</option>
                   <option value="next">Tuần sau</option>
                 </select>
               </div>
@@ -423,15 +1033,34 @@
               <div class="smart-sched-preview-title">
                 <strong>Xem trước &amp; Chỉnh sửa</strong>
                 <span class="smart-sched-count-pill" id="smart-sched-count-pill">0 buổi</span>
+                <span class="smart-sched-week-pill hidden" id="smart-sched-week-pill"></span>
+                <span class="smart-sched-dup-summary hidden" id="smart-sched-dup-summary"></span>
                 <span class="smart-sched-conflict-summary hidden" id="smart-sched-conflict-summary"></span>
               </div>
               <button type="button" class="btn-ghost btn-sm hidden" id="btn-smart-sched-toggle-all">Bỏ chọn tất cả</button>
             </div>
 
+            <div class="smart-sched-filter-bar hidden" id="smart-sched-filter-bar">
+              <div class="smart-sched-filter-chips" id="smart-sched-filter-chips"></div>
+              <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-toggle-rules">⚙ Quy tắc khóa học</button>
+            </div>
+
+            <div class="smart-sched-rules-panel hidden" id="smart-sched-rules-panel">
+              <div class="smart-sched-rules-head">
+                <div class="smart-sched-rules-desc">Các kênh hoặc từ khóa lưu tại đây sẽ tự động <strong>bỏ tick sẵn</strong> ở những lần dán lịch tuần sau.</div>
+                <button type="button" class="btn-ghost btn-sm accent-outline" id="btn-smart-sched-save-unchecked">💾 Lưu các kênh đang bỏ chọn</button>
+              </div>
+              <div class="smart-sched-rules-tags" id="smart-sched-rules-tags"></div>
+              <div class="smart-sched-rule-add-row">
+                <input type="text" id="smart-sched-rule-keyword-input" class="smart-sched-rule-input" placeholder="Thêm từ khóa tự bỏ tick (VD: TSA, 7-8 điểm, 05:00, anh Huy)..." />
+                <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-add-keyword">+ Thêm từ khóa</button>
+              </div>
+            </div>
+
             <div id="smart-schedule-preview" class="smart-sched-preview"></div>
 
             <div class="modal-footer smart-sched-footer">
-              <div class="smart-sched-footer-hint">Tự động đối chiếu Tiết học 12A2, TKB cố định &amp; nhiệm vụ đã có.</div>
+              <div class="smart-sched-footer-hint">Tự động đối chiếu Tiết học 12A2, TKB cố định, lịch đã có &amp; quy tắc khóa học.</div>
               <div class="modal-footer-right">
                 <button type="button" class="btn-ghost" data-close-modal="modal-smart-schedule">Hủy</button>
                 <button type="button" class="btn-primary" id="btn-smart-sched-apply" disabled>✓ Thêm 0 lịch vào Lịch tuần</button>
@@ -449,22 +1078,26 @@
     const base = typeof currentWeekStart !== 'undefined' && currentWeekStart
       ? getMonday(currentWeekStart)
       : getMonday(new Date());
-    const mode = document.getElementById('smart-sched-week-mode')?.value || 'current';
+    const mode = document.getElementById('smart-sched-week-mode')?.value || 'auto';
     return mode === 'next' ? addDays(base, 7) : base;
   }
 
   function runParseAndRender() {
+    lastParseSource = 'text';
     const textarea = document.getElementById('smart-schedule-input');
-    const defaultSubject = document.getElementById('smart-sched-default-subject')?.value || 'toan';
+    const defaultSubject = document.getElementById('smart-sched-default-subject')?.value || 'auto';
     const defaultDurationMin = parseInt(document.getElementById('smart-sched-default-duration')?.value || '90', 10);
+    const weekMode = document.getElementById('smart-sched-week-mode')?.value || 'auto';
     const weekStartDate = getSelectedWeekStart();
 
     parsedItems = parseVietnameseScheduleText(textarea?.value || '', {
       weekStartDate,
+      weekMode,
       defaultDurationMin,
       defaultSubject
     });
 
+    detectedWeekLabel = (weekMode === 'auto' && parseVietnameseScheduleText.lastMeta?.detectedWeekLabel) || '';
     renderPreviewList();
   }
 
@@ -476,15 +1109,114 @@
       .join(', ') + (conflicts.length > 2 ? ` +${conflicts.length - 2}` : '');
   }
 
+  function renderFilterAndRulesBar() {
+    const filterBar = document.getElementById('smart-sched-filter-bar');
+    const chipsWrap = document.getElementById('smart-sched-filter-chips');
+    const rulesPanel = document.getElementById('smart-sched-rules-panel');
+    const rulesTagsWrap = document.getElementById('smart-sched-rules-tags');
+
+    const rules = getSmartScheduleRules();
+    const skipChannelSet = new Set(rules.autoSkipChannels.map((c) => c.toLowerCase()));
+
+    if (filterBar && chipsWrap) {
+      const groupMap = new Map();
+      parsedItems.forEach((it) => {
+        const key = it.channel ? it.channel : '__none__';
+        if (!groupMap.has(key)) {
+          groupMap.set(key, {
+            key,
+            label: it.channel || 'Chưa gắn kênh',
+            total: 0,
+            selected: 0,
+            isSkippedRule: it.channel ? skipChannelSet.has(it.channel.toLowerCase()) : false
+          });
+        }
+        const entry = groupMap.get(key);
+        entry.total += 1;
+        if (it.selected) entry.selected += 1;
+      });
+
+      const hasChannels = Array.from(groupMap.keys()).some((k) => k !== '__none__');
+      const hasRules = rules.autoSkipChannels.length > 0 || rules.autoSkipKeywords.length > 0;
+      filterBar.classList.toggle('hidden', !parsedItems.length && !hasRules && !showRulesPanel);
+
+      if (parsedItems.length > 0 && (hasChannels || groupMap.size > 0)) {
+        chipsWrap.innerHTML = Array.from(groupMap.values()).map((g) => {
+          const allSelected = g.selected === g.total;
+          const partial = g.selected > 0 && g.selected < g.total;
+          return `
+            <button type="button"
+              class="smart-sched-channel-chip ${allSelected ? 'is-active' : (partial ? 'is-partial' : 'is-muted')} ${g.isSkippedRule ? 'is-rule-skipped' : ''}"
+              data-channel-key="${escapeHtml(g.key)}"
+              title="Bấm để chọn/bỏ chọn tất cả buổi thuộc ${escapeHtml(g.label)}">
+              <span>${g.isSkippedRule ? '🔕 ' : ''}${escapeHtml(g.label)}</span>
+              <span class="chip-count">${g.selected}/${g.total}</span>
+            </button>
+          `;
+        }).join('');
+      } else {
+        chipsWrap.innerHTML = '<span class="smart-sched-filter-hint">Quản lý quy tắc tự bỏ tick theo khóa học:</span>';
+      }
+    }
+
+    if (rulesPanel) {
+      rulesPanel.classList.toggle('hidden', !showRulesPanel);
+    }
+
+    if (rulesTagsWrap) {
+      const tags = [];
+      rules.autoSkipChannels.forEach((ch) => {
+        tags.push(`
+          <span class="smart-sched-rule-chip is-channel">
+            <span>📍 Kênh: ${escapeHtml(ch)}</span>
+            <button type="button" class="smart-sched-rule-del" data-rule-type="channel" data-rule-val="${escapeHtml(ch)}" title="Xóa quy tắc">✕</button>
+          </span>
+        `);
+      });
+      rules.autoSkipKeywords.forEach((kw) => {
+        tags.push(`
+          <span class="smart-sched-rule-chip is-keyword">
+            <span>🔤 Từ khóa: ${escapeHtml(kw)}</span>
+            <button type="button" class="smart-sched-rule-del" data-rule-type="keyword" data-rule-val="${escapeHtml(kw)}" title="Xóa quy tắc">✕</button>
+          </span>
+        `);
+      });
+      rulesTagsWrap.innerHTML = tags.length
+        ? tags.join('')
+        : '<span class="smart-sched-rules-empty">Chưa có quy tắc nào. Hãy bỏ tick các kênh không học rồi bấm <strong>💾 Lưu các kênh đang bỏ chọn</strong>, hoặc thêm từ khóa ở dưới.</span>';
+    }
+  }
+
   function updateSummaryAndApplyBtn() {
     const selectedCount = parsedItems.filter((it) => it.selected).length;
     const conflictCount = parsedItems.filter((it) => {
       if (!it.selected) return false;
-      return findConflicts(it.date, it.startMin, it.endMin).length > 0;
+      return findConflictsForItem(it).length > 0;
     }).length;
+    const dupCount = parsedItems.filter((it) => Boolean(it.duplicateTask)).length;
 
     const countPill = document.getElementById('smart-sched-count-pill');
-    if (countPill) countPill.textContent = `${parsedItems.length} buổi`;
+    if (countPill) countPill.textContent = `${selectedCount}/${parsedItems.length} buổi`;
+
+    const weekPill = document.getElementById('smart-sched-week-pill');
+    if (weekPill) {
+      if (detectedWeekLabel && parsedItems.length > 0) {
+        weekPill.textContent = `📅 Tuần ${detectedWeekLabel}`;
+        weekPill.classList.remove('hidden');
+      } else {
+        weekPill.classList.add('hidden');
+      }
+    }
+
+    const dupSum = document.getElementById('smart-sched-dup-summary');
+    if (dupSum) {
+      if (dupCount > 0) {
+        dupSum.textContent = `🔁 ${dupCount} đã có trên lịch`;
+        dupSum.classList.remove('hidden');
+      } else {
+        dupSum.classList.add('hidden');
+      }
+    }
 
     const conflictSum = document.getElementById('smart-sched-conflict-summary');
     if (conflictSum) {
@@ -508,6 +1240,43 @@
       applyBtn.disabled = selectedCount === 0;
       applyBtn.textContent = `✓ Thêm ${selectedCount} lịch vào Lịch tuần`;
     }
+
+    renderFilterAndRulesBar();
+  }
+
+  function buildRowMetaHtml(item) {
+    const conflicts = findConflictsForItem(item);
+    const hasConflict = conflicts.length > 0;
+    const linksCount = Array.isArray(item.lessonLinks) ? item.lessonLinks.length : 0;
+    const linksTooltip = linksCount
+      ? item.lessonLinks.map((l) => `${l.title}: ${l.url}`).join('\n')
+      : '';
+    const dup = item.duplicateTask;
+    const dupText = dup
+      ? `${dup.title || 'Buổi học'} (${minToTimeStr(dup.startMin)}–${minToTimeStr(dup.endMin)})`
+      : '';
+
+    const pills = [];
+    if (item.channel) {
+      pills.push(`<span class="smart-sched-channel-pill">📍 ${escapeHtml(item.channel)}</span>`);
+    }
+    if (item.isCanceled) {
+      pills.push('<span class="smart-sched-canceled-pill">⛔ Buổi nghỉ / Hủy</span>');
+    }
+    if (dup) {
+      pills.push(`<span class="smart-sched-dup-pill" title="${escapeHtml(dupText)}">🔁 Đã có trên lịch: ${escapeHtml(dupText)}</span>`);
+    }
+    if (item.autoSkipReason) {
+      pills.push(`<span class="smart-sched-rule-pill">🔕 Ngoài khóa (${escapeHtml(item.autoSkipReason)})</span>`);
+    }
+    if (linksCount > 0) {
+      pills.push(`<span class="smart-sched-link-pill" title="${escapeHtml(linksTooltip)}">🔗 ${linksCount} link đính kèm</span>`);
+    }
+    if (hasConflict) {
+      pills.push(`<span class="conflict-pill">⚠ Trùng giờ: ${escapeHtml(formatConflictSummary(conflicts))}</span>`);
+    }
+
+    return { html: pills.join(''), hasConflict, hasAnyMeta: pills.length > 0 };
   }
 
   function renderPreviewList() {
@@ -517,7 +1286,7 @@
     if (!parsedItems.length) {
       container.innerHTML = `
         <div class="smart-sched-empty">
-          Dán tin nhắn lịch livestream vào ô trên (hoặc nhấn <strong>✨ Dán ví dụ mẫu</strong>) để xem trước danh sách buổi học.
+          Dán lịch từ Group Facebook / Web TKB vào ô trên, hoặc nhấn <strong>Ctrl+V dán ảnh lịch</strong> (lịch thầy VNA / chụp màn hình) để xem trước danh sách buổi học.
         </div>
       `;
       updateSummaryAndApplyBtn();
@@ -525,13 +1294,7 @@
     }
 
     container.innerHTML = parsedItems.map((item, idx) => {
-      const conflicts = findConflicts(item.date, item.startMin, item.endMin);
-      const hasConflict = conflicts.length > 0;
-      const linksCount = Array.isArray(item.lessonLinks) ? item.lessonLinks.length : 0;
-      const linksTooltip = linksCount
-        ? item.lessonLinks.map((l) => `${l.title}: ${l.url}`).join('\n')
-        : '';
-
+      const meta = buildRowMetaHtml(item);
       const subjectOptions = ['hsg', 'toan', 'ly', 'hoa', 'other']
         .map((key) => {
           const label = SUBJECTS[key]?.name || key;
@@ -540,7 +1303,7 @@
         .join('');
 
       return `
-        <div class="smart-sched-row ${item.selected ? '' : 'is-unchecked'} ${hasConflict ? 'has-conflict' : ''}" data-idx="${idx}">
+        <div class="smart-sched-row ${item.selected ? '' : 'is-unchecked'} ${meta.hasConflict ? 'has-conflict' : ''} ${item.duplicateTask ? 'is-duplicate' : ''} ${item.isCanceled ? 'is-canceled' : ''}" data-idx="${idx}">
           <div class="smart-sched-row-top">
             <label class="smart-sched-check-wrap" title="Chọn thêm buổi này">
               <input type="checkbox" class="smart-sched-check" data-idx="${idx}" ${item.selected ? 'checked' : ''} />
@@ -557,9 +1320,8 @@
             </div>
             <select class="smart-sched-subject" data-idx="${idx}">${subjectOptions}</select>
           </div>
-          <div class="smart-sched-row-meta ${(linksCount > 0 || hasConflict) ? '' : 'hidden'}" data-meta-idx="${idx}">
-            ${linksCount > 0 ? `<span class="smart-sched-link-pill" title="${escapeHtml(linksTooltip)}">🔗 ${linksCount} link đính kèm</span>` : ''}
-            ${hasConflict ? `<span class="conflict-pill">⚠ Trùng giờ: ${escapeHtml(formatConflictSummary(conflicts))}</span>` : ''}
+          <div class="smart-sched-row-meta ${meta.hasAnyMeta ? '' : 'hidden'}" data-meta-idx="${idx}">
+            ${meta.html}
           </div>
         </div>
       `;
@@ -571,24 +1333,19 @@
   function refreshRowConflictUI(idx) {
     const item = parsedItems[idx];
     if (!item) return;
+    item.duplicateTask = findDuplicateCalendarTask(item);
     const rowEl = document.querySelector(`.smart-sched-row[data-idx="${idx}"]`);
     if (!rowEl) return;
 
-    const conflicts = findConflicts(item.date, item.startMin, item.endMin);
-    const hasConflict = conflicts.length > 0;
-    rowEl.classList.toggle('has-conflict', hasConflict);
+    const meta = buildRowMetaHtml(item);
+    rowEl.classList.toggle('has-conflict', meta.hasConflict);
+    rowEl.classList.toggle('is-duplicate', Boolean(item.duplicateTask));
+    rowEl.classList.toggle('is-canceled', Boolean(item.isCanceled));
 
     const metaEl = rowEl.querySelector(`[data-meta-idx="${idx}"]`);
     if (metaEl) {
-      const linksCount = Array.isArray(item.lessonLinks) ? item.lessonLinks.length : 0;
-      const linksTooltip = linksCount
-        ? item.lessonLinks.map((l) => `${l.title}: ${l.url}`).join('\n')
-        : '';
-      metaEl.innerHTML = `
-        ${linksCount > 0 ? `<span class="smart-sched-link-pill" title="${escapeHtml(linksTooltip)}">🔗 ${linksCount} link đính kèm</span>` : ''}
-        ${hasConflict ? `<span class="conflict-pill">⚠ Trùng giờ: ${escapeHtml(formatConflictSummary(conflicts))}</span>` : ''}
-      `;
-      metaEl.classList.toggle('hidden', linksCount === 0 && !hasConflict);
+      metaEl.innerHTML = meta.html;
+      metaEl.classList.toggle('hidden', !meta.hasAnyMeta);
     }
 
     updateSummaryAndApplyBtn();
@@ -622,9 +1379,9 @@
         date: it.date,
         startMin: it.startMin,
         endMin: it.endMin,
-        subject: it.subject || 'toan',
+        subject: (it.subject && it.subject !== 'auto') ? it.subject : 'toan',
         status: 'todo',
-        notes: '',
+        notes: it.channel ? `Kênh: ${it.channel}` : '',
         lessonLinks: Array.isArray(it.lessonLinks) ? it.lessonLinks.map((l) => ({
           id: l.id || uid(),
           title: l.title || 'Link bài học',
@@ -644,6 +1401,63 @@
     showToast(`Đã thêm ${selected.length} lịch học vào Lịch tuần!`);
   }
 
+  function setSmartScheduleAiStatus(msg, type) {
+    const el = document.getElementById('smart-sched-ai-status');
+    if (!el) return;
+    if (!msg) {
+      el.classList.add('hidden');
+      el.textContent = '';
+      el.className = 'ai-inline-status hidden';
+      return;
+    }
+    el.textContent = msg;
+    el.className = `ai-inline-status is-${type || 'info'}`;
+  }
+
+  function clearSmartScheduleImage() {
+    smartScheduleImage = null;
+    const dropzone = document.getElementById('smart-sched-img-dropzone');
+    const wrap = document.getElementById('smart-sched-img-preview-wrap');
+    const imgEl = document.getElementById('smart-sched-img-thumb');
+    const fileInp = document.getElementById('smart-sched-img-input');
+    if (dropzone) dropzone.classList.remove('hidden');
+    if (wrap) wrap.classList.add('hidden');
+    if (imgEl) imgEl.removeAttribute('src');
+    if (fileInp) fileInp.value = '';
+    setSmartScheduleAiStatus('', 'info');
+  }
+
+  async function loadSmartScheduleImageFile(file, autoScanIfKey) {
+    if (!file) return;
+    setSmartScheduleAiStatus('Đang nén ảnh lịch...', 'info');
+    try {
+      smartScheduleImage = await compressImageFileToBase64(file, 1600, 0.88);
+      const dropzone = document.getElementById('smart-sched-img-dropzone');
+      const wrap = document.getElementById('smart-sched-img-preview-wrap');
+      const imgEl = document.getElementById('smart-sched-img-thumb');
+      const nameEl = document.getElementById('smart-sched-img-name');
+      if (imgEl) imgEl.src = smartScheduleImage.previewDataUrl;
+      if (nameEl) nameEl.textContent = `${smartScheduleImage.name} (${smartScheduleImage.width}×${smartScheduleImage.height})`;
+      if (dropzone) dropzone.classList.add('hidden');
+      if (wrap) wrap.classList.remove('hidden');
+
+      const cfg = getGeminiConfig();
+      if (autoScanIfKey && cfg.apiKey) {
+        await runSmartScheduleAiScan();
+      } else if (!cfg.apiKey) {
+        document.getElementById('smart-sched-ai-fallback-box')?.classList.remove('hidden');
+        setSmartScheduleAiStatus(
+          'Đã nạp ảnh lịch! Cài API Key để tự quét ngay, hoặc bấm "📋 Copy Prompt tách lịch" gửi kèm ảnh sang Gemini Web rồi dán JSON vào ô dưới (0đ).',
+          'info'
+        );
+      } else {
+        setSmartScheduleAiStatus('Ảnh lịch đã sẵn sàng. Nhấn "✨ Quét ảnh bằng Gemini" để tách buổi học.', 'info');
+      }
+    } catch (err) {
+      setSmartScheduleAiStatus('✕ ' + (err?.message || 'Không đọc được ảnh lịch.'), 'error');
+    }
+  }
+
   function openSmartScheduleModal(presetText) {
     injectSmartScheduleModal();
     const modal = document.getElementById('modal-smart-schedule');
@@ -652,10 +1466,34 @@
 
     if (typeof presetText === 'string') {
       textarea.value = presetText;
+      lastParseSource = 'text';
     }
     modal.classList.remove('hidden');
-    runParseAndRender();
+    if (lastParseSource === 'ai' && parsedItems.length > 0 && typeof presetText !== 'string') {
+      parsedItems = postProcessParsedItems(parsedItems);
+      renderPreviewList();
+    } else {
+      runParseAndRender();
+    }
     setTimeout(() => textarea.focus(), 40);
+  }
+
+  function reapplyRulesToPreview() {
+    const rules = getSmartScheduleRules();
+    parsedItems = parsedItems.map((it) => {
+      const nextReason = matchesAutoSkipRule(it, rules);
+      const prevReason = it.autoSkipReason || '';
+      const next = { ...it, autoSkipReason: nextReason };
+      if (next.isCanceled || next.duplicateTask) {
+        next.selected = false;
+      } else if (nextReason) {
+        next.selected = false;
+      } else if (prevReason && !nextReason) {
+        next.selected = true;
+      }
+      return next;
+    });
+    renderPreviewList();
   }
 
   function bindSmartScheduleEvents() {
@@ -669,7 +1507,6 @@
     if (!modal || modal.dataset.boundSmart) return;
     modal.dataset.boundSmart = '1';
 
-    // Close modal on backdrop click or close buttons
     modal.addEventListener('click', (e) => {
       if (e.target === modal || e.target.closest('[data-close-modal="modal-smart-schedule"]')) {
         modal.classList.add('hidden');
@@ -684,10 +1521,102 @@
       textarea.addEventListener('compositionend', () => {
         runParseAndRender();
       });
+      textarea.addEventListener('paste', (e) => {
+        const items = e.clipboardData?.items || [];
+        let imageFile = null;
+        for (let i = 0; i < items.length; i++) {
+          if (items[i].type && items[i].type.startsWith('image/')) {
+            imageFile = items[i].getAsFile();
+            if (imageFile) break;
+          }
+        }
+        const plain = e.clipboardData?.getData('text/plain') || '';
+        if (imageFile && !plain.trim()) {
+          e.preventDefault();
+          loadSmartScheduleImageFile(imageFile, true);
+          return;
+        }
+
+        const html = e.clipboardData?.getData('text/html') || '';
+        if (html) {
+          const converted = convertClipboardHtmlToRichText(html);
+          if (converted.recoveredLinksCount > 0 && converted.text) {
+            e.preventDefault();
+            const start = typeof textarea.selectionStart === 'number' ? textarea.selectionStart : textarea.value.length;
+            const end = typeof textarea.selectionEnd === 'number' ? textarea.selectionEnd : textarea.value.length;
+            const before = textarea.value.slice(0, start);
+            const after = textarea.value.slice(end);
+            textarea.value = before + converted.text + after;
+            const caret = start + converted.text.length;
+            textarea.setSelectionRange(caret, caret);
+            runParseAndRender();
+            if (typeof showToast === 'function') {
+              showToast(`Đã giữ lại ${converted.recoveredLinksCount} link bài học từ nội dung copy!`);
+            }
+          }
+        }
+      });
     }
 
-    ['smart-sched-default-subject', 'smart-sched-default-duration', 'smart-sched-week-mode'].forEach((id) => {
-      document.getElementById(id)?.addEventListener('change', runParseAndRender);
+    // Image dropzone & file input
+    const imgDropzone = document.getElementById('smart-sched-img-dropzone');
+    const imgInp = document.getElementById('smart-sched-img-input');
+    if (imgDropzone && imgInp) {
+      imgDropzone.addEventListener('click', () => imgInp.click());
+      imgDropzone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        imgDropzone.classList.add('dragover');
+      });
+      imgDropzone.addEventListener('dragleave', () => imgDropzone.classList.remove('dragover'));
+      imgDropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        imgDropzone.classList.remove('dragover');
+        const file = Array.from(e.dataTransfer?.files || []).find((f) => f.type.startsWith('image/'));
+        if (file) loadSmartScheduleImageFile(file, false);
+      });
+      imgInp.addEventListener('change', () => {
+        const file = imgInp.files?.[0];
+        if (file) loadSmartScheduleImageFile(file, false);
+      });
+    }
+
+    document.getElementById('btn-smart-sched-clear-img')?.addEventListener('click', clearSmartScheduleImage);
+    document.getElementById('btn-smart-sched-scan-img')?.addEventListener('click', () => {
+      if (typeof runSmartScheduleAiScan === 'function') runSmartScheduleAiScan();
+    });
+
+    // Config changes: keep AI results intact when lastParseSource === 'ai'
+    document.getElementById('smart-sched-default-subject')?.addEventListener('change', (e) => {
+      if (lastParseSource === 'ai') {
+        const val = e.target.value;
+        if (val !== 'auto') {
+          parsedItems.forEach((it) => {
+            if (!it.hasExplicitSubject) it.subject = val;
+            it.duplicateTask = findDuplicateCalendarTask(it);
+          });
+        }
+        renderPreviewList();
+      } else {
+        runParseAndRender();
+      }
+    });
+
+    document.getElementById('smart-sched-default-duration')?.addEventListener('change', (e) => {
+      if (lastParseSource === 'ai') {
+        const dur = parseInt(e.target.value || '90', 10);
+        parsedItems.forEach((it) => {
+          if (!it.hasExplicitEnd && Number.isFinite(it.startMin)) {
+            it.endMin = Math.min(END_MIN, it.startMin + dur);
+          }
+        });
+        renderPreviewList();
+      } else {
+        runParseAndRender();
+      }
+    });
+
+    document.getElementById('smart-sched-week-mode')?.addEventListener('change', () => {
+      if (lastParseSource === 'text') runParseAndRender();
     });
 
     document.getElementById('btn-smart-sched-sample')?.addEventListener('click', () => {
@@ -698,17 +1627,102 @@
     });
 
     document.getElementById('btn-smart-sched-clear')?.addEventListener('click', () => {
-      if (textarea) {
-        textarea.value = '';
-        runParseAndRender();
-        textarea.focus();
-      }
+      if (textarea) textarea.value = '';
+      clearSmartScheduleImage();
+      lastParseSource = 'text';
+      detectedWeekLabel = '';
+      parsedItems = [];
+      renderPreviewList();
+      textarea?.focus();
     });
 
     document.getElementById('btn-smart-sched-toggle-all')?.addEventListener('click', () => {
       const allSelected = parsedItems.length > 0 && parsedItems.every((it) => it.selected);
       parsedItems.forEach((it) => { it.selected = !allSelected; });
       renderPreviewList();
+    });
+
+    // Channel filter chips & course rules panel
+    document.getElementById('smart-sched-filter-chips')?.addEventListener('click', (e) => {
+      const chip = e.target.closest('.smart-sched-channel-chip');
+      if (!chip) return;
+      const key = chip.dataset.channelKey;
+      const targets = parsedItems.filter((it) => (it.channel || '__none__') === key);
+      if (!targets.length) return;
+      const allSelected = targets.every((it) => it.selected);
+      targets.forEach((it) => { it.selected = !allSelected; });
+      renderPreviewList();
+    });
+
+    document.getElementById('btn-smart-sched-toggle-rules')?.addEventListener('click', () => {
+      showRulesPanel = !showRulesPanel;
+      renderFilterAndRulesBar();
+    });
+
+    document.getElementById('btn-smart-sched-save-unchecked')?.addEventListener('click', () => {
+      const channelStats = new Map();
+      parsedItems.forEach((it) => {
+        if (!it.channel) return;
+        const k = it.channel.toLowerCase();
+        if (!channelStats.has(k)) {
+          channelStats.set(k, { label: it.channel, selected: 0, total: 0 });
+        }
+        const st = channelStats.get(k);
+        st.total += 1;
+        if (it.selected) st.selected += 1;
+      });
+      const uncheckedChannels = [];
+      channelStats.forEach((st) => {
+        if (st.total > 0 && st.selected === 0) uncheckedChannels.push(st.label);
+      });
+      if (!uncheckedChannels.length) {
+        showToast('Hãy bỏ tick hết các buổi của ít nhất 1 kênh trước khi lưu quy tắc.');
+        return;
+      }
+      const cur = getSmartScheduleRules();
+      saveSmartScheduleRules({
+        autoSkipChannels: [...cur.autoSkipChannels, ...uncheckedChannels],
+        autoSkipKeywords: cur.autoSkipKeywords
+      });
+      reapplyRulesToPreview();
+      showToast(`Đã lưu ${uncheckedChannels.length} kênh vào quy tắc tự bỏ tick cho tuần sau!`);
+    });
+
+    const addKeywordRule = () => {
+      const inp = document.getElementById('smart-sched-rule-keyword-input');
+      const kw = (inp?.value || '').normalize('NFC').trim();
+      if (!kw) return;
+      const cur = getSmartScheduleRules();
+      saveSmartScheduleRules({
+        autoSkipChannels: cur.autoSkipChannels,
+        autoSkipKeywords: [...cur.autoSkipKeywords, kw]
+      });
+      inp.value = '';
+      reapplyRulesToPreview();
+      showToast(`Đã thêm từ khóa bỏ tick "${kw}".`);
+    };
+
+    document.getElementById('btn-smart-sched-add-keyword')?.addEventListener('click', addKeywordRule);
+    document.getElementById('smart-sched-rule-keyword-input')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        addKeywordRule();
+      }
+    });
+
+    document.getElementById('smart-sched-rules-tags')?.addEventListener('click', (e) => {
+      const del = e.target.closest('.smart-sched-rule-del');
+      if (!del) return;
+      const type = del.dataset.ruleType;
+      const val = (del.dataset.ruleVal || '').toLowerCase();
+      const cur = getSmartScheduleRules();
+      if (type === 'channel') {
+        cur.autoSkipChannels = cur.autoSkipChannels.filter((c) => c.toLowerCase() !== val);
+      } else {
+        cur.autoSkipKeywords = cur.autoSkipKeywords.filter((k) => k.toLowerCase() !== val);
+      }
+      saveSmartScheduleRules(cur);
+      reapplyRulesToPreview();
     });
 
     document.getElementById('btn-smart-sched-apply')?.addEventListener('click', applyParsedScheduleToCalendar);
@@ -730,6 +1744,8 @@
           refreshRowConflictUI(idx);
         } else if (e.target.classList.contains('smart-sched-subject')) {
           item.subject = e.target.value;
+          item.hasExplicitSubject = true;
+          refreshRowConflictUI(idx);
         } else if (e.target.classList.contains('smart-sched-start')) {
           const parsed = parseFlexibleTime(e.target.value);
           if (parsed !== null) {
@@ -745,6 +1761,7 @@
           const parsed = parseFlexibleTime(e.target.value);
           if (parsed !== null) {
             item.endMin = parsed;
+            item.hasExplicitEnd = true;
             e.target.value = minToTimeStr(parsed);
             e.target.classList.remove('is-invalid');
           } else {
@@ -2267,30 +3284,45 @@
 
   // ================= A3 BONUS: GEMINI HELPER IN SMART SCHEDULE =================
 
-  function buildSmartScheduleAiPrompt(rawText) {
+  function buildSmartScheduleAiPrompt(rawText, hasImage) {
     const weekStart = getSelectedWeekStart();
     const weekStartISO = formatDateISO(weekStart);
     const weekEndISO = formatDateISO(addDays(weekStart, 6));
-    const defaultSubject = document.getElementById('smart-sched-default-subject')?.value || 'toan';
+    const defaultSubject = document.getElementById('smart-sched-default-subject')?.value || 'auto';
     const defaultDuration = parseInt(document.getElementById('smart-sched-default-duration')?.value || '90', 10);
 
     return [
-      'Bạn là trợ lý tách lịch học / lịch livestream tiếng Việt thành danh sách sự kiện JSON chuẩn.',
-      `Tuần tham chiếu khi văn bản chỉ ghi Thứ 2..Chủ nhật: từ ${weekStartISO} (Thứ 2) đến ${weekEndISO} (Chủ nhật).`,
-      `Môn mặc định nếu không rõ: "${defaultSubject}". Thời lượng mặc định nếu chỉ có giờ bắt đầu: ${defaultDuration} phút.`,
-      'CHỈ trả về DUY NHẤT 1 JSON array hợp lệ theo schema:',
-      '[',
-      '  {',
-      '    "date": "YYYY-MM-DD",',
-      '    "start": "20:00",',
-      '    "end": "21:30",',
-      '    "subject": "hsg|toan|ly|hoa|other",',
-      '    "title": "Tên buổi học ngắn gọn",',
-      '    "links": ["https://..."]',
-      '  }',
-      ']',
-      rawText ? `\nNội dung lịch cần tách:\n${rawText}` : ''
-    ].join('\n');
+      'Bạn là trợ lý tách thời khóa biểu / lịch học / lịch livestream THPT Việt Nam thành JSON chuẩn cho học sinh 2K9.',
+      hasImage
+        ? 'Hãy đọc thật kỹ ảnh thời khóa biểu đính kèm (kể cả dạng bảng có ô Ngày/Thứ gộp dọc nhiều dòng, cột Thời gian, Nội dung, Địa điểm) lẫn văn bản nếu có.'
+        : 'Hãy phân tích văn bản thời khóa biểu / lịch học tiếng Việt dưới đây.',
+      `Tuần tham chiếu nếu lịch không ghi rõ tuần hoặc chỉ ghi Thứ 2..CN: từ ${weekStartISO} (Thứ 2) đến ${weekEndISO} (Chủ nhật).`,
+      `Môn mặc định (nếu nội dung không nêu rõ): "${defaultSubject}". Thời lượng mặc định nếu chỉ có giờ bắt đầu: ${defaultDuration} phút.`,
+      'CHỈ trả về DUY NHẤT 1 JSON object hợp lệ (không giải thích thêm) theo schema:',
+      '{',
+      '  "weekRange": "30/11-06/12",',
+      '  "detectedSubject": "hsg|toan|ly|hoa|other",',
+      '  "items": [',
+      '    {',
+      '      "date": "YYYY-MM-DD",',
+      '      "start": "19:00",',
+      '      "end": "20:30",',
+      '      "subject": "hsg|toan|ly|hoa|other",',
+      '      "title": "Tên buổi học ngắn gọn, bỏ số thứ tự đầu dòng",',
+      '      "channel": "Nhóm I1 | Nhóm I3 | Nhóm M | Youtube | Fanpage | Live Zoom | Live web | Video web | Live page | LIVE KHÓA E.N | TSA | Anh Huy hỗ trợ",',
+      '      "canceled": false,',
+      '      "links": [{ "title": "Đề TSA 03", "url": "https://..." }]',
+      '    }',
+      '  ]',
+      '}',
+      'Quy tắc bắt buộc:',
+      '1. Nếu tiêu đề lịch có khoảng tuần (VD: "30/11 - 06/12", "Tuần 30/11-6/12"), hãy ghi vào "weekRange" và tính chính xác "date" (YYYY-MM-DD) của từng Thứ 2..CN theo đúng tuần đó.',
+      '2. Nếu là bảng gộp ô dọc theo cột Ngày/Thứ (như lịch Thầy VNA), mọi hàng thuộc vùng gộp của "Thứ X" đều phải gán đúng ngày của Thứ X đó; KHÔNG bỏ sót các ca 05:00 hay 11:30.',
+      '3. Giữ nguyên thông tin cột "Địa điểm" hoặc kênh trong ngoặc vào trường "channel" (VD: "Nhóm I1", "Nhóm I3", "Nhóm M", "Youtube", "Fanpage", "Live Zoom", "Live web", "Video web", "Live page", "LIVE KHÓA E.N", "TSA", "Anh Huy hỗ trợ").',
+      '4. Phân biệt môn chính xác: "ĐỀ HSG MÔN HÓA..." thuộc môn "hoa" (Hóa học), chỉ gán "hsg" cho HSG Toán TP.HCM / đội tuyển Toán.',
+      '5. Nếu buổi ghi "(nghỉ...)" hoặc "tạm nghỉ" / "hủy", đặt "canceled": true. Nếu là link trung gian l.facebook.com/l.php?u=..., giải mã ra URL gốc.',
+      rawText ? `\nNội dung văn bản bổ sung:\n${rawText}` : ''
+    ].filter(Boolean).join('\n');
   }
 
   function applyAiScheduleJsonToPreview(parsed) {
@@ -2298,7 +3330,10 @@
       ? parsed
       : (Array.isArray(parsed?.items) ? parsed.items : []);
     const defaultDuration = parseInt(document.getElementById('smart-sched-default-duration')?.value || '90', 10);
-    const defaultSubject = document.getElementById('smart-sched-default-subject')?.value || 'toan';
+    const defaultSubject = document.getElementById('smart-sched-default-subject')?.value || 'auto';
+    const docSub = (parsed && !Array.isArray(parsed) && SUBJECTS[parsed.detectedSubject])
+      ? parsed.detectedSubject
+      : '';
     const converted = [];
 
     arr.forEach((it) => {
@@ -2309,24 +3344,30 @@
       let startMin = parseFlexibleTime(String(it.start || ''));
       if (startMin === null) startMin = 20 * 60;
       let endMin = parseFlexibleTime(String(it.end || ''));
-      if (endMin === null || endMin <= startMin) {
+      const hasExplicitEnd = endMin !== null && endMin > startMin;
+      if (!hasExplicitEnd) {
         endMin = Math.min(END_MIN, startMin + defaultDuration);
       }
       startMin = Math.max(START_MIN, Math.min(END_MIN - 15, startMin));
       endMin = Math.max(startMin + 15, Math.min(END_MIN, endMin));
 
-      const subject = SUBJECTS[it.subject] ? it.subject : defaultSubject;
-      const title = String(it.title || '').trim() || 'Buổi học livestream';
+      const title = String(it.title || '').normalize('NFC').trim() || 'Buổi học livestream';
+      const channel = normalizeChannelTag(it.channel || '');
+      const hasExplicitSubject = Boolean(it.subject && SUBJECTS[it.subject]);
+      const subject = hasExplicitSubject
+        ? it.subject
+        : guessSubjectFromLine(`${title} ${channel}`, defaultSubject, docSub);
+
       const rawLinks = Array.isArray(it.links) ? it.links : [];
       const lessonLinks = rawLinks
         .map((u) => {
-          const url = typeof u === 'string' ? u.trim() : (typeof u?.url === 'string' ? u.url.trim() : '');
-          const norm = typeof normalizeUrl === 'function' ? normalizeUrl(url) : url;
-          if (!norm) return null;
+          const rawUrl = typeof u === 'string' ? u.trim() : (typeof u?.url === 'string' ? u.url.trim() : '');
+          const clean = unwrapTrackingUrl(rawUrl);
+          if (!clean) return null;
           return {
             id: uid(),
-            title: (typeof u === 'object' && u?.title) ? String(u.title) : labelForUrl(norm),
-            url: norm
+            title: (typeof u === 'object' && u?.title) ? String(u.title).trim() : labelForUrl(clean),
+            url: clean
           };
         })
         .filter(Boolean);
@@ -2337,8 +3378,12 @@
         date: dateStr,
         startMin,
         endMin,
+        hasExplicitEnd,
         subject,
+        hasExplicitSubject,
         title,
+        channel,
+        isCanceled: Boolean(it.canceled) || isCanceledTitle(title),
         lessonLinks
       });
     });
@@ -2347,9 +3392,65 @@
       throw new Error('Không tìm thấy buổi học nào hợp lệ trong JSON.');
     }
 
-    parsedItems = converted;
+    lastParseSource = 'ai';
+    const rawWeekRange = parsed && !Array.isArray(parsed) ? String(parsed.weekRange || '').trim() : '';
+    detectedWeekLabel = rawWeekRange ? rawWeekRange.replace(/\s*[-–—~]+\s*/g, '–') : '';
+    parsedItems = postProcessParsedItems(converted);
     renderPreviewList();
-    showToast(`✨ AI đã tách ${converted.length} buổi học vào bảng xem trước!`);
+    setSmartScheduleAiStatus(`✓ Đã tách ${parsedItems.length} buổi học từ AI! Kiểm tra lại tick chọn rồi bấm Thêm.`, 'success');
+    showToast(`✨ AI đã tách ${parsedItems.length} buổi học vào bảng xem trước!`);
+  }
+
+  async function runSmartScheduleAiScan() {
+    const raw = (document.getElementById('smart-schedule-input')?.value || '').trim();
+    const hasImage = Boolean(smartScheduleImage && smartScheduleImage.base64);
+    if (!hasImage && !raw) {
+      showToast('Hãy dán nội dung lịch học hoặc dán ảnh lịch trước!');
+      return;
+    }
+
+    const scanBtn = document.getElementById('btn-smart-sched-scan-img');
+    const aiRunBtn = document.getElementById('btn-smart-sched-ai-run');
+    if (scanBtn) {
+      scanBtn.disabled = true;
+      scanBtn.textContent = 'Đang quét ảnh...';
+    }
+    if (aiRunBtn) {
+      aiRunBtn.disabled = true;
+      aiRunBtn.textContent = 'Đang nhờ Gemini tách...';
+    }
+    setSmartScheduleAiStatus(
+      hasImage
+        ? 'Đang gửi ảnh thời khóa biểu tới Gemini để đọc tất cả các buổi học...'
+        : 'Đang nhờ Gemini phân tích lịch học...',
+      'info'
+    );
+
+    try {
+      const prompt = buildSmartScheduleAiPrompt(raw, hasImage);
+      const parsed = await callGeminiJson({
+        prompt,
+        imageBase64: hasImage ? smartScheduleImage.base64 : '',
+        mimeType: hasImage ? (smartScheduleImage.mimeType || 'image/jpeg') : undefined
+      });
+      applyAiScheduleJsonToPreview(parsed);
+    } catch (err) {
+      const msg = err?.message || 'Lỗi khi nhờ Gemini tách lịch.';
+      setSmartScheduleAiStatus('✕ ' + msg, 'error');
+      showToast('✕ ' + msg);
+      if (err?.code === 'NO_KEY') {
+        document.getElementById('smart-sched-ai-fallback-box')?.classList.remove('hidden');
+      }
+    } finally {
+      if (scanBtn) {
+        scanBtn.disabled = false;
+        scanBtn.textContent = '✨ Quét ảnh bằng Gemini';
+      }
+      if (aiRunBtn) {
+        aiRunBtn.disabled = false;
+        aiRunBtn.textContent = '✨ Nhờ Gemini tách (nếu khó đọc)';
+      }
+    }
   }
 
   function initSmartScheduleAiSlot() {
@@ -2363,16 +3464,23 @@
           <button type="button" class="btn-ghost btn-sm accent-outline" id="btn-smart-sched-ai-run">✨ Nhờ Gemini tách (nếu khó đọc)</button>
           <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-ai-fallback">📋 Copy Prompt / Dán JSON</button>
           <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-ai-key">⚙ API Key</button>
+          <span class="ai-key-pill" data-gemini-status-badge>Chưa cài API Key · Dùng Copy Prompt 0đ</span>
         </div>
         <div class="exam-ai-panel hidden" id="smart-sched-ai-fallback-box">
+          <div class="ai-fallback-intro">
+            <strong>Chế độ 0đ (cho ảnh lịch Vật lí hoặc lịch khó đọc):</strong> (1) Nhấn <em>Copy Prompt tách lịch</em> → gửi kèm ảnh sang Gemini Web → (2) Dán JSON trả về vào ô dưới.
+          </div>
           <div class="ai-fallback-toolbar">
             <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-copy-prompt">📋 Copy Prompt tách lịch</button>
+            <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-clear-json">Xóa ô JSON</button>
             <button type="button" class="btn-primary btn-sm" id="btn-smart-sched-apply-json">✓ Đổ JSON vào xem trước</button>
           </div>
-          <textarea id="smart-sched-ai-json-input" class="ai-json-textarea" rows="3" placeholder='[{"date":"2026-12-08","start":"20:00","end":"21:30","subject":"toan","title":"Live Toán","links":[]}]'></textarea>
+          <textarea id="smart-sched-ai-json-input" class="ai-json-textarea" rows="3" placeholder='{"weekRange":"30/11-06/12","detectedSubject":"ly","items":[{"date":"2026-11-30","start":"19:00","end":"20:30","subject":"ly","title":"Live mô hình thực tế từ trường","channel":"Nhóm I1","links":[]}]}'></textarea>
         </div>
       </div>
     `;
+
+    refreshGeminiKeyBadges();
 
     document.getElementById('btn-smart-sched-ai-key')?.addEventListener('click', openGeminiSettingsModal);
 
@@ -2382,8 +3490,17 @@
 
     document.getElementById('btn-smart-sched-copy-prompt')?.addEventListener('click', async () => {
       const raw = document.getElementById('smart-schedule-input')?.value || '';
-      const ok = await copyTextToClipboard(buildSmartScheduleAiPrompt(raw));
-      showToast(ok ? 'Đã copy Prompt tách lịch! Dán vào Gemini Web rồi copy JSON dán lại.' : 'Không copy được tự động.');
+      const hasImage = Boolean(smartScheduleImage && smartScheduleImage.base64);
+      const ok = await copyTextToClipboard(buildSmartScheduleAiPrompt(raw, hasImage || !raw.trim()));
+      showToast(ok ? 'Đã copy Prompt tách lịch! Dán kèm ảnh vào Gemini Web rồi copy JSON dán lại.' : 'Không copy được tự động.');
+    });
+
+    document.getElementById('btn-smart-sched-clear-json')?.addEventListener('click', () => {
+      const ta = document.getElementById('smart-sched-ai-json-input');
+      if (ta) {
+        ta.value = '';
+        ta.focus();
+      }
     });
 
     document.getElementById('btn-smart-sched-apply-json')?.addEventListener('click', () => {
@@ -2396,32 +3513,7 @@
       }
     });
 
-    document.getElementById('btn-smart-sched-ai-run')?.addEventListener('click', async () => {
-      const raw = (document.getElementById('smart-schedule-input')?.value || '').trim();
-      if (!raw) {
-        showToast('Hãy dán nội dung lịch học vào ô trên trước!');
-        return;
-      }
-      const btn = document.getElementById('btn-smart-sched-ai-run');
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Đang nhờ Gemini tách...';
-      }
-      try {
-        const parsed = await callGeminiJson({ prompt: buildSmartScheduleAiPrompt(raw) });
-        applyAiScheduleJsonToPreview(parsed);
-      } catch (err) {
-        showToast('✕ ' + (err?.message || 'Lỗi khi nhờ Gemini tách lịch.'));
-        if (err?.code === 'NO_KEY') {
-          document.getElementById('smart-sched-ai-fallback-box')?.classList.remove('hidden');
-        }
-      } finally {
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = '✨ Nhờ Gemini tách (nếu khó đọc)';
-        }
-      }
-    });
+    document.getElementById('btn-smart-sched-ai-run')?.addEventListener('click', runSmartScheduleAiScan);
   }
 
   // ================= GLOBAL CTRL+V IMAGE PASTE HANDLER =================
@@ -2431,6 +3523,7 @@
     document.body.dataset.boundStudyosAiPaste = '1';
 
     document.addEventListener('paste', (e) => {
+      if (e.defaultPrevented) return;
       const items = e.clipboardData?.items;
       if (!items || !items.length) return;
 
@@ -2446,6 +3539,18 @@
 
       const geminiSettingsOpen = !document.getElementById('modal-gemini-settings')?.classList.contains('hidden');
       if (geminiSettingsOpen) return;
+
+      const smartSchedOpen = !document.getElementById('modal-smart-schedule')?.classList.contains('hidden');
+      if (smartSchedOpen) {
+        const plain = e.clipboardData?.getData('text/plain') || '';
+        const targetTag = (e.target?.tagName || '').toUpperCase();
+        if ((targetTag === 'TEXTAREA' || targetTag === 'INPUT') && plain.trim()) {
+          return;
+        }
+        e.preventDefault();
+        loadSmartScheduleImageFile(imageFile, true);
+        return;
+      }
 
       const syllabusOpen = !document.getElementById('modal-ai-syllabus')?.classList.contains('hidden');
       if (syllabusOpen) {
@@ -2481,6 +3586,11 @@
     findConflicts,
     parseVietnameseScheduleText,
     openSmartScheduleModal,
+    unwrapTrackingUrl,
+    convertClipboardHtmlToRichText,
+    findDuplicateCalendarTask,
+    getSmartScheduleRules,
+    saveSmartScheduleRules,
     getGeminiConfig,
     saveGeminiConfig,
     extractJsonFromText,
