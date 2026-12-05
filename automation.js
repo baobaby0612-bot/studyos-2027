@@ -2610,6 +2610,10 @@
     };
   }
 
+  const VALID_SYL_KINDS = new Set(['topic', 'exam_set', 'exam']);
+  const SYL_TOPIC_GUARD_RE = /^(?:chuyên\s*đề|vấn\s*đề|chương|bài\s*(?:giảng|học|tập)|dạng|lý\s*thuyết|phương\s*pháp|chủ\s*đề|mục\s*lục|tuần|buổi|phần\s*lý\s*thuyết|tổng\s*hợp\s*kiến\s*thức)(?=$|[\s:.,;\-–—/()0-9])/i;
+  const SYL_PART_EXAM_RE = /^phần\b.*\bđề\s*(?:số\s*)?\d+\b/i;
+
   function buildSyllabusPrompt(subjectName, targetPathText, remainingDepth) {
     const depth = Math.max(1, Math.min(getAiSyllabusMaxDepth(), Number(remainingDepth) || 4));
     const whereText = targetPathText
@@ -2620,19 +2624,19 @@
     if (depth === 1) {
       schemaLines = [
         '[',
-        '  { "name": "Mục 1: Tên bài tập / dạng toán nhỏ", "note": "" },',
-        '  { "name": "Mục 2: ...", "note": "" }',
+        '  { "name": "Mục 1: Tên bài tập / dạng toán nhỏ", "kind": "topic", "note": "" },',
+        '  { "name": "Đề số 01", "kind": "exam", "duration": 50, "note": "" }',
         ']'
       ];
     } else if (depth === 2) {
       schemaLines = [
         '[',
         '  {',
-        '    "name": "Dạng 1 / Chương 1: ...",',
+        '    "name": "Dạng 1 / Chương 1 hoặc Bộ đề ...",',
+        '    "kind": "topic|exam_set",',
         '    "note": "",',
         '    "subtopics": [',
-        '      { "name": "Bài 1: ...", "note": "" },',
-        '      { "name": "Bài 2: ...", "note": "" }',
+        '      { "name": "Bài 1: ... hoặc Đề số 01", "kind": "topic|exam", "duration": 50, "note": "" }',
         '    ]',
         '  }',
         ']'
@@ -2641,13 +2645,15 @@
       schemaLines = [
         '[',
         '  {',
-        '    "name": "Chương 1: ...",',
+        '    "name": "Chương 1: ... hoặc Phần II: Bộ đề tinh túy",',
+        '    "kind": "topic|exam_set",',
         '    "note": "",',
         '    "subtopics": [',
         '      {',
-        '        "name": "Dạng 1: ...",',
+        '        "name": "Dạng 1: ... hoặc Đề số 01",',
+        '        "kind": "topic|exam",',
         '        "subtopics": [',
-        '          { "name": "Bài tập 1–10: ..." }',
+        '          { "name": "Bài tập 1–10: ...", "kind": "topic" }',
         '        ]',
         '      }',
         '    ]',
@@ -2659,15 +2665,19 @@
         '[',
         '  {',
         '    "name": "Tên sách / Khóa học / Chuyên đề lớn",',
+        '    "kind": "topic|exam_set",',
         '    "note": "",',
         '    "subtopics": [',
         '      {',
-        '        "name": "Chương 1: ...",',
+        '        "name": "Chương 1: ... hoặc Phần II: Bộ 15 đề tinh túy",',
+        '        "kind": "topic|exam_set",',
         '        "subtopics": [',
         '          {',
-        '            "name": "Dạng 1: ...",',
+        '            "name": "Dạng 1: ... hoặc Đề số 01",',
+        '            "kind": "topic|exam",',
+        '            "duration": 50,',
         '            "subtopics": [',
-        '              { "name": "Bài tập 1–10: ..." }',
+        '              { "name": "Bài tập 1–10: ...", "kind": "topic" }',
         '            ]',
         '          }',
         '        ]',
@@ -2685,12 +2695,23 @@
       'Quy tắc bắt buộc:',
       '1. Giữ đúng tiếng Việt có dấu, loại bỏ số trang, dấu chấm nối (....) và ký tự trang trí thừa.',
       `2. Tuyệt đối KHÔNG vượt quá ${depth} cấp lồng nhau (nếu mục lục nguồn có ít cấp hơn ${depth} thì giữ nguyên đúng số cấp tự nhiên, không ép thêm tầng giả).`,
-      '3. Gộp các mục con thuộc cùng một chương/chuyên đề vào đúng mảng "subtopics" của cha, không tạo trùng lặp.'
+      '3. Gộp các mục con thuộc cùng một chương/chuyên đề vào đúng mảng "subtopics" của cha, không tạo trùng lặp.',
+      '4. Phân loại trường tùy chọn "kind":',
+      '   - "topic": Chương, chuyên đề, dạng toán, bài giảng, bài tập lý thuyết.',
+      '   - "exam_set": Sách luyện đề thuần hoặc một phần/chương chuyên chứa danh sách nhiều đề thi thử.',
+      '   - "exam": Một đề thi cụ thể (chỉ dùng cho mục lá cuối như "Đề số 01", "Đề minh họa 02").',
+      '5. Quy tắc với Sách lai (VD "Sách tư duy giải đề toán" có cả chương chuyên đề lẫn phần đề thi):',
+      '   - Gốc sách giữ "kind": "topic", các chương chuyên đề giữ "topic", phần/nhánh bộ đề gắn "exam_set", từng đề gắn "exam".',
+      '   - Tuyệt đối KHÔNG gắn "exam" cho "Chuyên đề 1", "Vấn đề 2", "Chương 3", "Dạng 1".',
+      '   - Giữ gọn tên từng đề ("Đề số 01", "Đề số 02"...); có thể trả thêm "duration": 50 (số phút) nếu mục lục có ghi thời gian làm bài.'
     ].join('\n');
   }
 
-  function normalizeSyllabusAiData(parsed, remainingDepth) {
+  function normalizeSyllabusAiData(parsed, remainingDepth, opts) {
+    const o = opts || {};
+    const targetParentKind = VALID_SYL_KINDS.has(o.targetParentKind) ? o.targetParentKind : 'topic';
     const maxLevels = Math.max(1, Math.min(getAiSyllabusMaxDepth(), Number(remainingDepth) || getAiSyllabusMaxDepth()));
+    const M = window.StudyOSMastery;
 
     let rootArr = [];
     if (Array.isArray(parsed)) {
@@ -2712,7 +2733,18 @@
         if (typeof raw === 'string') {
           const name = raw.trim();
           if (name) {
-            out.push({ id: uid(), selected: true, name, note: '', subtopics: [] });
+            out.push({
+              id: uid(),
+              selected: true,
+              name,
+              note: '',
+              nodeKind: 'topic',
+              examDuration: 0,
+              userEditedKind: false,
+              _rawKind: '',
+              _hadExplicitKind: false,
+              subtopics: []
+            });
           }
           continue;
         }
@@ -2720,6 +2752,14 @@
 
         const name = String(raw.name || raw.topic || raw.title || '').trim();
         const note = typeof raw.note === 'string' ? raw.note.trim() : '';
+        const durRaw = Number(raw.duration ?? raw.examDuration);
+        const examDuration = (Number.isFinite(durRaw) && durRaw > 0) ? Math.round(durRaw) : 0;
+        const rawKindStr = typeof (raw.kind ?? raw.nodeKind) === 'string'
+          ? String(raw.kind ?? raw.nodeKind).trim().toLowerCase()
+          : '';
+        const hasExplicitKind = VALID_SYL_KINDS.has(rawKindStr);
+        const userEditedKind = Boolean(raw.userEditedKind);
+        const selected = raw.selected !== undefined ? Boolean(raw.selected) : true;
         const rawChildren = Array.isArray(raw.subtopics)
           ? raw.subtopics
           : (Array.isArray(raw.children)
@@ -2731,7 +2771,18 @@
         if (curLevel >= maxLevels) {
           // Đã đạt giới hạn tầng cho phép: giữ node hiện tại và trải phẳng hậu duệ vào cùng cấp thay vì tạo tầng vượt giới hạn
           if (name) {
-            out.push({ id: uid(), selected: true, name, note, subtopics: [] });
+            out.push({
+              id: raw.id || uid(),
+              selected,
+              name,
+              note,
+              nodeKind: 'topic',
+              examDuration,
+              userEditedKind,
+              _rawKind: hasExplicitKind ? rawKindStr : '',
+              _hadExplicitKind: hasExplicitKind,
+              subtopics: []
+            });
           }
           if (rawChildren.length) {
             const flattened = normalizeList(rawChildren, maxLevels);
@@ -2740,7 +2791,18 @@
         } else {
           const children = normalizeList(rawChildren, curLevel + 1);
           if (name) {
-            out.push({ id: uid(), selected: true, name, note, subtopics: children });
+            out.push({
+              id: raw.id || uid(),
+              selected,
+              name,
+              note,
+              nodeKind: 'topic',
+              examDuration,
+              userEditedKind,
+              _rawKind: hasExplicitKind ? rawKindStr : '',
+              _hadExplicitKind: hasExplicitKind,
+              subtopics: children
+            });
           } else {
             children.forEach((c) => out.push(c));
           }
@@ -2749,7 +2811,67 @@
       return out;
     }
 
-    return normalizeList(rootArr, 1);
+    const roots = normalizeList(rootArr, 1);
+
+    function resolveKindBottomUp(node, curLevel, parentHintKind) {
+      const subs = Array.isArray(node.subtopics) ? node.subtopics : [];
+      const childKinds = subs.map((c) => resolveKindBottomUp(c, curLevel + 1, 'topic'));
+      const hasChildren = subs.length > 0;
+      const atMaxLevel = curLevel >= maxLevels;
+      const lower = node.name.normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
+      const isTopicGuarded = SYL_TOPIC_GUARD_RE.test(lower) && !SYL_PART_EXAM_RE.test(lower);
+
+      if (node.userEditedKind && VALID_SYL_KINDS.has(node._rawKind)) {
+        let k = node._rawKind;
+        if (hasChildren && k === 'exam') k = 'topic';
+        if (atMaxLevel && k === 'exam_set') k = 'topic';
+        node.nodeKind = k;
+      } else if (node._hadExplicitKind && VALID_SYL_KINDS.has(node._rawKind)) {
+        let k = node._rawKind;
+        if (hasChildren && k === 'exam') {
+          k = (M && typeof M.classifyNodeKind === 'function')
+            ? M.classifyNodeKind(node.name, { hasChildren: true, childKinds, parentKind: parentHintKind })
+            : 'topic';
+        } else if (atMaxLevel && k === 'exam_set') {
+          k = (M && typeof M.classifyNodeKind === 'function')
+            ? M.classifyNodeKind(node.name, { hasChildren: false, parentKind: parentHintKind })
+            : 'topic';
+        } else if ((k === 'exam' || k === 'exam_set') && isTopicGuarded) {
+          k = 'topic';
+        }
+        node.nodeKind = k;
+      } else {
+        let inferred = (M && typeof M.classifyNodeKind === 'function')
+          ? M.classifyNodeKind(node.name, { hasChildren, childKinds, parentKind: parentHintKind })
+          : 'topic';
+        if (atMaxLevel && inferred === 'exam_set') inferred = 'topic';
+        node.nodeKind = inferred;
+      }
+      return node.nodeKind;
+    }
+
+    function refineKindTopDown(node, parentKind) {
+      const subs = Array.isArray(node.subtopics) ? node.subtopics : [];
+      if (subs.length === 0 && !node.userEditedKind && !node._hadExplicitKind && parentKind === 'exam_set') {
+        node.nodeKind = (M && typeof M.classifyNodeKind === 'function')
+          ? M.classifyNodeKind(node.name, { hasChildren: false, parentKind: 'exam_set' })
+          : 'exam';
+      }
+      for (let i = 0; i < subs.length; i++) {
+        refineKindTopDown(subs[i], node.nodeKind);
+      }
+      delete node._rawKind;
+      delete node._hadExplicitKind;
+    }
+
+    for (let i = 0; i < roots.length; i++) {
+      resolveKindBottomUp(roots[i], 1, targetParentKind);
+    }
+    for (let i = 0; i < roots.length; i++) {
+      refineKindTopDown(roots[i], targetParentKind);
+    }
+
+    return roots;
   }
 
   function injectAiSyllabusModal() {
@@ -2968,6 +3090,8 @@
     const countsByDepth = {};
     let selectedTotal = 0;
     let allTotal = 0;
+    let examSetCount = 0;
+    let examCount = 0;
 
     function walk(list, relLevel, parentActive) {
       if (!Array.isArray(list)) return;
@@ -2979,6 +3103,8 @@
           const actualDepth = baseDepth + relLevel - 1;
           countsByDepth[actualDepth] = (countsByDepth[actualDepth] || 0) + 1;
           selectedTotal++;
+          if (nd.nodeKind === 'exam_set') examSetCount++;
+          else if (nd.nodeKind === 'exam') examCount++;
         }
         if (Array.isArray(nd.subtopics) && nd.subtopics.length) {
           walk(nd.subtopics, relLevel + 1, isEffSelected);
@@ -2987,12 +3113,12 @@
     }
 
     walk(nodes, 1, true);
-    return { countsByDepth, selectedTotal, allTotal };
+    return { countsByDepth, selectedTotal, allTotal, examSetCount, examCount };
   }
 
   function updateAiSyllabusSummary() {
     const ctx = getAiSyllabusTargetContext();
-    const { countsByDepth, selectedTotal, allTotal } = countPreviewSelection(aiSyllabusPreview, ctx.baseDepth);
+    const { countsByDepth, selectedTotal, allTotal, examSetCount, examCount } = countPreviewSelection(aiSyllabusPreview, ctx.baseDepth);
 
     const pill = document.getElementById('ai-syl-count-pill');
     if (pill) {
@@ -3000,7 +3126,12 @@
         .map(Number)
         .sort((a, b) => a - b)
         .map((d) => `${countsByDepth[d]} cấp ${d}`);
-      pill.textContent = parts.length ? parts.join(' · ') : '0 mục';
+      const kindParts = [];
+      if (examSetCount > 0) kindParts.push(`${examSetCount} Bộ đề`);
+      if (examCount > 0) kindParts.push(`${examCount} Đề`);
+      let text = parts.length ? parts.join(' · ') : '0 mục';
+      if (kindParts.length) text += ` (${kindParts.join(', ')})`;
+      pill.textContent = text;
     }
 
     const toggleAllBtn = document.getElementById('btn-ai-syl-toggle-all');
@@ -3033,6 +3164,7 @@
     }
 
     const ctx = getAiSyllabusTargetContext();
+    const maxDepth = getAiSyllabusMaxDepth();
 
     function renderList(list, pathPrefix, relLevel, existingSiblings) {
       if (!Array.isArray(list) || !list.length) return '';
@@ -3042,7 +3174,7 @@
         if (k && !existingMap.has(k)) existingMap.set(k, ex);
       });
 
-      const actualDepth = Math.min(getAiSyllabusMaxDepth(), ctx.baseDepth + relLevel - 1);
+      const actualDepth = Math.min(maxDepth, ctx.baseDepth + relLevel - 1);
       const lvlCls = `lvl-${Math.min(4, relLevel)}`;
 
       return list.map((nd, idx) => {
@@ -3050,6 +3182,16 @@
         const matchEx = existingMap.get(normMasteryName(nd.name));
         const isMerge = Boolean(matchEx);
         const hasChildren = Array.isArray(nd.subtopics) && nd.subtopics.length > 0;
+        const kind = VALID_SYL_KINDS.has(nd.nodeKind) ? nd.nodeKind : 'topic';
+        const kindMeta = kind === 'exam_set'
+          ? { cls: 'is-exam-set', label: '🗂 Bộ đề', title: 'Bộ đề / Sách luyện đề (bấm để đổi loại)' }
+          : (kind === 'exam'
+              ? { cls: 'is-exam', label: '📝 Đề', title: 'Đề thi cụ thể (bấm để đổi loại)' }
+              : { cls: 'is-topic', label: '📚 CĐ', title: 'Chuyên đề / Bài học (bấm để đổi loại)' });
+        const kindBtnHtml = `<button type="button" class="ai-syl-kind-btn ${kindMeta.cls}" data-ai-syl-kind-path="${path}" title="${escapeHtml(kindMeta.title)}">${kindMeta.label}</button>`;
+        const durBadgeHtml = nd.examDuration > 0
+          ? `<span class="ai-syl-dur-tag" title="Thời gian làm bài">${nd.examDuration}p</span>`
+          : '';
         const badgeHtml = isMerge
           ? '<span class="ai-syl-badge is-merge">Gộp vào có sẵn</span>'
           : '<span class="ai-syl-badge is-new">Tạo mới</span>';
@@ -3063,7 +3205,9 @@
             <div class="ai-syl-node-row">
               <input type="checkbox" class="smart-sched-check ai-syl-node-cb" data-path="${path}" ${nd.selected ? 'checked' : ''} />
               <span class="ai-syl-depth-tag">C${actualDepth}</span>
+              ${kindBtnHtml}
               <input type="text" class="ai-syl-node-name" data-path="${path}" value="${escapeHtml(nd.name)}" placeholder="Tên mục..." />
+              ${durBadgeHtml}
               ${badgeHtml}
               <button type="button" class="btn-icon btn-xs btn-icon-danger ai-syl-node-del" data-path="${path}" title="Xóa mục này">✕</button>
             </div>
@@ -3129,11 +3273,13 @@
         imageBase64: aiSyllabusImage?.base64 || '',
         mimeType: aiSyllabusImage?.mimeType || 'image/jpeg'
       });
-      aiSyllabusPreview = normalizeSyllabusAiData(parsed, ctx.remainingDepth);
+      aiSyllabusPreview = normalizeSyllabusAiData(parsed, ctx.remainingDepth, {
+        targetParentKind: ctx.targetParentNode?.nodeKind || 'topic'
+      });
       if (!aiSyllabusPreview.length) {
         setAiSyllabusStatus('✕ Gemini không tách được mục nào từ nội dung trên.', 'error');
       } else {
-        setAiSyllabusStatus('✓ Đã tách xong! Bạn có thể sửa tên, bỏ tick hoặc xóa nhánh trước khi bấm Nhập.', 'success');
+        setAiSyllabusStatus('✓ Đã tách xong! Bạn có thể sửa tên, bấm chip 📚/🗂/📝 đổi loại, bỏ tick hoặc xóa nhánh trước khi Nhập.', 'success');
       }
       renderAiSyllabusPreview();
     } catch (err) {
@@ -3160,6 +3306,8 @@
       out.push({
         name: cleanName,
         note: String(nd.note || '').trim(),
+        nodeKind: VALID_SYL_KINDS.has(nd.nodeKind) ? nd.nodeKind : 'topic',
+        examDuration: Number(nd.examDuration) > 0 ? Math.round(Number(nd.examDuration)) : 0,
         subtopics: extractSelectedSyllabusTree(nd.subtopics || [])
       });
     }
@@ -3186,7 +3334,10 @@
       return;
     }
 
-    const res = M.mergeOutlineTree(ctx.subId, ctx.targetParentId || null, selectedTree, { source: 'ai-syllabus' });
+    const res = M.mergeOutlineTree(ctx.subId, ctx.targetParentId || null, selectedTree, {
+      source: 'ai-syllabus',
+      autoCreateCategories: true
+    });
     if (!res.ok) {
       showToast(res.reason === 'MAX_DEPTH'
         ? `Vị trí đích đã đạt giới hạn tối đa ${getAiSyllabusMaxDepth()} cấp!`
@@ -3212,8 +3363,14 @@
     const parts = [];
     if (res.addedNodes > 0) parts.push(`${res.addedNodes} mục mới`);
     if (res.mergedBranches > 0) parts.push(`gộp vào ${res.mergedBranches} nhánh có sẵn`);
-    const dupText = res.skippedDups > 0 ? ` (bỏ qua ${res.skippedDups} mục trùng)` : '';
-    showToast(`✓ Đã nhập ${parts.join(', ')}${dupText}!`);
+    const kindNotes = [];
+    const setCount = Array.isArray(res.createdExamSetIds) ? res.createdExamSetIds.length : 0;
+    const exCount = Number(res.createdExamCount) || 0;
+    if (setCount > 0) kindNotes.push(`${setCount} Bộ đề đã tạo Loại đề`);
+    if (exCount > 0) kindNotes.push(`${exCount} Đề thi`);
+    if (res.skippedDups > 0) kindNotes.push(`bỏ qua ${res.skippedDups} mục trùng`);
+    const extraText = kindNotes.length ? ` (${kindNotes.join(', ')})` : '';
+    showToast(`✓ Đã nhập ${parts.join(', ')}${extraText}!`);
   }
 
   function openAiSyllabusModal(opts) {
@@ -3258,7 +3415,9 @@
       refreshAiSyllabusParentSelect('');
       const ctx = getAiSyllabusTargetContext();
       if (aiSyllabusPreview.length) {
-        aiSyllabusPreview = normalizeSyllabusAiData(aiSyllabusPreview, ctx.remainingDepth);
+        aiSyllabusPreview = normalizeSyllabusAiData(aiSyllabusPreview, ctx.remainingDepth, {
+          targetParentKind: ctx.targetParentNode?.nodeKind || 'topic'
+        });
       }
       renderAiSyllabusPreview();
     });
@@ -3267,7 +3426,9 @@
       updateAiSyllabusDepthBadge();
       const ctx = getAiSyllabusTargetContext();
       if (aiSyllabusPreview.length) {
-        aiSyllabusPreview = normalizeSyllabusAiData(aiSyllabusPreview, ctx.remainingDepth);
+        aiSyllabusPreview = normalizeSyllabusAiData(aiSyllabusPreview, ctx.remainingDepth, {
+          targetParentKind: ctx.targetParentNode?.nodeKind || 'topic'
+        });
       }
       renderAiSyllabusPreview();
     });
@@ -3323,11 +3484,13 @@
 
       try {
         const parsed = extractJsonFromText(raw);
-        aiSyllabusPreview = normalizeSyllabusAiData(parsed, ctx.remainingDepth);
+        aiSyllabusPreview = normalizeSyllabusAiData(parsed, ctx.remainingDepth, {
+          targetParentKind: ctx.targetParentNode?.nodeKind || 'topic'
+        });
         if (!aiSyllabusPreview.length) {
           setAiSyllabusStatus('✕ JSON hợp lệ nhưng không có mục nào.', 'error');
         } else {
-          setAiSyllabusStatus(`✓ Đã đọc xong cây mục lục (tối đa ${ctx.remainingDepth} tầng) từ JSON! Kiểm tra rồi bấm Nhập.`, 'success');
+          setAiSyllabusStatus(`✓ Đã đọc xong cây mục lục (tối đa ${ctx.remainingDepth} tầng) từ JSON! Kiểm tra hoặc bấm chip 📚/🗂/📝 để đổi loại rồi bấm Nhập.`, 'success');
         }
         renderAiSyllabusPreview();
       } catch (err) {
@@ -3379,6 +3542,29 @@
       });
 
       previewEl.addEventListener('click', (e) => {
+        const kindBtn = e.target.closest('[data-ai-syl-kind-path]');
+        if (kindBtn) {
+          const hit = getPreviewNodeByPath(kindBtn.dataset.aiSylKindPath);
+          if (!hit) return;
+          const ctx = getAiSyllabusTargetContext();
+          const maxDepth = getAiSyllabusMaxDepth();
+          const actualDepth = ctx.baseDepth + hit.ancestors.length;
+          const hasChildren = Array.isArray(hit.node.subtopics) && hit.node.subtopics.length > 0;
+          const canBeExamSet = actualDepth < maxDepth;
+          const canBeExam = !hasChildren;
+
+          const allowed = ['topic'];
+          if (canBeExam) allowed.push('exam');
+          if (canBeExamSet) allowed.push('exam_set');
+
+          const curKind = VALID_SYL_KINDS.has(hit.node.nodeKind) ? hit.node.nodeKind : 'topic';
+          const curIdx = allowed.indexOf(curKind);
+          hit.node.nodeKind = allowed[(curIdx + 1) % allowed.length];
+          hit.node.userEditedKind = true;
+          renderAiSyllabusPreview();
+          return;
+        }
+
         const delBtn = e.target.closest('.ai-syl-node-del');
         if (!delBtn) return;
         const hit = getPreviewNodeByPath(delBtn.dataset.path);

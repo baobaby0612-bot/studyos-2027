@@ -1108,7 +1108,10 @@
       .trim();
   }
 
-  function parseIndentedOutline(rawText, maxDepth = MAX_DEPTH) {
+  function parseIndentedOutline(rawText, maxDepth = MAX_DEPTH, opts = {}) {
+    const o = opts || {};
+    const detectExamKinds = o.detectExamKinds !== false;
+    const rootParentKind = VALID_NODE_KINDS.has(o.parentKind) ? o.parentKind : 'topic';
     const limit = Math.max(1, Math.min(MAX_DEPTH, Math.floor(Number(maxDepth) || MAX_DEPTH)));
     const lines = String(rawText || '').split(/\r?\n/);
     const roots = [];
@@ -1157,6 +1160,7 @@
       const item = {
         name: cleanedName,
         note: '',
+        nodeKind: 'topic',
         subtopics: []
       };
 
@@ -1173,11 +1177,70 @@
       totalCount++;
     }
 
+    if (detectExamKinds && roots.length > 0) {
+      const classifyBottomUp = (node, immediateParentKind) => {
+        const subs = Array.isArray(node.subtopics) ? node.subtopics : [];
+        if (subs.length === 0) {
+          node.nodeKind = classifyNodeKind(node.name, {
+            hasChildren: false,
+            parentKind: immediateParentKind || 'topic'
+          });
+          return node.nodeKind;
+        }
+        const childKinds = subs.map(c => classifyBottomUp(c, 'topic'));
+        node.nodeKind = classifyNodeKind(node.name, {
+          hasChildren: true,
+          childKinds,
+          parentKind: immediateParentKind || 'topic'
+        });
+        return node.nodeKind;
+      };
+
+      const refineTopDown = (node, parentKind) => {
+        const subs = Array.isArray(node.subtopics) ? node.subtopics : [];
+        if (subs.length === 0) {
+          if (parentKind === 'exam_set') {
+            node.nodeKind = classifyNodeKind(node.name, {
+              hasChildren: false,
+              parentKind: 'exam_set'
+            });
+          }
+        } else {
+          for (let i = 0; i < subs.length; i++) {
+            refineTopDown(subs[i], node.nodeKind);
+          }
+        }
+      };
+
+      for (let i = 0; i < roots.length; i++) {
+        classifyBottomUp(roots[i], rootParentKind);
+      }
+      for (let i = 0; i < roots.length; i++) {
+        refineTopDown(roots[i], rootParentKind);
+      }
+    }
+
+    let examSetCount = 0;
+    let examCount = 0;
+    const countNodeKinds = (list) => {
+      for (let i = 0; i < list.length; i++) {
+        const n = list[i];
+        if (n.nodeKind === 'exam_set') examSetCount++;
+        else if (n.nodeKind === 'exam') examCount++;
+        if (Array.isArray(n.subtopics) && n.subtopics.length) {
+          countNodeKinds(n.subtopics);
+        }
+      }
+    };
+    countNodeKinds(roots);
+
     return {
       nodes: roots,
       countsByLevel,
       totalCount,
-      clampedCount
+      clampedCount,
+      examSetCount,
+      examCount
     };
   }
 
@@ -1206,7 +1269,9 @@
     let mergedBranches = 0;
     let skippedDups = 0;
     let clampedNodes = 0;
+    let createdExamCount = 0;
     const touchedIds = new Set();
+    const createdExamSetIds = [];
 
     function mergeInto(destArr, srcList, curDepth, ancestorId) {
       if (!Array.isArray(srcList) || !srcList.length) return;
@@ -1227,15 +1292,48 @@
 
         const rawChildren = Array.isArray(src.subtopics) ? src.subtopics : [];
         const canRecurse = curDepth < MAX_DEPTH;
+        const rawKind = src.nodeKind || src.kind;
+        let srcKind = VALID_NODE_KINDS.has(rawKind) ? rawKind : 'topic';
+        if (rawChildren.length > 0 && canRecurse && srcKind === 'exam') {
+          srcKind = 'topic';
+        }
+        if (curDepth >= MAX_DEPTH && srcKind === 'exam_set') {
+          srcKind = 'topic';
+        }
+        const rawDur = Number(src.examDuration ?? src.duration);
+        const srcDuration = Number.isFinite(rawDur) && rawDur > 0 ? Math.round(rawDur) : 0;
+
         const existing = existingMap.get(norm);
 
         if (existing) {
+          const wasEmpty = !Array.isArray(existing.subtopics) || existing.subtopics.length === 0;
+          let upgradedExisting = false;
+          if (existing.nodeKind === 'topic' && srcKind === 'exam_set' && canRecurse && wasEmpty) {
+            existing.nodeKind = 'exam_set';
+            if (srcDuration > 0 && !existing.examDuration) existing.examDuration = srcDuration;
+            createdExamSetIds.push(existing.id);
+            upgradedExisting = true;
+          }
+
           if (rawChildren.length > 0 && canRecurse) {
             if (!Array.isArray(existing.subtopics)) existing.subtopics = [];
             const prevAdded = addedNodes;
             const prevMerged = mergedBranches;
             mergeInto(existing.subtopics, rawChildren, curDepth + 1, existing.id);
-            if (addedNodes > prevAdded || mergedBranches > prevMerged) {
+
+            if (existing.nodeKind === 'topic' && srcKind === 'exam_set') {
+              const mAfter = getNodeMetrics(existing, curDepth);
+              if (mAfter.examCount >= 2 && mAfter.topicLeafCount === 0) {
+                existing.nodeKind = 'exam_set';
+                if (srcDuration > 0 && !existing.examDuration) existing.examDuration = srcDuration;
+                createdExamSetIds.push(existing.id);
+                upgradedExisting = true;
+              }
+            } else if (existing.nodeKind === 'exam_set' && !existing.examCategoryId) {
+              createdExamSetIds.push(existing.id);
+            }
+
+            if (addedNodes > prevAdded || mergedBranches > prevMerged || upgradedExisting) {
               mergedBranches++;
               touchedIds.add(existing.id);
               if (ancestorId) touchedIds.add(ancestorId);
@@ -1243,7 +1341,13 @@
               skippedDups++;
             }
           } else {
-            skippedDups++;
+            if (upgradedExisting) {
+              mergedBranches++;
+              touchedIds.add(existing.id);
+              if (ancestorId) touchedIds.add(ancestorId);
+            } else {
+              skippedDups++;
+            }
             if (rawChildren.length > 0 && !canRecurse) {
               clampedNodes += rawChildren.length;
               mergeInto(destArr, rawChildren, curDepth, ancestorId);
@@ -1254,6 +1358,8 @@
             name: cleanName,
             note: typeof src.note === 'string' ? src.note.trim() : '',
             link: typeof src.link === 'string' ? src.link.trim() : '',
+            nodeKind: srcKind,
+            examDuration: srcDuration,
             level: 0,
             status: 'todo',
             priority: 'none',
@@ -1264,6 +1370,11 @@
           destArr.push(newNode);
           existingMap.set(norm, newNode);
           addedNodes++;
+          if (newNode.nodeKind === 'exam_set') {
+            createdExamSetIds.push(newNode.id);
+          } else if (newNode.nodeKind === 'exam') {
+            createdExamCount++;
+          }
           touchedIds.add(newNode.id);
           if (ancestorId) touchedIds.add(ancestorId);
 
@@ -1281,6 +1392,14 @@
 
     mergeInto(targetArr, Array.isArray(outlineNodes) ? outlineNodes : [], baseDepth, parentId || null);
 
+    const uniqueExamSetIds = Array.from(new Set(createdExamSetIds));
+    if (opts?.autoCreateCategories !== false && uniqueExamSetIds.length > 0) {
+      for (let i = 0; i < uniqueExamSetIds.length; i++) {
+        ensureExamCategoryForNode(sub.id, uniqueExamSetIds[i], { skipSave: true });
+      }
+      callRefreshCategorySelects();
+    }
+
     const touchedList = Array.from(touchedIds);
     if (addedNodes > 0 || mergedBranches > 0) {
       commitMutation({
@@ -1289,7 +1408,8 @@
         parentId: parentId || null,
         addedNodes,
         mergedBranches,
-        touchedIds: touchedList
+        touchedIds: touchedList,
+        createdExamSetIds: uniqueExamSetIds
       }, Object.assign({ source: 'outline-import' }, opts || {}));
     }
 
@@ -1299,7 +1419,9 @@
       mergedBranches,
       skippedDups,
       clampedNodes,
-      touchedIds: touchedList
+      touchedIds: touchedList,
+      createdExamSetIds: uniqueExamSetIds,
+      createdExamCount
     };
   }
 
