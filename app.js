@@ -510,6 +510,138 @@ function refreshCategorySelects() {
 }
 window.refreshCategorySelects = refreshCategorySelects;
 
+let activeMergeExamCatId = null;
+
+function normalizeCatCompare(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractExamNumberFromTitle(str) {
+  const s = String(str || '').normalize('NFC').trim();
+  if (!s) return null;
+  const m1 = s.match(/(?:đề|de|test|bài|bai)\s*(?:số|so|thi|thử|thu|minh\s*họa|minh\s*hoa)?\s*#?\s*0*(\d{1,3})\b/i);
+  if (m1) return parseInt(m1[1], 10);
+  const m2 = s.match(/\b0*(\d{1,3})\s*$/);
+  if (m2) return parseInt(m2[1], 10);
+  return null;
+}
+
+function suggestMergeTargetCatId(sourceCatId) {
+  const cats = (state.examCategories || []).filter(c => c && c.id !== sourceCatId);
+  if (!cats.length) return '';
+  const srcCat = (state.examCategories || []).find(c => c && c.id === sourceCatId);
+  const srcTokens = new Set(normalizeCatCompare(srcCat?.name).split(' ').filter(w => w.length >= 2));
+  let bestId = cats[0].id;
+  let bestScore = -1;
+  cats.forEach(c => {
+    const tokens = normalizeCatCompare(c.name).split(' ').filter(w => w.length >= 2);
+    let score = 0;
+    tokens.forEach(t => { if (srcTokens.has(t)) score += 2; });
+    if (c.masterySetNodeId) score += 1;
+    if (score > bestScore) {
+      bestScore = score;
+      bestId = c.id;
+    }
+  });
+  return bestId;
+}
+
+function findMasterySetForCategory(catId) {
+  const M = window.StudyOSMastery;
+  if (!M || !catId) return null;
+  const cat = (state.examCategories || []).find(c => c && c.id === catId);
+  if (cat && cat.masterySetNodeId) {
+    const hit = M.findNode(cat.masterySetNodeId, cat.masterySubjectId || undefined);
+    if (hit) return { subjectId: hit.subject.id, setNode: hit.node };
+  }
+  const subjects = M.getSubjects();
+  for (let i = 0; i < subjects.length; i++) {
+    let foundSet = null;
+    M.walkSubject(subjects[i], (node) => {
+      if (!foundSet && node.examCategoryId === catId) {
+        foundSet = { subjectId: subjects[i].id, setNode: node };
+      }
+    });
+    if (foundSet) return foundSet;
+  }
+  return null;
+}
+
+function mergeExamCategories(sourceCatId, targetCatId, opts = {}) {
+  const cats = state.examCategories || [];
+  const srcCat = cats.find(c => c && c.id === sourceCatId);
+  const dstCat = cats.find(c => c && c.id === targetCatId);
+  if (!srcCat || !dstCat || sourceCatId === targetCatId) {
+    return { ok: false, reason: 'INVALID_CATEGORIES' };
+  }
+
+  const autoLinkMastery = opts.autoLinkMastery !== false;
+  const M = window.StudyOSMastery;
+  const targetSetInfo = autoLinkMastery ? findMasterySetForCategory(targetCatId) : null;
+  const targetExamChildren = targetSetInfo
+    ? (Array.isArray(targetSetInfo.setNode.subtopics) ? targetSetInfo.setNode.subtopics : []).filter(n => n && n.nodeKind === 'exam')
+    : [];
+
+  let movedCount = 0;
+  let linkedCount = 0;
+
+  (state.exams || []).forEach(ex => {
+    if (!ex || ex.categoryId !== sourceCatId) return;
+    ex.categoryId = targetCatId;
+    movedCount++;
+
+    if (targetSetInfo && M && targetExamChildren.length) {
+      const exNorm = normalizeCatCompare(ex.name);
+      const exNum = extractExamNumberFromTitle(ex.name);
+      const alreadyLinkedHere = ex.masteryRef && ex.masteryRef.setNodeId === targetSetInfo.setNode.id;
+      if (!alreadyLinkedHere) {
+        let matchedChild = targetExamChildren.find(ch => {
+          if (ch.examId && ch.examId !== ex.id) return false;
+          const chNorm = normalizeCatCompare(ch.name);
+          return chNorm && (exNorm === chNorm || exNorm.endsWith(chNorm));
+        });
+        if (!matchedChild && exNum !== null) {
+          matchedChild = targetExamChildren.find(ch => {
+            if (ch.examId && ch.examId !== ex.id) return false;
+            return extractExamNumberFromTitle(ch.name) === exNum;
+          });
+        }
+        if (matchedChild) {
+          ex.masteryRef = {
+            subjectId: targetSetInfo.subjectId,
+            nodeId: matchedChild.id,
+            setNodeId: targetSetInfo.setNode.id
+          };
+          M.syncExamToMasteryNode(ex, { skipSave: true, source: 'exam-cat-merge' });
+          linkedCount++;
+        }
+      }
+    }
+  });
+
+  state.examCategories = cats.filter(c => c.id !== sourceCatId);
+  M?.clearCategoryReferences?.(sourceCatId, { skipSave: true, source: 'exam-cat-merge' });
+  if (examFilterCategory === sourceCatId) examFilterCategory = targetCatId;
+  if (analyticsErrCategory === sourceCatId) analyticsErrCategory = targetCatId;
+
+  saveState();
+  refreshCategorySelects();
+  renderManageExamCatsList();
+  renderExamsTable();
+  renderAnalytics();
+  window.dispatchEvent(new CustomEvent('studyos:synced'));
+
+  return { ok: true, movedCount, linkedCount, sourceName: srcCat.name, targetName: dstCat.name };
+}
+window.mergeExamCategories = mergeExamCategories;
+
 function renderManageExamCatsList() {
   const wrap = document.getElementById('exam-cats-manage-list');
   if (!wrap) return;
@@ -518,19 +650,48 @@ function renderManageExamCatsList() {
     wrap.innerHTML = `<div style="padding:14px;text-align:center;color:var(--text-dim);">Chưa có loại đề nào.</div>`;
     return;
   }
+  if (activeMergeExamCatId && !cats.some(c => c.id === activeMergeExamCatId)) {
+    activeMergeExamCatId = null;
+  }
   wrap.innerHTML = cats.map(c => {
     const count = state.exams.filter(e => e.categoryId === c.id).length;
+    const isMerging = activeMergeExamCatId === c.id;
+    let mergePanelHtml = '';
+    if (isMerging && cats.length > 1) {
+      const otherCats = cats.filter(x => x.id !== c.id);
+      const suggestedId = suggestMergeTargetCatId(c.id);
+      mergePanelHtml = `
+        <div class="cat-merge-panel">
+          <div class="cat-merge-title">Gộp <strong>${count} đề</strong> từ "${escapeHtml(c.name)}" sang loại đề:</div>
+          <select class="cat-merge-target-select" data-merge-target-for="${c.id}">
+            ${otherCats.map(oc => `<option value="${oc.id}" ${oc.id === suggestedId ? 'selected' : ''}>${escapeHtml(oc.name)}${oc.masterySetNodeId ? ' (📘 Bộ đề Chuyên đề)' : ''}</option>`).join('')}
+          </select>
+          <label class="cat-merge-check">
+            <input type="checkbox" data-merge-autolink-for="${c.id}" checked />
+            <span>Tự khớp & liên kết điểm vào Bộ đề trong Tab Chuyên đề (nếu trùng số đề)</span>
+          </label>
+          <div class="cat-merge-actions">
+            <button type="button" class="btn-ghost btn-sm" data-cancel-merge-cat>Hủy</button>
+            <button type="button" class="btn-primary btn-sm" data-confirm-merge-cat="${c.id}">✓ Gộp & Xóa loại đề cũ</button>
+          </div>
+        </div>`;
+    }
     return `
-      <div class="cat-manage-row">
-        <span class="cat-dot" style="background:${c.color};width:10px;height:10px;"></span>
-        <span style="flex:1;font-weight:500;">${escapeHtml(c.name)}</span>
-        <span style="font-size:12px;color:var(--text-dim);">${count} đề</span>
-        ${cats.length > 1 ? `<button type="button" class="btn-icon danger-icon" data-del-exam-cat="${c.id}" title="Xóa loại đề">✕</button>` : ''}
+      <div class="cat-manage-item">
+        <div class="cat-manage-row">
+          <span class="cat-dot" style="background:${c.color};width:10px;height:10px;"></span>
+          <span style="flex:1;font-weight:500;min-width:0;word-break:break-word;">${escapeHtml(c.name)}</span>
+          <span style="font-size:12px;color:var(--text-dim);white-space:nowrap;">${count} đề</span>
+          ${cats.length > 1 ? `<button type="button" class="btn-ghost btn-xs" data-merge-exam-cat="${c.id}" title="Gộp các đề sang loại đề khác và xóa loại này">🔀 Gộp</button>` : ''}
+          ${cats.length > 1 ? `<button type="button" class="btn-icon danger-icon" data-del-exam-cat="${c.id}" title="Xóa loại đề">✕</button>` : ''}
+        </div>
+        ${mergePanelHtml}
       </div>`;
   }).join('');
 }
 
 function openManageExamCatsModal() {
+  activeMergeExamCatId = null;
   renderManageExamCatsList();
   document.getElementById('modal-exam-cats').classList.remove('hidden');
 }
@@ -2764,6 +2925,47 @@ function bindEvents() {
   });
 
   document.getElementById('exam-cats-manage-list')?.addEventListener('click', async (e) => {
+    const mergeBtn = e.target.closest('[data-merge-exam-cat]');
+    if (mergeBtn) {
+      const catId = mergeBtn.dataset.mergeExamCat;
+      activeMergeExamCatId = activeMergeExamCatId === catId ? null : catId;
+      renderManageExamCatsList();
+      return;
+    }
+
+    if (e.target.closest('[data-cancel-merge-cat]')) {
+      activeMergeExamCatId = null;
+      renderManageExamCatsList();
+      return;
+    }
+
+    const confirmMergeBtn = e.target.closest('[data-confirm-merge-cat]');
+    if (confirmMergeBtn) {
+      const sourceCatId = confirmMergeBtn.dataset.confirmMergeCat;
+      const listWrap = document.getElementById('exam-cats-manage-list');
+      const targetSel = listWrap?.querySelector(`[data-merge-target-for="${sourceCatId}"]`);
+      const autoLinkChk = listWrap?.querySelector(`[data-merge-autolink-for="${sourceCatId}"]`);
+      const targetCatId = targetSel?.value || '';
+      const srcCat = getExamCategoryObj(sourceCatId);
+      const dstCat = getExamCategoryObj(targetCatId);
+      if (!targetCatId || sourceCatId === targetCatId) return;
+      const count = state.exams.filter(ex => ex.categoryId === sourceCatId).length;
+      const ok = await askConfirm({
+        title: `Gộp "${srcCat.name}" sang "${dstCat.name}"?`,
+        message: `Chuyển toàn bộ ${count} đề sang "${dstCat.name}"${autoLinkChk?.checked ? ', tự khớp điểm về Bộ đề Chuyên đề nếu trùng số đề' : ''}, sau đó xóa loại đề "${srcCat.name}".`,
+        confirmText: 'Gộp & Xóa cũ',
+        danger: true
+      });
+      if (!ok) return;
+      activeMergeExamCatId = null;
+      const res = mergeExamCategories(sourceCatId, targetCatId, { autoLinkMastery: autoLinkChk ? autoLinkChk.checked : true });
+      if (res.ok) {
+        const linkNote = res.linkedCount ? ` và tự khớp ${res.linkedCount} đề vào Tab Chuyên đề` : '';
+        showToast(`✓ Đã gộp ${res.movedCount} đề sang "${res.targetName}"${linkNote}, đồng thời xóa "${res.sourceName}"!`);
+      }
+      return;
+    }
+
     const delBtn = e.target.closest('[data-del-exam-cat]');
     if (!delBtn) return;
     const catId = delBtn.dataset.delExamCat;
