@@ -47,6 +47,7 @@ Trang web cá nhân quản lý lịch học, theo dõi luyện đề, bấm gi�
 | PWA Metadata | `manifest.json` | Cấu hình tên app, icon SVG inline và chế độ `standalone`. |
 | Kế hoạch nâng cấp theo Phase | `docs/plans/megaplan-studyos-upgrade.md` | Tổng hợp lộ trình 6 Phase (`phase-1-*.md` đến `phase-6-*.md` — đã hoàn tất 6/6 Phase), hợp đồng dữ liệu liên module và prompt mở phiên chuẩn cho từng Phase. |
 | Kế hoạch Cây Chuyên đề 4 tầng & Đồng bộ Pomodoro | `docs/plans/megaplan-mastery-pomodoro-sync.md` | Lộ trình 4 Phase v2 (`sync-phase-1-*.md` đến `sync-phase-4-*.md` — đã hoàn tất 4/4 Phase): nâng cấp Chuyên đề lên cây đệ quy 4 tầng (Sách/Khóa → Chương → Dạng/Bài → Mục nhỏ), đồng bộ 2 chiều hoàn toàn với bảng Tasks bên Pomodoro Timer và nhập nhanh mục lục thụt lề / AI 4 tầng. |
+| Kế hoạch Hợp nhất Bộ đề luyện thi & Sách lai vào Chuyên đề | `docs/plans/megaplan-mastery-exam-sets.md` | Lộ trình 5 Phase (`exam-phase-1-*.md` đến `exam-phase-5-*.md`): hợp nhất Bộ đề / Sách luyện đề (Lưới 01..40, tạo nhanh N đề, chuyển đổi dữ liệu cũ) & Sách lai vào Bản đồ Chuyên đề, đồng bộ 2 chiều 100% với Bảng luyện đề, Sổ tay lỗi sai, Biểu đồ phong độ, Focus & Thi thật, AI Tách mục lục và Phase 5 kiểm tra tổng toàn diện + sửa lỗi phát sinh. |
 
 ---
 
@@ -94,9 +95,9 @@ Trang web cá nhân quản lý lịch học, theo dõi luyện đề, bấm gi�
 
 ## Quy trình triển khai nhiều Phase (`docs/plans/`)
 
-- **Khi lập kế hoạch (`/plan`)**: Trước khi chốt bất kỳ kế hoạch chỉnh sửa nào, luôn chủ động hỏi thật kỹ mọi điểm chưa rõ, luồng thao tác và lựa chọn thiết kế để tối ưu kết quả. Nếu công việc có khối lượng lớn, tự động chia thành nhiều Phase độc lập trong `docs/plans/` và tạo sẵn khung Prompt mở phiên tối ưu cho từng Phase.
-- Khi triển khai theo lộ trình nhiều Phase trong `docs/plans/` (`megaplan-studyos-upgrade.md`, `megaplan-mastery-pomodoro-sync.md`, hoặc các megaplan mới):
-  1. Đọc `AGENTS.md` → file `docs/plans/megaplan-*.md` đang thực hiện → file `phase-N-*.md` / `sync-phase-N-*.md` được chỉ định (nếu liên quan cả 2 repo thì đọc thêm `../hsg_toan_tphcm/AGENTS.md`).
+- **Khi lập kế hoạch (`/plan`)**: Trước khi chốt bất kỳ kế hoạch chỉnh sửa nào, luôn chủ động hỏi thật kỹ mọi điểm chưa rõ, luồng thao tác và lựa chọn thiết kế để tối ưu kết quả. Nếu công việc có khối lượng lớn, tự động chia thành nhiều Phase độc lập trong `docs/plans/` và tạo sẵn khung Prompt mở phiên tối ưu cho từng Phase; **từ nay về sau luôn bắt buộc có thêm 1 Phase cuối cùng chuyên kiểm tra tổng toàn diện toàn bộ tính năng, xác nhận các file ở những Phase trước đã ổn định và sửa triệt để mọi lỗi phát sinh**.
+- Khi triển khai theo lộ trình nhiều Phase trong `docs/plans/` (`megaplan-studyos-upgrade.md`, `megaplan-mastery-pomodoro-sync.md`, `megaplan-mastery-exam-sets.md`, hoặc các megaplan mới):
+  1. Đọc `AGENTS.md` → file `docs/plans/megaplan-*.md` đang thực hiện → file `phase-N-*.md` / `sync-phase-N-*.md` / `exam-phase-N-*.md` được chỉ định (nếu liên quan cả 2 repo thì đọc thêm `../hsg_toan_tphcm/AGENTS.md`).
   2. Chỉ làm trọn vẹn đúng phạm vi Phase đang chạy, không làm lan sang Phase sau.
   3. Kiểm thử đầy đủ (`node --check`, local HTTP server trên Desktop + Mobile `360px`), tăng `?v=...` trong `index.html`.
   4. Cập nhật `AGENTS.md` (nếu có file/doc mới) và đánh dấu `- [x]` ở mục `## Trạng thái` trong file `megaplan-*.md` tương ứng.
@@ -133,8 +134,9 @@ File này là tài liệu sống đồng hành xuyên suốt dự án:
 - **Git/GitHub tự động hoàn toàn**: Chủ dự án không biết dùng GitHub — mọi thao tác branch, commit, merge và push lên `origin/main` đều do AI tự động thực hiện trọn gói.
 - **Tự học và ghi nhớ quy tắc**: Khi đang làm việc mà chủ dự án yêu cầu chỉnh sửa hoặc dặn lưu ý mới, AI tự động cập nhật lại vào `AGENTS.md`.
 - **Mục Khóa học & Tài nguyên**: Phải cho phép người dùng tự quản lý (Thêm / Sửa / Xóa / Sắp xếp cả link đơn lẫn nhóm khóa học nhiều link con), không để cố định cứng trong HTML.
-- **Mục Bản đồ Chuyên đề**: Hỗ trợ cấu trúc cây lồng nhau tới 4 cấp (VD: Sách/Khóa học → Chương → Dạng/Bài giảng → Bài tập nhỏ), cho phép chỉnh sửa linh hoạt mọi cấp và đồng bộ 2 chiều hoàn toàn với bảng Tasks bên Pomodoro Timer (xem `docs/plans/megaplan-mastery-pomodoro-sync.md`).
+- **Mục Bản đồ Chuyên đề**: Hỗ trợ cấu trúc cây lồng nhau tới 4 cấp (VD: Sách/Khóa học → Chương → Dạng/Bài giảng → Bài tập nhỏ), cho phép chỉnh sửa linh hoạt mọi cấp và đồng bộ 2 chiều hoàn toàn với bảng Tasks bên Pomodoro Timer (xem `docs/plans/megaplan-mastery-pomodoro-sync.md`), đồng thời đang mở rộng hợp nhất Bộ đề luyện thi & Sách lai đồng bộ 100% với Bảng luyện đề / Thi thật (`docs/plans/megaplan-mastery-exam-sets.md`).
 - **Ưu tiên tự động hóa, giảm nhập tay**: Đẩy mạnh các tính năng tự động nhập/đồng bộ dữ liệu (Bookmarklet lưu nhanh từ web khóa học & Group FB, Smart Paste tách lịch livestream, liên kết Luyện đề ↔ Chuyên đề ↔ Lịch tuần tự động xếp khe giờ trống, đồng bộ 2 chiều với app `hsg_toan_tphcm`, AI Gemini đọc ảnh bảng điểm & tách mục lục).
 - **Tương thích Mobile**: Giao diện sử dụng thường xuyên trên cả PC lẫn điện thoại (~360px), mọi nâng cấp phải gọn gàng và không tràn màn hình trên mobile.
 - **Triển khai theo từng Phase độc lập**: Với các đợt nâng cấp lớn, luôn tự động chia thành nhiều Phase tự hoàn chỉnh trong `docs/plans/` và tạo sẵn prompt mở phiên tối ưu cho từng Phase để tiết kiệm ngữ cảnh khi mở chat mới.
 - **Luôn hỏi thật kỹ khi lập kế hoạch (`/plan`) & tự động chia Phase**: Trước khi chốt bất kỳ kế hoạch chỉnh sửa nào, luôn chủ động đặt câu hỏi thật kỹ mọi điểm chưa rõ, luồng thao tác và lựa chọn thiết kế để tối ưu kết quả; nếu công việc có khối lượng lớn thì tự động chia thành nhiều Phase độc lập trong `docs/plans/` và tạo sẵn khung Prompt mở phiên tối ưu cho từng Phase để chủ dự án copy sang chat mới.
+- **Luôn có Phase cuối kiểm tra tổng toàn diện & sửa lỗi phát sinh**: Từ nay về sau, mọi kế hoạch nâng cấp chia nhiều Phase đều bắt buộc có thêm 1 Phase cuối cùng chuyên kiểm tra tổng toàn diện toàn bộ tính năng (mới + hồi quy tính năng cũ trên Desktop & Mobile 360px, JSON/Firestore), xác nhận các file ở những Phase trước đều ổn định và sửa triệt để mọi lỗi phát sinh.
