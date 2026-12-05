@@ -90,35 +90,49 @@
 
   function ensureMasteryState() {
     if (typeof state === 'undefined' || !state) return;
-    if (!Array.isArray(state.mastery) || !state.mastery.length) {
-      state.mastery = getDefaultMasteryData();
-    }
-    state.mastery.forEach((sub, sIdx) => {
-      if (!sub.id) sub.id = 'sub_' + uid();
-      if (typeof sub.name !== 'string' || !sub.name.trim()) sub.name = 'Môn học';
-      if (!sub.color) sub.color = SUBJECT_COLORS[sIdx % SUBJECT_COLORS.length];
-      if (!Array.isArray(sub.topics)) sub.topics = [];
-      sub.topics.forEach(t => {
-        if (!t.id) t.id = 'tp_' + uid();
-        if (typeof t.name !== 'string') t.name = '';
-        t.level = Math.max(0, Math.min(3, Number(t.level) || 0));
-        if (typeof t.note !== 'string') t.note = '';
-        if (!Array.isArray(t.subtopics)) t.subtopics = [];
-        t.subtopics.forEach(st => {
-          if (!st.id) st.id = 'st_' + uid();
-          if (typeof st.name !== 'string') st.name = '';
-          st.level = Math.max(0, Math.min(3, Number(st.level) || 0));
-          if (typeof st.note !== 'string') st.note = '';
-          if (typeof st.link !== 'string') st.link = '';
+    if (window.StudyOSMastery && typeof window.StudyOSMastery.ensureState === 'function') {
+      window.StudyOSMastery.ensureState();
+    } else {
+      if (!Array.isArray(state.mastery) || !state.mastery.length) {
+        state.mastery = getDefaultMasteryData();
+      }
+      state.mastery.forEach((sub, sIdx) => {
+        if (!sub.id) sub.id = 'sub_' + uid();
+        if (typeof sub.name !== 'string' || !sub.name.trim()) sub.name = 'Môn học';
+        if (!sub.color) sub.color = SUBJECT_COLORS[sIdx % SUBJECT_COLORS.length];
+        if (!Array.isArray(sub.topics)) sub.topics = [];
+        sub.topics.forEach(t => {
+          if (!t.id) t.id = 'tp_' + uid();
+          if (typeof t.name !== 'string') t.name = '';
+          t.level = Math.max(0, Math.min(3, Number(t.level) || 0));
+          if (typeof t.note !== 'string') t.note = '';
+          if (!Array.isArray(t.subtopics)) t.subtopics = [];
+          t.subtopics.forEach(st => {
+            if (!st.id) st.id = 'st_' + uid();
+            if (typeof st.name !== 'string') st.name = '';
+            st.level = Math.max(0, Math.min(3, Number(st.level) || 0));
+            if (typeof st.note !== 'string') st.note = '';
+            if (typeof st.link !== 'string') st.link = '';
+          });
         });
       });
-    });
-    if (!state.mastery.some(s => s.id === activeMasterySubId)) {
+    }
+    if (Array.isArray(state.mastery) && state.mastery.length && !state.mastery.some(s => s.id === activeMasterySubId)) {
       activeMasterySubId = state.mastery[0].id;
     }
   }
 
   function getTopicMetrics(topic) {
+    if (window.StudyOSMastery && typeof window.StudyOSMastery.getNodeMetrics === 'function') {
+      const m = window.StudyOSMastery.getNodeMetrics(topic, 1);
+      return {
+        ...m,
+        hasSubs: m.hasChildren,
+        totalSubs: m.hasChildren ? m.leafCount : 0,
+        strongSubCount: m.strongLeafCount,
+        weakSubCount: m.weakLeafCount
+      };
+    }
     const subs = Array.isArray(topic.subtopics) ? topic.subtopics : [];
     if (!subs.length) {
       const lvl = Math.max(0, Math.min(3, Number(topic.level) || 0));

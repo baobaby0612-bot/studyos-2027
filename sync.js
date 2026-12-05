@@ -183,11 +183,23 @@ function buildPomoPayload() {
 }
 
 function buildMasteryPayload() {
-  return {
+  const payload = {
     mastery: state.mastery || [],
     updatedAt: Date.now(),
     clientId: CLIENT_ID
   };
+  try {
+    const size = new Blob([JSON.stringify(payload)]).size;
+    if (size > MAX_DOC_BYTES) {
+      console.warn(`[StudyOS Sync] Document mastery vượt ngưỡng an toàn (${Math.round(size / 1024)} KB / ${Math.round(MAX_DOC_BYTES / 1024)} KB).`);
+      if (typeof showToast === 'function') {
+        showToast('Dữ liệu Chuyên đề đã vượt ngưỡng đồng bộ đám mây (850 KB).');
+      }
+    } else if (size > MAX_DOC_BYTES * 0.85) {
+      console.warn(`[StudyOS Sync] Document mastery đạt ${Math.round(size / 1024)} KB (gần ngưỡng ${Math.round(MAX_DOC_BYTES / 1024)} KB).`);
+    }
+  } catch {}
+  return payload;
 }
 
 function buildResourcesPayload() {
@@ -350,6 +362,9 @@ function applyRemotePomo(data) {
 function applyRemoteMastery(data) {
   if (Array.isArray(data.mastery) && data.mastery.length) {
     state.mastery = data.mastery;
+    if (window.StudyOSMastery && typeof window.StudyOSMastery.ensureState === 'function') {
+      window.StudyOSMastery.ensureState();
+    }
   }
 }
 
