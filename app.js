@@ -157,6 +157,8 @@ function defaultState() {
       thptDate: '2027-06-11',
       showFixedTkb: true,
       showSchoolTkb: true,
+      todayShowSchoolTkb: true,
+      todayShowFixedTkb: true,
       migrated12A2: true,
       reminders: {
         enabled: true,

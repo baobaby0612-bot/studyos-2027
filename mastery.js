@@ -649,14 +649,23 @@
       secToday.className = 'view';
       secToday.id = 'view-today';
       secToday.innerHTML = `
-        <header class="view-header">
+        <header class="view-header today-view-header">
           <div class="header-left">
             <h1 id="today-heading-date">Hôm nay</h1>
           </div>
-          <div class="header-right">
-            <button type="button" class="btn-ghost btn-sm" id="btn-today-goto-cal">◫ Lịch tuần</button>
-            <button type="button" class="btn-ghost btn-sm" id="btn-today-goto-pomo">◎ Focus</button>
-            <button type="button" class="btn-primary btn-sm" id="btn-today-add-task">+ Thêm việc</button>
+          <div class="header-right today-quick-actions">
+            <button type="button" class="today-action-btn today-action-cal" id="btn-today-goto-cal">
+              <span class="today-action-ico">◫</span>
+              <span>Lịch tuần</span>
+            </button>
+            <button type="button" class="today-action-btn today-action-focus" id="btn-today-goto-pomo">
+              <span class="today-action-ico">◎</span>
+              <span>Focus</span>
+            </button>
+            <button type="button" class="today-action-btn today-action-add" id="btn-today-add-task">
+              <span class="today-action-ico">＋</span>
+              <span>Thêm việc</span>
+            </button>
           </div>
         </header>
         <div class="today-dashboard-scroll" id="today-dashboard-body"></div>
@@ -1188,12 +1197,10 @@
     const hsgDiff = Math.ceil((new Date(2027, 0, 26) - todayMidnight) / 86400000);
     const thptDiff = Math.ceil((parseDateISO(state.settings.thptDate) - todayMidnight) / 86400000);
 
-    const pendingExams = (state.exams || []).filter(e => Boolean(e.pending));
     const goals = getGoalsForDate(todayISO);
 
-    const timeline = [];
-
-    if (state.settings.showSchoolTkb && dow >= 1 && dow <= 5) {
+    const schoolItems = [];
+    if (dow >= 1 && dow <= 5 && Array.isArray(SCHOOL_PERIODS)) {
       SCHOOL_PERIODS.forEach(p => {
         if (p.onlyMonday && dow !== 1) return;
         const cfg = state.schoolSchedule?.[`${dow}_${p.id}`];
@@ -1201,7 +1208,7 @@
         const hasSubject = cfg && cfg.name && cfg.name.trim();
         if (!hasSubject && !slotTasks.length) return;
         const st = hasSubject ? getSchoolSubjectStyle(cfg.name) : { accent: '#9aa0a6' };
-        timeline.push({
+        schoolItems.push({
           kind: 'school',
           startMin: p.startMin,
           endMin: p.endMin,
@@ -1216,24 +1223,22 @@
       });
     }
 
-    if (state.settings.showFixedTkb) {
-      (state.fixedTkb || []).filter(f => Number(f.dayOfWeek) === dow).forEach(f => {
-        const sub = SUBJECTS[f.subject] || SUBJECTS.other;
-        timeline.push({
-          kind: 'fixed',
-          startMin: f.startMin,
-          endMin: f.endMin,
-          title: f.title,
-          subLabel: 'Lịch cố định',
-          accent: sub.color,
-          fixedItem: f
-        });
-      });
-    }
+    const fixedItems = (state.fixedTkb || []).filter(f => Number(f.dayOfWeek) === dow).map(f => {
+      const sub = SUBJECTS[f.subject] || SUBJECTS.other;
+      return {
+        kind: 'fixed',
+        startMin: f.startMin,
+        endMin: f.endMin,
+        title: f.title,
+        subLabel: 'Lịch cố định',
+        accent: sub.color,
+        fixedItem: f
+      };
+    });
 
-    (state.tasks || []).filter(t => t.date === todayISO).forEach(t => {
+    const taskItems = (state.tasks || []).filter(t => t.date === todayISO).map(t => {
       const sub = SUBJECTS[t.subject] || SUBJECTS.other;
-      timeline.push({
+      return {
         kind: 'task',
         startMin: t.startMin,
         endMin: t.endMin,
@@ -1241,10 +1246,25 @@
         subLabel: sub.name,
         accent: sub.color,
         task: t
-      });
+      };
     });
 
+    const showSchoolToday = state.settings?.todayShowSchoolTkb !== false;
+    const showFixedToday = state.settings?.todayShowFixedTkb !== false;
+
+    const timeline = [];
+    if (showSchoolToday) timeline.push(...schoolItems);
+    if (showFixedToday) timeline.push(...fixedItems);
+    timeline.push(...taskItems);
+
     timeline.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+
+    const hiddenSchoolCount = showSchoolToday ? 0 : schoolItems.length;
+    const hiddenFixedCount = showFixedToday ? 0 : fixedItems.length;
+    const totalHiddenTkb = hiddenSchoolCount + hiddenFixedCount;
+    const hiddenSchoolTaskSlots = showSchoolToday
+      ? 0
+      : schoolItems.filter(it => Array.isArray(it.slotTasks) && it.slotTasks.some(x => !x.done)).length;
 
     const R = window.StudyOSReminders;
     const renderTodayRemBadge = (kind, obj) => {
@@ -1325,7 +1345,19 @@
             <div class="today-tl-sub">${escapeHtml(item.subLabel)} · ${STATUS_LABELS[t.status] || t.status}</div>
           </div>
         </div>`;
-    }).join('') : `<div class="empty-state" style="padding:22px 12px;">Hôm nay chưa có lịch nào. Bấm <strong>+ Thêm việc</strong> để lên kế hoạch!</div>`;
+    }).join('') : (totalHiddenTkb > 0
+      ? `<div class="empty-state today-empty-filtered" style="padding:20px 12px;">
+           <div>Hôm nay chưa có việc riêng nào.</div>
+           <div class="today-empty-hidden-row">
+             <span>Đang ẩn ${totalHiddenTkb} mốc thời khóa biểu.</span>
+             <button type="button" class="btn-ghost btn-sm" data-today-show-all-tkb="1">Hiện lại TKB</button>
+           </div>
+         </div>`
+      : `<div class="empty-state" style="padding:22px 12px;">Hôm nay chưa có lịch nào. Bấm <strong>＋ Thêm việc</strong> để lên kế hoạch!</div>`);
+
+    const hiddenNoteHtml = totalHiddenTkb > 0
+      ? `<span class="today-hidden-note">Đang ẩn ${totalHiddenTkb} mốc TKB${hiddenSchoolTaskSlots > 0 ? ` · <strong>${hiddenSchoolTaskSlots} tiết có việc</strong>` : ''}</span>`
+      : '';
 
     body.innerHTML = `
       <div class="today-cd-grid">
@@ -1338,15 +1370,6 @@
           <strong>${thptDiff > 0 ? `Còn ${thptDiff} ngày` : (thptDiff === 0 ? 'Hôm nay!' : 'Đã thi')}</strong>
         </div>
       </div>
-
-      ${pendingExams.length ? `
-        <div class="today-pending-alert" id="btn-today-open-pending">
-          <span>⏳ Bạn đang có <strong>${pendingExams.length} đề Chờ chấm điểm</strong></span>
-          <span class="today-alert-link">Nhập điểm →</span>
-        </div>
-      ` : ''}
-
-      ${renderTodayHsgCard()}
 
       <div class="today-card">
         <div class="today-card-title">Mục tiêu hôm nay (tối đa 3)</div>
@@ -1366,9 +1389,30 @@
       </div>
 
       <div class="today-card">
-        <div class="today-card-title">Lịch trình hôm nay (${timeline.length} khung giờ)</div>
+        <div class="today-card-head">
+          <div class="today-card-title-wrap">
+            <div class="today-card-title">Lịch trình hôm nay (${timeline.length} khung giờ)</div>
+            ${hiddenNoteHtml}
+          </div>
+          <div class="today-tkb-toggles" role="group" aria-label="Ẩn hoặc hiện thời khóa biểu">
+            <button type="button" class="today-tkb-chip ${showSchoolToday ? 'is-on' : 'is-off'}"
+                    data-today-toggle-tkb="school" aria-pressed="${showSchoolToday ? 'true' : 'false'}"
+                    title="Ẩn/hiện tiết học trên trường trong mục Hôm nay">
+              <span class="today-tkb-dot"></span>
+              <span>Tiết trường${schoolItems.length ? ` (${schoolItems.length})` : ''}</span>
+            </button>
+            <button type="button" class="today-tkb-chip ${showFixedToday ? 'is-on' : 'is-off'}"
+                    data-today-toggle-tkb="fixed" aria-pressed="${showFixedToday ? 'true' : 'false'}"
+                    title="Ẩn/hiện TKB cố định trong mục Hôm nay">
+              <span class="today-tkb-dot"></span>
+              <span>TKB cố định${fixedItems.length ? ` (${fixedItems.length})` : ''}</span>
+            </button>
+          </div>
+        </div>
         <div class="today-tl-list">${timelineHtml}</div>
       </div>
+
+      ${renderTodayHsgCard()}
     `;
   }
 
@@ -3683,8 +3727,24 @@
 
     const todayBody = document.getElementById('today-dashboard-body');
     todayBody?.addEventListener('click', (e) => {
-      if (e.target.closest('#btn-today-open-pending')) {
-        window.openMasteryHistoryView({ subject: 'pending' });
+      const tkbToggleBtn = e.target.closest('[data-today-toggle-tkb]');
+      if (tkbToggleBtn) {
+        const kind = tkbToggleBtn.dataset.todayToggleTkb;
+        if (!state.settings) state.settings = {};
+        const key = kind === 'school' ? 'todayShowSchoolTkb' : 'todayShowFixedTkb';
+        const cur = state.settings[key] !== false;
+        state.settings[key] = !cur;
+        saveState();
+        renderTodayDashboard();
+        return;
+      }
+
+      if (e.target.closest('[data-today-show-all-tkb]')) {
+        if (!state.settings) state.settings = {};
+        state.settings.todayShowSchoolTkb = true;
+        state.settings.todayShowFixedTkb = true;
+        saveState();
+        renderTodayDashboard();
         return;
       }
 
