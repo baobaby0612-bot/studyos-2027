@@ -1083,5 +1083,59 @@
   .mastery-cat-chip {
     max-width: 100%;
   }
+
+  /* Phase 1 (Unified): Exam Detail Modal on 360px */
+  .ed-modal-header {
+    padding: 12px 14px;
+  }
+  .ed-header-main h2 {
+    font-size: 15.5px;
+  }
+  .ed-hero-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px;
+  }
+  .ed-hero-score-wrap {
+    text-align: left;
+  }
+  .ed-hero-score {
+    font-size: 24px;
+  }
+  .ed-parts-grid,
+  .ed-hsg-grid {
+    grid-template-columns: 1fr !important;
+    gap: 8px;
+  }
+  .ed-modal-footer {
+    padding: 10px 14px 14px;
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .ed-modal-footer > #btn-ed-delete,
+  .ed-modal-footer > #btn-ed-delete-node {
+    width: 100%;
+    text-align: center;
+    justify-content: center;
+  }
+  .ed-footer-actions {
+    width: 100%;
+    margin-left: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .ed-footer-actions > button {
+    width: 100%;
+    justify-content: center;
+    text-align: center;
+    white-space: normal;
+    line-height: 1.25;
+  }
+  .ed-footer-actions > .btn-primary {
+    grid-column: 1 / -1;
+  }
 }
 

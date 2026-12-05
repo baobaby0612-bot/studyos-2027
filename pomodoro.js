@@ -1217,6 +1217,115 @@
     renderPomoTasksPanel();
   };
 
+  window.startStandaloneExamTimer = async function (opts = {}) {
+    const subject = opts.subject || 'toan';
+    const matchingPreset = EXAM_PRESETS.find(pr => pr.key === subject);
+    const targetMins = Math.max(1, Math.min(360, parseInt(opts.duration, 10) || (matchingPreset ? matchingPreset.minutes : 60)));
+
+    if (hasTimerProgress()) {
+      const ok = await askConfirm({
+        title: 'Bắt đầu bấm giờ đề thi này?',
+        message: 'Đồng hồ hiện tại đang có phiên chạy dở. Chuyển sang đề mới sẽ lưu thời gian đã tập trung và đặt lại đồng hồ.',
+        confirmText: 'Bắt đầu thi đề này'
+      });
+      if (!ok) return false;
+    }
+
+    stopPomoInterval();
+    pomoRuntime.appMode = 'exam';
+    pomoRuntime.panelOpen = false;
+    document.getElementById('btn-pomo-toggle-tasks')?.classList.remove('active');
+    pomoRuntime.examMasteryRef = null;
+
+    if (matchingPreset && targetMins === matchingPreset.minutes) {
+      pomoRuntime.examSubject = matchingPreset.key;
+    } else {
+      pomoRuntime.examSubject = 'custom';
+      pomoRuntime.examCustomMins = targetMins;
+      const minsInp = document.getElementById('pomo-exam-custom-mins');
+      if (minsInp) minsInp.value = String(targetMins);
+    }
+
+    pomoRuntime.examName = String(opts.name || '').trim();
+    const nameInp = document.getElementById('pomo-exam-name');
+    if (nameInp) nameInp.value = pomoRuntime.examName;
+
+    pomoRuntime.totalSeconds = targetMins * 60;
+    pomoRuntime.remainingSeconds = targetMins * 60;
+    pomoRuntime.examAlert15Fired = false;
+    pomoRuntime.examAlert5Fired = false;
+
+    if (typeof window.switchTab === 'function') window.switchTab('pomodoro');
+    updatePomoTimerUI();
+    renderPomoTasksPanel();
+
+    if (!pomoRuntime.running) {
+      await togglePomoTimer();
+    }
+    showToast(`Đang bấm giờ Thi thật: ${pomoRuntime.examName || (matchingPreset ? matchingPreset.name : 'Đề thi')}`);
+    return true;
+  };
+
+  window.startFocusForStandaloneExam = async function (opts = {}) {
+    const p = ensurePomoState();
+    if (pomoRuntime.appMode === 'exam') {
+      if (hasTimerProgress()) {
+        const ok = await askConfirm({
+          title: 'Chuyển sang chế độ Focus bình thường?',
+          message: 'Đang có phiên Thi thật chạy dở. Chuyển sang Focus sẽ lưu thời gian đã làm và mở tác vụ chữa đề này.',
+          confirmText: 'Chuyển sang Focus'
+        });
+        if (!ok) return false;
+      }
+      stopPomoInterval();
+      pomoRuntime.examMasteryRef = null;
+      pomoRuntime.appMode = 'normal';
+      resetPomoToMode('focus');
+    } else {
+      flushUnsavedSeconds();
+    }
+
+    const cleanName = String(opts.name || 'Đề thi').trim() || 'Đề thi';
+    const taskTitle = cleanName.startsWith('Chữa đề:') ? cleanName : `Chữa đề: ${cleanName}`;
+    const examId = opts.examId ? String(opts.examId) : '';
+    let pt = p.tasks.find(x => (examId && x.examId === examId) || x.title === taskTitle);
+    if (!pt) {
+      const lblId = opts.subject ? `lbl_${opts.subject}` : '';
+      const hasLbl = lblId && (p.labels || []).some(l => l.id === lblId);
+      pt = {
+        id: examId ? `pt_exam_${examId}` : `pt_${uid()}`,
+        examId,
+        title: taskTitle,
+        status: 'todo',
+        priority: 'none',
+        dueDate: '',
+        labels: hasLbl ? [lblId] : [],
+        notes: String(opts.notes || '').trim(),
+        directSeconds: 0,
+        subtasks: []
+      };
+      p.tasks.unshift(pt);
+    }
+
+    p.activeFocus = { source: 'quick', taskId: pt.id, subtaskId: null };
+    pomoRuntime.activeSource = 'quick';
+    pomoRuntime.selectedTaskId = null;
+    pomoRuntime.selectedSubtaskId = null;
+    saveState();
+
+    if (typeof window.switchTab === 'function') window.switchTab('pomodoro');
+    else if (typeof switchTab === 'function') switchTab('pomodoro');
+
+    if (!pomoRuntime.running) {
+      if (pomoRuntime.mode !== 'focus') resetPomoToMode('focus');
+      await togglePomoTimer();
+    }
+    updatePomoTimerUI();
+    renderPomoTasksPanel();
+    showToast(`Đang Focus: ${taskTitle}`);
+    return true;
+  };
+
   // ================= CUSTOM WALLPAPER RENDER =================
   async function applySavedWallpaper() {
     const p = ensurePomoState();

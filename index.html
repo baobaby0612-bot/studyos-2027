@@ -11,10 +11,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="style.css?v=17" />
+  <link rel="stylesheet" href="style.css?v=18" />
   <link rel="stylesheet" href="pomodoro.css?v=13" />
-  <link rel="stylesheet" href="mobile.css?v=17" />
-  <link rel="stylesheet" href="mastery.css?v=15" />
+  <link rel="stylesheet" href="mobile.css?v=18" />
+  <link rel="stylesheet" href="mastery.css?v=16" />
 </head>
 <body>
   <div class="app-shell">
@@ -66,10 +66,6 @@
           <span class="nav-icon">◎</span>
           <span>Pomodoro</span>
           <span class="nav-badge hidden" id="nav-pomo-badge">00:00</span>
-        </button>
-        <button class="nav-item" data-tab="mistakes">
-          <span class="nav-icon">◈</span>
-          <span>Sổ tay lỗi sai</span>
         </button>
         <button class="nav-item" data-tab="analytics">
           <span class="nav-icon">◬</span>
@@ -252,50 +248,6 @@
       </section>
       <!-- TAB: POMODORO & TASKS -->
       <section class="view" id="view-pomodoro"></section>
-
-      <!-- TAB 4: MISTAKE NOTEBOOK -->
-      <section class="view" id="view-mistakes">
-        <header class="view-header">
-          <div class="header-left">
-            <h1>Sổ tay lỗi sai & Bẫy đề</h1>
-          </div>
-          <div class="header-right">
-            <input type="text" class="input-search" id="mistake-search-input" placeholder="Tìm chuyên đề, từ khóa lỗi sai..." />
-          </div>
-        </header>
-
-        <div class="mistakes-filters">
-          <select id="mistake-filter-subject" class="select-control">
-            <option value="all">Tất cả môn</option>
-            <option value="hsg">HSG Toán</option>
-            <option value="toan">Toán TN</option>
-            <option value="ly">Vật lí</option>
-            <option value="hoa">Hóa học</option>
-          </select>
-          <select id="mistake-filter-reason" class="select-control">
-            <option value="all">Tất cả nguyên nhân</option>
-            <option value="Tính nhầm">Tính nhầm</option>
-            <option value="Đọc sót đề">Đọc sót đề</option>
-            <option value="Hiểu sai đề">Hiểu sai đề</option>
-            <option value="Thiếu thời gian">Thiếu thời gian</option>
-            <option value="Hổng kiến thức">Hổng kiến thức</option>
-            <option value="Mất điểm trình bày">Mất điểm trình bày</option>
-            <option value="Bẫy lý thuyết">Bẫy lý thuyết</option>
-          </select>
-          <select id="mistake-filter-level" class="select-control">
-            <option value="all">Tất cả mức độ (TN THPT)</option>
-            <option value="NB">Nhận biết</option>
-            <option value="TH">Thông hiểu</option>
-            <option value="VDT">Vận dụng thấp</option>
-            <option value="VDC">Vận dụng cao</option>
-          </select>
-        </div>
-
-        <div class="mistakes-grid" id="mistakes-list"></div>
-        <div class="empty-state hidden" id="mistakes-empty-state">
-          Chưa có ghi chú lỗi sai nào khớp với bộ lọc. Hãy ghi lại lỗi sai khi nhập kết quả đề thi thử.
-        </div>
-      </section>
 
       <!-- TAB 5: ANALYTICS -->
       <section class="view" id="view-analytics">
@@ -672,7 +624,7 @@
 
           <div class="form-row-2">
             <div class="form-group">
-              <label>Những lỗi sai cần lưu ý (tự đồng bộ vào Sổ tay lỗi sai)</label>
+              <label>Những lỗi sai cần lưu ý (hiển thị trong Chi tiết đề)</label>
               <textarea id="exam-mistakes" rows="3" placeholder="VD: Quên kiểm tra điều kiện xác định của logarit, bấm nhầm Rad/Deg..."></textarea>
             </div>
             <div class="form-group">
@@ -715,13 +667,13 @@
   <!-- TOAST -->
   <div class="toast hidden" id="toast"></div>
 
-  <script src="app.js?v=15"></script>
+  <script src="app.js?v=16"></script>
   <script src="mastery-store.js?v=5"></script>
   <script src="resources.js?v=2"></script>
   <script src="automation.js?v=6"></script>
-  <script src="pomodoro.js?v=12"></script>
+  <script src="pomodoro.js?v=13"></script>
   <script src="music.js?v=12"></script>
-  <script src="mastery.js?v=17"></script>
+  <script src="mastery.js?v=18"></script>
   <script type="module" src="sync.js?v=9"></script>
 </body>
 </html>

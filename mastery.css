@@ -1877,3 +1877,12 @@
     width: 100%;
   }
 }
+
+.mastery-grid-selected-card .is-detail-clickable {
+  cursor: pointer;
+  border-radius: 6px;
+  transition: opacity 0.15s ease;
+}
+.mastery-grid-selected-card .is-detail-clickable:hover {
+  opacity: 0.92;
+}

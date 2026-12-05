@@ -1974,17 +1974,18 @@
 
     return `
       <div class="mastery-grid-selected-card ${scoreCls}" data-selected-exam-id="${examNode.id}">
-        <div class="mastery-grid-sel-head">
+        <div class="mastery-grid-sel-head is-detail-clickable" data-mn-exam-detail="${examNode.id}" title="Nhấn để xem chi tiết đề & lỗi sai">
           <div class="mastery-grid-sel-title-wrap">
             <strong>${escapeHtml(examNode.name)}</strong>
             ${focusBadge}
-            ${safeLink ? `<a class="mastery-sub-link" href="${escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer" title="Mở đề / tài liệu">↗</a>` : ''}
+            ${safeLink ? `<a class="mastery-sub-link" href="${escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer" title="Mở đề / tài liệu" data-stop-prop="1">↗</a>` : ''}
           </div>
           <div class="mastery-grid-sel-res">${resultHtml}</div>
         </div>
-        ${chipsBlock}
-        ${noteText ? `<div class="mastery-sub-note">${escapeHtml(noteText)}</div>` : ''}
+        ${chipsBlock ? `<div class="is-detail-clickable" data-mn-exam-detail="${examNode.id}">${chipsBlock}</div>` : ''}
+        ${noteText ? `<div class="mastery-sub-note is-detail-clickable" data-mn-exam-detail="${examNode.id}">${escapeHtml(noteText)}</div>` : ''}
         <div class="mastery-grid-sel-actions">
+          <button type="button" class="btn-ghost btn-sm" data-mn-exam-detail="${examNode.id}">🔍 Chi tiết</button>
           <button type="button" class="btn-ghost btn-sm mastery-exam-timer-btn" data-mn-exam-timer="${examNode.id}">⏱ Thi thật</button>
           <button type="button" class="btn-primary btn-sm mastery-exam-grade-btn" data-mn-exam-grade="${examNode.id}">${linkedExam && !linkedExam.pending ? '✎ Sửa điểm' : '✎ Nhập điểm'}</button>
           <button type="button" class="btn-ghost btn-sm" data-mn-focus="${examNode.id}">▶ Focus chữa đề</button>
@@ -2062,7 +2063,7 @@
         </div>
         <span class="mastery-leaf-spacer" aria-hidden="true"></span>
         ${statusDotHtml}
-        <div class="mastery-sub-info" data-mn-exam-grade="${node.id}" title="Nhấn để nhập hoặc xem chi tiết điểm đề này">
+        <div class="mastery-sub-info" data-mn-exam-detail="${node.id}" title="Nhấn để xem chi tiết đề & lỗi sai">
           <div class="mastery-sub-name-row">
             <span class="${depth === 1 ? 'mastery-topic-name' : 'mastery-sub-name'}">${escapeHtml(node.name)}</span>
             ${resultMetaHtml}
@@ -3594,6 +3595,71 @@
     };
 
     window.openGradeModalForMasteryExamNode = openGradeModalForExamNode;
+    window.openMasteryNodeEditModal = openNodeEditModal;
+
+    const openExamDetailForMasteryNode = (subId, nodeId) => {
+      const M = window.StudyOSMastery;
+      if (!M || typeof M.resolveExamContext !== 'function') return;
+      const eCtx = M.resolveExamContext(subId, nodeId);
+      if (!eCtx) return;
+      if (typeof window.openExamDetailModal !== 'function') {
+        openGradeModalForExamNode(subId, nodeId);
+        return;
+      }
+      const masteryRef = {
+        subjectId: eCtx.subject?.id || subId,
+        nodeId,
+        setNodeId: eCtx.setNode?.id || ''
+      };
+      if (eCtx.linkedExam) {
+        window.openExamDetailModal(eCtx.linkedExam, {
+          masteryRef,
+          node: eCtx.node,
+          examContext: eCtx
+        });
+      } else {
+        window.openExamDetailModal(null, {
+          unattemptedNode: eCtx.node,
+          subjectId: eCtx.subject?.id || subId,
+          masteryRef,
+          examContext: eCtx
+        });
+      }
+    };
+    window.openExamDetailForMasteryNode = openExamDetailForMasteryNode;
+
+    const deleteMasteryNodeWithConfirm = async (subId, nid) => {
+      const M = window.StudyOSMastery;
+      if (!M) return false;
+      const found = M.findNode(nid, subId);
+      if (!found) return false;
+      const m = M.getNodeMetrics(found.node, found.depth);
+      const hasLinkedExamData = found.node.nodeKind === 'exam'
+        ? Boolean(M.getLinkedExam(found.node))
+        : (m.examDoneCount + m.examPendingCount > 0);
+      const safeExamNote = hasLinkedExamData
+        ? ' Điểm đã lưu bên Bảng luyện đề vẫn được giữ lại an toàn.'
+        : '';
+      const ok = await askConfirm({
+        title: `Xóa ${found.node.nodeKind === 'exam_set' ? 'bộ đề' : (found.node.nodeKind === 'exam' ? 'đề thi' : getDepthLabel(found.depth - 1).toLowerCase())}?`,
+        message: (m.hasChildren
+          ? `"${found.node.name || ''}" đang có ${m.leafCount} mục con bên trong. Bạn có chắc muốn xóa toàn bộ nhánh này không?`
+          : `Bạn có chắc muốn xóa "${found.node.name || ''}" không?`) + safeExamNote,
+        confirmText: 'Xóa',
+        danger: true
+      });
+      if (!ok) return false;
+      const subtreeIds = M.collectSubtreeIds(found.node);
+      M.deleteNode(found.subject.id, nid, { source: 'mastery-ui' });
+      subtreeIds.forEach(id => {
+        expandedNodeIds.delete(id);
+        openBulkPasteIds.delete(id);
+        selectedGridExamBySet.delete(id);
+      });
+      renderMastery();
+      return true;
+    };
+    window.deleteMasteryNodeWithConfirm = deleteMasteryNodeWithConfirm;
 
     topicListEl?.addEventListener('click', async (e) => {
       const errBadge = e.target.closest('.mastery-err-badge');
@@ -3785,33 +3851,15 @@
       const delBtn = e.target.closest('[data-mn-del]');
       if (delBtn && M) {
         e.stopPropagation();
-        const nid = delBtn.dataset.mnDel;
-        const found = M.findNode(nid, curSub.id);
-        if (!found) return;
-        const m = M.getNodeMetrics(found.node, found.depth);
-        const hasLinkedExamData = found.node.nodeKind === 'exam'
-          ? Boolean(M.getLinkedExam(found.node))
-          : (m.examDoneCount + m.examPendingCount > 0);
-        const safeExamNote = hasLinkedExamData
-          ? ' Điểm đã lưu bên Bảng luyện đề vẫn được giữ lại an toàn.'
-          : '';
-        const ok = await askConfirm({
-          title: `Xóa ${found.node.nodeKind === 'exam_set' ? 'bộ đề' : (found.node.nodeKind === 'exam' ? 'đề thi' : getDepthLabel(found.depth - 1).toLowerCase())}?`,
-          message: (m.hasChildren
-            ? `"${found.node.name || ''}" đang có ${m.leafCount} mục con bên trong. Bạn có chắc muốn xóa toàn bộ nhánh này không?`
-            : `Bạn có chắc muốn xóa "${found.node.name || ''}" không?`) + safeExamNote,
-          confirmText: 'Xóa',
-          danger: true
-        });
-        if (!ok) return;
-        const subtreeIds = M.collectSubtreeIds(found.node);
-        M.deleteNode(curSub.id, nid, { source: 'mastery-ui' });
-        subtreeIds.forEach(id => {
-          expandedNodeIds.delete(id);
-          openBulkPasteIds.delete(id);
-          selectedGridExamBySet.delete(id);
-        });
-        renderMastery();
+        await deleteMasteryNodeWithConfirm(curSub.id, delBtn.dataset.mnDel);
+        return;
+      }
+
+      // Mở Popup Chi tiết Đề thi & Lỗi sai
+      const detailBtn = e.target.closest('[data-mn-exam-detail]');
+      if (detailBtn) {
+        e.stopPropagation();
+        openExamDetailForMasteryNode(curSub.id, detailBtn.dataset.mnExamDetail);
         return;
       }
 

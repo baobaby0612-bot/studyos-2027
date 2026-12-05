@@ -395,6 +395,27 @@ function injectDynamicControls() {
     document.body.appendChild(wrap.firstElementChild);
   }
 
+  // 3B. Modal Chi tiết Đề thi & Lỗi sai (#modal-exam-detail)
+  if (!document.getElementById('modal-exam-detail')) {
+    const edWrap = document.createElement('div');
+    edWrap.innerHTML = `
+      <div class="modal-backdrop hidden" id="modal-exam-detail">
+        <div class="modal-box modal-lg exam-detail-modal-box">
+          <div class="modal-header ed-modal-header">
+            <div class="ed-header-main">
+              <h2 id="ed-modal-title">Chi tiết đề thi</h2>
+              <div class="ed-meta-row" id="ed-meta-row"></div>
+            </div>
+            <button type="button" class="btn-icon" id="btn-close-exam-detail" title="Đóng">✕</button>
+          </div>
+          <div class="modal-body ed-modal-body" id="exam-detail-body"></div>
+          <div class="modal-footer ed-modal-footer" id="exam-detail-footer"></div>
+        </div>
+      </div>`;
+    document.body.appendChild(edWrap.firstElementChild);
+  }
+  bindExamDetailModalEvents();
+
   // 4. Nâng cấp khu vực Biểu đồ phong độ (Tab Analytics)
   const chartsLayout = document.querySelector('#view-analytics .charts-layout');
   const oldTrendCard = document.querySelector('#view-analytics .chart-card.full-width');
@@ -1014,6 +1035,7 @@ function renderCountdowns() {
 }
 
 function switchTab(tabName) {
+  if (tabName === 'mistakes') tabName = 'exams';
   document.querySelectorAll('.nav-item').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
   });
@@ -1022,7 +1044,6 @@ function switchTab(tabName) {
   });
   if (tabName === 'calendar') renderCalendar();
   if (tabName === 'exams') renderExamsTable();
-  if (tabName === 'mistakes') renderMistakes();
   if (tabName === 'analytics') renderAnalytics();
 }
 
@@ -1851,7 +1872,7 @@ function syncExamPendingUI() {
     if (commentInp) commentInp.placeholder = 'VD: Làm xong sớm 5 phút, đề hơi dài ở phần Hình...';
     if (submitBtn) submitBtn.textContent = 'Lưu đề (Chờ chấm)';
   } else {
-    if (mistakesLbl) mistakesLbl.textContent = 'Những lỗi sai cần lưu ý (tự đồng bộ vào Sổ tay lỗi sai)';
+    if (mistakesLbl) mistakesLbl.textContent = 'Những lỗi sai cần lưu ý (hiển thị trong Chi tiết đề)';
     if (mistakesInp) mistakesInp.placeholder = 'VD: Quên kiểm tra điều kiện xác định của logarit, bấm nhầm Rad/Deg...';
     if (commentLbl) commentLbl.textContent = 'Nhận xét chung về đề & Ghi chú';
     if (commentInp) commentInp.placeholder = 'VD: Đề phân hóa tốt ở Phần III, cần tăng tốc Phần I trong 20 phút...';
@@ -2342,7 +2363,7 @@ function renderExamsTable() {
     if (isPending) {
       const hasEst = e.estimatedScore !== null && e.estimatedScore !== undefined;
       return `
-        <tr>
+        <tr class="exam-row-clickable" data-open-exam-detail="${e.id}" title="Nhấn để xem chi tiết đề thi">
           <td style="color:var(--text-dim);font-family:'JetBrains Mono',monospace;">${idx + 1}</td>
           <td>
             <div style="font-weight:600;">${escapeHtml(e.name)}</div>
@@ -2394,7 +2415,7 @@ function renderExamsTable() {
       .join(' ');
 
     return `
-      <tr>
+      <tr class="exam-row-clickable" data-open-exam-detail="${e.id}" title="Nhấn để xem chi tiết đề & lỗi sai">
         <td style="color:var(--text-dim);font-family:'JetBrains Mono',monospace;">${idx + 1}</td>
         <td>
           <div style="font-weight:600;">${escapeHtml(e.name)}</div>
@@ -2423,75 +2444,524 @@ function renderExamsTable() {
   }).join('');
 }
 
-// ================= TAB 4: MISTAKE NOTEBOOK =================
+// ================= MISTAKES SHIM & EXAM DETAIL POPUP (#modal-exam-detail) =================
 function renderMistakes() {
-  const wrap = document.getElementById('mistakes-list');
-  const emptyEl = document.getElementById('mistakes-empty-state');
+  // Đã tích hợp hoàn toàn vào Popup Chi tiết Đề thi (#modal-exam-detail) và Tab Chuyên đề & Luyện đề.
+}
 
-  const fSub = document.getElementById('mistake-filter-subject').value;
-  const fReason = document.getElementById('mistake-filter-reason').value;
-  const fLevel = document.getElementById('mistake-filter-level').value;
-  const q = document.getElementById('mistake-search-input').value.trim().toLowerCase();
+let activeExamDetailContext = null;
 
-  let cards = state.exams
-    .filter(e => !e.pending)
-    .sort((a, b) => b.date.localeCompare(a.date))
-    .map(exam => ({ exam, wrongs: extractWrongItemsFromExam(exam) }))
-    .filter(({ exam, wrongs }) => (exam.mistakes && exam.mistakes.trim()) || (exam.reasons && exam.reasons.length) || wrongs.length);
+function formatEdFocusSeconds(sec = 0) {
+  const M = window.StudyOSMastery;
+  if (M && typeof M.formatDurationShort === 'function') {
+    return M.formatDurationShort(sec);
+  }
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  if (s <= 0) return '0p';
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h > 0 && m > 0) return `${h}g${m}p`;
+  if (h > 0) return `${h}g`;
+  if (m > 0) return `${m}p`;
+  return `${s}s`;
+}
 
-  if (fSub !== 'all') cards = cards.filter(c => c.exam.subject === fSub);
-  if (fReason !== 'all') cards = cards.filter(c => (c.exam.reasons || []).includes(fReason));
-  if (fLevel !== 'all') cards = cards.filter(c => c.wrongs.some(w => w.level === fLevel));
-  if (q) {
-    cards = cards.filter(({ exam, wrongs }) =>
-      (exam.name || '').toLowerCase().includes(q) ||
-      (exam.topics || '').toLowerCase().includes(q) ||
-      (exam.mistakes || '').toLowerCase().includes(q) ||
-      wrongs.some(w => (w.note || '').toLowerCase().includes(q))
-    );
+function getEdScoreTier(score, maxScore, subject) {
+  const M = window.StudyOSMastery;
+  let lvl = 0;
+  if (M && typeof M.suggestLevelFromScore === 'function') {
+    lvl = M.suggestLevelFromScore(score, maxScore, subject);
+  } else {
+    const s = Number(score);
+    const m = Number(maxScore);
+    if (Number.isFinite(s)) {
+      if (subject === 'hsg' || m >= 18) {
+        lvl = s >= 16.5 ? 3 : (s >= 13 ? 2 : 1);
+      } else {
+        const s10 = m > 0 && m !== 10 ? (s / m) * 10 : s;
+        lvl = s10 >= 8.5 ? 3 : (s10 >= 7.0 ? 2 : 1);
+      }
+    }
+  }
+  if (lvl === 3) return { cls: 'is-strong', label: 'Vững' };
+  if (lvl === 2) return { cls: 'is-ok', label: 'Tạm ổn' };
+  if (lvl === 1) return { cls: 'is-weak', label: 'Cần ôn kỹ' };
+  return { cls: 'is-none', label: 'Chưa xếp loại' };
+}
+
+function closeExamDetailModal() {
+  document.getElementById('modal-exam-detail')?.classList.add('hidden');
+  activeExamDetailContext = null;
+}
+window.closeExamDetailModal = closeExamDetailModal;
+
+function openExamDetailModal(examOrId, opts = {}) {
+  const modal = document.getElementById('modal-exam-detail');
+  if (!modal) return;
+  const titleEl = document.getElementById('ed-modal-title');
+  const metaRowEl = document.getElementById('ed-meta-row');
+  const bodyEl = document.getElementById('exam-detail-body');
+  const footerEl = document.getElementById('exam-detail-footer');
+  if (!titleEl || !metaRowEl || !bodyEl || !footerEl) return;
+
+  const M = window.StudyOSMastery;
+  let exam = null;
+  if (typeof examOrId === 'string') {
+    exam = (state.exams || []).find(x => x.id === examOrId) || null;
+  } else if (examOrId && typeof examOrId === 'object') {
+    exam = (examOrId.id ? (state.exams || []).find(x => x.id === examOrId.id) : null) || examOrId;
   }
 
-  if (!cards.length) {
-    wrap.innerHTML = '';
-    emptyEl.classList.remove('hidden');
+  // CHẾ ĐỘ 1: ĐỀ CHƯA LÀM TRONG BỘ ĐỀ
+  if (!exam && opts.unattemptedNode) {
+    const node = opts.unattemptedNode;
+    const subId = opts.subjectId || opts.masteryRef?.subjectId || '';
+    const eCtx = opts.examContext || (M && subId ? M.resolveExamContext(subId, node.id) : null);
+    const subKey = eCtx?.examSubject || (SUBJECTS[subId] ? subId : 'toan');
+    const sub = SUBJECTS[subKey] || SUBJECTS.toan;
+    const setNode = eCtx?.setNode || null;
+    const duration = eCtx?.duration || sub.defaultTime || 50;
+    const catId = eCtx?.categoryId || setNode?.examCategoryId || getDefaultCategoryIdForSubject(subKey);
+    const cat = getExamCategoryObj(catId);
+    const foundDepth = eCtx?.found?.depth || 2;
+    const focusSec = M ? M.getNodeMetrics(node, foundDepth).totalSeconds : (Number(node.directSeconds) || 0);
+    const safeLink = node.link ? normalizeUrl(node.link) : '';
+    const pathLabels = eCtx?.found?.path ? eCtx.found.path.slice(0, -1).map(n => n.name) : (setNode ? [setNode.name] : []);
+
+    activeExamDetailContext = {
+      mode: 'unattempted',
+      subjectId: eCtx?.subject?.id || subId,
+      nodeId: node.id,
+      setNodeId: setNode?.id || ''
+    };
+
+    titleEl.textContent = node.name || 'Đề thi chưa làm';
+    metaRowEl.innerHTML = `
+      <span class="subject-badge ${subKey}">${escapeHtml(sub.name)}</span>
+      <span class="cat-badge-sm" style="margin-top:0;"><span class="cat-dot" style="background:${cat.color};"></span>${escapeHtml(cat.name)}</span>
+      ${setNode ? `<button type="button" class="exam-mastery-ref-badge" id="btn-ed-jump-mastery" title="Xem đề này trong tab Chuyên đề">📘 ${escapeHtml(setNode.name)}</button>` : ''}
+      <span class="ed-meta-pill">⏱ ${duration} phút chuẩn</span>
+      ${focusSec > 0 ? `<span class="ed-meta-pill is-focus">🎯 Focus: ${escapeHtml(formatEdFocusSeconds(focusSec))}</span>` : ''}
+      ${safeLink ? `<a class="ed-link-pill" href="${escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer">🔗 Mở đề / tài liệu ↗</a>` : ''}
+    `;
+
+    bodyEl.innerHTML = `
+      <div class="ed-hero-card is-todo">
+        <div class="ed-hero-left">
+          <span class="ed-status-pill is-todo">○ Chưa làm · ${duration} phút chuẩn</span>
+          <div class="ed-hero-sub">Đề thi này nằm trong Bộ đề và chưa có bài làm hoặc điểm số. Bạn có thể bấm <strong>⏱ Thi thật</strong> để bấm giờ trực tiếp hoặc <strong>✎ Nhập điểm ngay</strong> nếu đã làm xong.</div>
+        </div>
+        <div class="ed-hero-score-wrap">
+          <div class="ed-hero-score is-todo">— <small>/ ${sub.maxScore}</small></div>
+        </div>
+      </div>
+
+      ${pathLabels.length ? `
+        <div class="ed-section">
+          <div class="ed-section-title">Vị trí trong Bản đồ Chuyên đề</div>
+          <div class="ed-path-text">${escapeHtml([eCtx?.subject?.name || sub.name].concat(pathLabels).join(' › '))}</div>
+        </div>
+      ` : ''}
+
+      ${node.note ? `
+        <div class="ed-section">
+          <div class="ed-section-title">Ghi chú mục đề</div>
+          <div class="ed-comment-box">${escapeHtml(node.note)}</div>
+        </div>
+      ` : ''}
+    `;
+
+    footerEl.innerHTML = `
+      <button type="button" class="btn-danger btn-sm" id="btn-ed-delete-node">🗑 Xóa đề</button>
+      <div class="ed-footer-actions">
+        <button type="button" class="btn-ghost btn-sm" id="btn-ed-edit-node">✎ Sửa mục</button>
+        <button type="button" class="btn-ghost btn-sm" id="btn-ed-focus-node">▶ Focus</button>
+        <button type="button" class="btn-ghost btn-sm mastery-exam-timer-btn" id="btn-ed-timer-node">⏱ Thi thật</button>
+        <button type="button" class="btn-primary btn-sm" id="btn-ed-grade-node">✎ Nhập điểm ngay</button>
+      </div>
+    `;
+
+    modal.classList.remove('hidden');
     return;
   }
-  emptyEl.classList.add('hidden');
 
-  wrap.innerHTML = cards.map(({ exam, wrongs }) => {
-    const sub = SUBJECTS[exam.subject];
-    const cat = getExamCategoryObj(exam.categoryId);
-    const filteredWrongs = fLevel === 'all' ? wrongs : wrongs.filter(w => w.level === fLevel);
+  if (!exam) return;
 
-    return `
-      <div class="mistake-card">
-        <div class="mistake-card-head">
-          <div>
-            <span class="subject-badge ${exam.subject}">${sub.name}</span>
-            <span class="cat-badge-sm" style="margin-top:0;margin-left:4px;"><span class="cat-dot" style="background:${cat.color};"></span>${escapeHtml(cat.name)}</span>
-            <span style="font-size:11.5px;color:var(--text-dim);margin-left:6px;">${formatDateVN(exam.date)}</span>
-            <div class="mistake-exam-title">${escapeHtml(exam.name)}</div>
-          </div>
-          <div class="score-pill">${Number(exam.totalScore).toFixed(2)}<small>/${exam.maxScore}</small></div>
+  // CHẾ ĐỘ 2 & 3: ĐỀ ĐÃ CHẤM HOẶC ĐỀ CHỜ CHẤM
+  const sub = SUBJECTS[exam.subject] || SUBJECTS.toan;
+  const cat = getExamCategoryObj(exam.categoryId);
+  const ref = opts.masteryRef || exam.masteryRef || null;
+  const nodeHit = (ref?.nodeId && M && typeof M.findNode === 'function')
+    ? M.findNode(ref.nodeId, ref.subjectId)
+    : null;
+  const setHit = (ref?.setNodeId && M && typeof M.findNode === 'function')
+    ? M.findNode(ref.setNodeId, ref.subjectId)
+    : null;
+  const node = opts.node || nodeHit?.node || null;
+  const setLabel = setHit?.node?.name || (nodeHit?.path?.length > 1 ? nodeHit.path[nodeHit.path.length - 2].name : 'Bộ đề');
+  const safeLink = node?.link ? normalizeUrl(node.link) : '';
+
+  let focusSec = 0;
+  if (nodeHit && M) {
+    focusSec = M.getNodeMetrics(nodeHit.node, nodeHit.depth).totalSeconds;
+  } else if (state.pomodoro?.tasks) {
+    const pt = state.pomodoro.tasks.find(t => t.examId === exam.id || t.id === `pt_exam_${exam.id}`);
+    if (pt) {
+      focusSec = (Number(pt.directSeconds) || 0) + (pt.subtasks || []).reduce((s, st) => s + (Number(st.seconds) || 0), 0);
+    }
+  }
+
+  activeExamDetailContext = {
+    mode: exam.pending ? 'pending' : 'graded',
+    examId: exam.id,
+    masteryRef: ref ? { ...ref } : null
+  };
+
+  titleEl.textContent = exam.name || 'Chi tiết đề thi';
+  metaRowEl.innerHTML = `
+    <span class="subject-badge ${exam.subject}">${escapeHtml(sub.name)}</span>
+    <span class="cat-badge-sm" style="margin-top:0;"><span class="cat-dot" style="background:${cat.color};"></span>${escapeHtml(cat.name)}</span>
+    ${ref?.nodeId ? `<button type="button" class="exam-mastery-ref-badge" id="btn-ed-jump-mastery" title="Xem đề này trong tab Chuyên đề">📘 ${escapeHtml(setLabel)}</button>` : ''}
+    ${exam.date ? `<span class="ed-meta-pill">📅 ${formatDateVN(exam.date)}</span>` : ''}
+    <span class="ed-meta-pill">⏱ ${exam.duration || sub.defaultTime} phút</span>
+    ${focusSec > 0 ? `<span class="ed-meta-pill is-focus">🎯 Focus chữa đề: ${escapeHtml(formatEdFocusSeconds(focusSec))}</span>` : ''}
+    ${safeLink ? `<a class="ed-link-pill" href="${escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer">🔗 Mở đề / tài liệu ↗</a>` : ''}
+  `;
+
+  const isPending = Boolean(exam.pending);
+  const hasEst = exam.estimatedScore !== null && exam.estimatedScore !== undefined && exam.estimatedScore !== '';
+
+  let heroHtml = '';
+  if (isPending) {
+    heroHtml = `
+      <div class="ed-hero-card is-pending">
+        <div class="ed-hero-left">
+          <span class="ed-status-pill is-pending">⏳ Chờ chấm điểm</span>
+          <div class="ed-hero-sub">Đề đang chờ đáp án hoặc thầy sửa. Nhấn <strong>✎ Nhập điểm ngay</strong> để vào điểm từng phần và ghi nhận lỗi sai.</div>
         </div>
-
-        ${exam.topics ? `<div style="font-size:12px;color:var(--accent-hover);">Chuyên đề: ${escapeHtml(exam.topics)}</div>` : ''}
-        ${(exam.reasons && exam.reasons.length) ? `<div>${exam.reasons.map(r => `<span class="reason-tag-sm">${escapeHtml(r)}</span>`).join('')}</div>` : ''}
-        ${exam.mistakes ? `<div class="mistake-note-box">${escapeHtml(exam.mistakes)}</div>` : ''}
-
-        ${filteredWrongs.length ? `
-          <div class="wrong-q-list">
-            ${filteredWrongs.map(w => `
-              <div class="wrong-q-item">
-                ${w.level ? `<span class="level-badge ${w.level}">${w.level}</span>` : `<span class="level-badge HSG">HSG</span>`}
-                <strong>${escapeHtml(w.label)}</strong>
-                ${w.note ? `<span style="color:var(--text-muted);">— ${escapeHtml(w.note)}</span>` : ''}
-              </div>
-            `).join('')}
-          </div>
-        ` : ''}
+        <div class="ed-hero-score-wrap">
+          ${hasEst
+            ? `<div class="ed-est-label">Tự ước lượng</div><div class="ed-hero-score is-ok">${Number(exam.estimatedScore).toFixed(2)} <small>/ ${exam.maxScore}</small></div>`
+            : `<div class="ed-hero-score is-pending">⏳ <small>/ ${exam.maxScore}</small></div>`}
+        </div>
       </div>`;
-  }).join('');
+  } else {
+    const tier = getEdScoreTier(exam.totalScore, exam.maxScore, exam.subject);
+    let estDiffHtml = '';
+    if (hasEst) {
+      const diff = round2(Number(exam.totalScore) - Number(exam.estimatedScore));
+      const sign = diff > 0 ? '+' : '';
+      estDiffHtml = `<div class="ed-est-compare">Ước lượng trước đó: <strong>${Number(exam.estimatedScore).toFixed(2)}đ</strong> (${sign}${diff.toFixed(2)}đ)</div>`;
+    }
+    heroHtml = `
+      <div class="ed-hero-card ${tier.cls}">
+        <div class="ed-hero-left">
+          <span class="ed-status-pill ${tier.cls}">${tier.label}</span>
+          ${estDiffHtml || `<div class="ed-hero-sub">Tổng điểm chính thức (${escapeHtml(sub.name)})</div>`}
+        </div>
+        <div class="ed-hero-score-wrap">
+          <div class="ed-hero-score ${tier.cls}">${Number(exam.totalScore).toFixed(2)} <small>/ ${exam.maxScore}</small></div>
+        </div>
+      </div>`;
+  }
+
+  let partsHtml = '';
+  if (!isPending) {
+    if (exam.subject === 'hsg' && Array.isArray(exam.scoring?.questions)) {
+      partsHtml = `
+        <div class="ed-section">
+          <div class="ed-section-title">Điểm từng câu tự luận (${exam.scoring.questions.length} câu)</div>
+          <div class="ed-hsg-grid">
+            ${exam.scoring.questions.map(q => {
+              const qMax = Number(q.max) || 3;
+              const qScore = Number(q.score) || 0;
+              const pct = Math.max(0, Math.min(100, Math.round((qScore / qMax) * 100)));
+              const qTier = pct >= 99.5 ? 'is-strong' : (pct >= 50 ? 'is-ok' : 'is-weak');
+              return `
+                <div class="ed-hsg-q-card ${qTier}">
+                  <div class="ed-hsg-q-top">
+                    <strong>Câu ${q.num}</strong>
+                    <span class="ed-q-score ${qTier}">${qScore} / ${qMax}đ</span>
+                  </div>
+                  <div class="ed-mini-bar"><div class="ed-mini-fill ${qTier}" style="width:${pct}%;"></div></div>
+                  ${q.note ? `<div class="ed-q-note">${escapeHtml(q.note)}</div>` : ''}
+                </div>`;
+            }).join('')}
+          </div>
+        </div>`;
+    } else if (exam.scoring?.parts && TN_CONFIG[exam.subject]) {
+      const cfg = TN_CONFIG[exam.subject];
+      const { p1, p2, p3 } = exam.scoring.parts;
+      const p1Wrongs = Object.keys(p1?.wrongs || {}).length;
+      const p3Wrongs = Object.keys(p3?.wrongs || {}).length;
+      const p2Missed = Object.entries(p2?.questions || {})
+        .filter(([, q]) => (q?.correctItems ?? 4) < 4)
+        .map(([n, q]) => `C${n}: ${q.correctItems}/4ý`);
+
+      partsHtml = `
+        <div class="ed-section">
+          <div class="ed-section-title">Phân tích điểm từng phần</div>
+          <div class="ed-parts-grid">
+            <div class="ed-part-card">
+              <div class="ed-part-label">Phần I · Trắc nghiệm</div>
+              <div class="ed-part-score">${Number(p1?.score ?? 0).toFixed(2)} <small>/ ${cfg.p1Max}đ</small></div>
+              <div class="ed-part-sub">${p1Wrongs > 0 ? `Sai ${p1Wrongs}/${cfg.p1Count} câu` : `Đúng hết ${cfg.p1Count} câu`}</div>
+            </div>
+            <div class="ed-part-card">
+              <div class="ed-part-label">Phần II · Đúng / Sai</div>
+              <div class="ed-part-score">${Number(p2?.score ?? 0).toFixed(2)} <small>/ ${cfg.p2Max}đ</small></div>
+              <div class="ed-part-sub">${p2Missed.length ? escapeHtml(p2Missed.join(' · ')) : `Đạt tối đa ${cfg.p2Count} câu`}</div>
+            </div>
+            <div class="ed-part-card">
+              <div class="ed-part-label">Phần III · Trả lời ngắn</div>
+              <div class="ed-part-score">${Number(p3?.score ?? 0).toFixed(2)} <small>/ ${cfg.p3Max}đ</small></div>
+              <div class="ed-part-sub">${p3Wrongs > 0 ? `Sai ${p3Wrongs}/${cfg.p3Count} câu` : `Đúng hết ${cfg.p3Count} câu`}</div>
+            </div>
+          </div>
+        </div>`;
+    }
+  }
+
+  const topicChips = String(exam.topics || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  const reasons = Array.isArray(exam.reasons) ? exam.reasons.filter(Boolean) : [];
+  const wrongs = extractWrongItemsFromExam(exam);
+  const mistakesText = (exam.mistakes || '').trim();
+  const commentText = (exam.comment || '').trim();
+  const nodeNoteText = (node?.note || '').trim();
+  const showDistinctNodeNote = Boolean(nodeNoteText && nodeNoteText !== mistakesText && nodeNoteText !== commentText);
+
+  const hasAnyReflection = Boolean(
+    topicChips.length || reasons.length || mistakesText || wrongs.length || commentText || showDistinctNodeNote
+  );
+
+  const reflectionHtml = `
+    ${topicChips.length ? `
+      <div class="ed-section">
+        <div class="ed-section-title">Chuyên đề liên quan</div>
+        <div class="ed-chips-row">${topicChips.map(t => `<span class="ed-topic-chip">${escapeHtml(t)}</span>`).join('')}</div>
+      </div>` : ''}
+
+    ${reasons.length ? `
+      <div class="ed-section">
+        <div class="ed-section-title">Nguyên nhân mất điểm</div>
+        <div class="ed-chips-row">${reasons.map(r => `<span class="reason-tag-sm">${escapeHtml(r)}</span>`).join('')}</div>
+      </div>` : ''}
+
+    ${mistakesText ? `
+      <div class="ed-section">
+        <div class="ed-section-title">${isPending ? 'Câu đang phân vân / Chỗ kẹt cần lưu ý' : 'Ghi chú lỗi sai & bẫy đề'}</div>
+        <div class="ed-mistake-box">${escapeHtml(mistakesText)}</div>
+      </div>` : ''}
+
+    ${wrongs.length ? `
+      <div class="ed-section">
+        <div class="ed-section-title">Danh sách câu sai chi tiết (${wrongs.length})</div>
+        <div class="ed-wrong-list">
+          ${wrongs.map(w => `
+            <div class="ed-wrong-item">
+              <span class="level-badge ${w.level || 'HSG'}">${w.level || 'HSG'}</span>
+              <div class="ed-wrong-content">
+                <strong>${escapeHtml(w.label)}</strong>
+                ${w.note ? `<span class="ed-wrong-note">— ${escapeHtml(w.note)}</span>` : '<span class="ed-wrong-note is-empty">(Chưa ghi chú nguyên nhân câu này)</span>'}
+              </div>
+            </div>`).join('')}
+        </div>
+      </div>` : ''}
+
+    ${commentText ? `
+      <div class="ed-section">
+        <div class="ed-section-title">${isPending ? 'Cảm nhận chung & Nhịp làm bài' : 'Nhận xét chung'}</div>
+        <div class="ed-comment-box">${escapeHtml(commentText)}</div>
+      </div>` : ''}
+
+    ${showDistinctNodeNote ? `
+      <div class="ed-section">
+        <div class="ed-section-title">Ghi chú trong Bộ đề</div>
+        <div class="ed-comment-box">${escapeHtml(nodeNoteText)}</div>
+      </div>` : ''}
+
+    ${(!hasAnyReflection && !isPending) ? `
+      <div class="ed-empty-reflection">
+        ${Number(exam.totalScore) >= Number(exam.maxScore)
+          ? '🎉 Đạt điểm tối đa! Không có lỗi sai nào cần ghi chú.'
+          : '✨ Chưa ghi nhận lỗi sai hay nhận xét cho đề này. Nhấn <strong>✎ Sửa kết quả</strong> để bổ sung ghi chú rút kinh nghiệm.'}
+      </div>` : ''}
+  `;
+
+  bodyEl.innerHTML = `${heroHtml}${partsHtml}${reflectionHtml}`;
+
+  footerEl.innerHTML = `
+    <button type="button" class="btn-danger btn-sm" id="btn-ed-delete">🗑 Xóa đề</button>
+    <div class="ed-footer-actions">
+      ${ref?.nodeId ? `<button type="button" class="btn-ghost btn-sm" id="btn-ed-goto-mastery">📘 Về Bộ đề</button>` : ''}
+      <button type="button" class="btn-ghost btn-sm" id="btn-ed-focus">▶ Focus chữa đề</button>
+      <button type="button" class="btn-ghost btn-sm mastery-exam-timer-btn" id="btn-ed-retake">⏱ Thi lại</button>
+      <button type="button" class="btn-primary btn-sm" id="btn-ed-edit">${isPending ? '✎ Nhập điểm ngay' : '✎ Sửa kết quả'}</button>
+    </div>
+  `;
+
+  modal.classList.remove('hidden');
+}
+window.openExamDetailModal = openExamDetailModal;
+
+function bindExamDetailModalEvents() {
+  const modal = document.getElementById('modal-exam-detail');
+  if (!modal || modal.dataset.edBound === '1') return;
+  modal.dataset.edBound = '1';
+
+  modal.addEventListener('click', async (e) => {
+    if (e.target === modal || e.target.closest('#btn-close-exam-detail')) {
+      closeExamDetailModal();
+      return;
+    }
+
+    const ctx = activeExamDetailContext;
+    if (!ctx) return;
+
+    if (e.target.closest('#btn-ed-jump-mastery') || e.target.closest('#btn-ed-goto-mastery')) {
+      const subId = ctx.subjectId || ctx.masteryRef?.subjectId || '';
+      const nodeId = ctx.nodeId || ctx.masteryRef?.nodeId || '';
+      closeExamDetailModal();
+      if (typeof window.jumpToMasteryNode === 'function') {
+        window.jumpToMasteryNode(subId, nodeId);
+      } else if (typeof window.switchTab === 'function') {
+        window.switchTab('mastery');
+      }
+      return;
+    }
+
+    // Actions for unattempted node
+    if (ctx.mode === 'unattempted') {
+      if (e.target.closest('#btn-ed-timer-node')) {
+        const { subjectId, nodeId } = ctx;
+        closeExamDetailModal();
+        if (typeof window.startExamTimerForMasteryNode === 'function') {
+          window.startExamTimerForMasteryNode(subjectId, nodeId);
+        }
+        return;
+      }
+      if (e.target.closest('#btn-ed-grade-node')) {
+        const { subjectId, nodeId } = ctx;
+        closeExamDetailModal();
+        if (typeof window.openGradeModalForMasteryExamNode === 'function') {
+          window.openGradeModalForMasteryExamNode(subjectId, nodeId);
+        }
+        return;
+      }
+      if (e.target.closest('#btn-ed-focus-node')) {
+        const { subjectId, nodeId } = ctx;
+        closeExamDetailModal();
+        if (typeof window.startFocusForMasteryNode === 'function') {
+          window.startFocusForMasteryNode(subjectId, nodeId);
+        } else if (typeof window.switchTab === 'function') {
+          window.switchTab('pomodoro');
+        }
+        return;
+      }
+      if (e.target.closest('#btn-ed-edit-node')) {
+        const { subjectId, nodeId } = ctx;
+        closeExamDetailModal();
+        if (typeof window.openMasteryNodeEditModal === 'function') {
+          window.openMasteryNodeEditModal(subjectId, nodeId);
+        }
+        return;
+      }
+      if (e.target.closest('#btn-ed-delete-node')) {
+        if (typeof window.deleteMasteryNodeWithConfirm === 'function') {
+          const deleted = await window.deleteMasteryNodeWithConfirm(ctx.subjectId, ctx.nodeId);
+          if (deleted) closeExamDetailModal();
+        }
+        return;
+      }
+      return;
+    }
+
+    // Actions for graded / pending exam
+    const exam = (state.exams || []).find(x => x.id === ctx.examId);
+    if (!exam) {
+      closeExamDetailModal();
+      return;
+    }
+    const ref = ctx.masteryRef || exam.masteryRef || null;
+
+    if (e.target.closest('#btn-ed-edit')) {
+      closeExamDetailModal();
+      openExamModal(exam, {
+        autoGrade: Boolean(exam.pending),
+        masteryRef: ref || undefined
+      });
+      return;
+    }
+
+    if (e.target.closest('#btn-ed-retake')) {
+      closeExamDetailModal();
+      if (ref?.nodeId && typeof window.startExamTimerForMasteryNode === 'function') {
+        window.startExamTimerForMasteryNode(ref.subjectId, ref.nodeId);
+      } else if (typeof window.startStandaloneExamTimer === 'function') {
+        window.startStandaloneExamTimer({
+          subject: exam.subject,
+          name: exam.name,
+          duration: exam.duration
+        });
+      } else if (typeof window.switchTab === 'function') {
+        window.switchTab('pomodoro');
+      }
+      return;
+    }
+
+    if (e.target.closest('#btn-ed-focus')) {
+      closeExamDetailModal();
+      if (ref?.nodeId && typeof window.startFocusForMasteryNode === 'function') {
+        window.startFocusForMasteryNode(ref.subjectId, ref.nodeId);
+      } else if (typeof window.startFocusForStandaloneExam === 'function') {
+        window.startFocusForStandaloneExam({
+          examId: exam.id,
+          name: exam.name,
+          subject: exam.subject,
+          notes: exam.mistakes || exam.comment || ''
+        });
+      } else if (typeof window.switchTab === 'function') {
+        window.switchTab('pomodoro');
+      }
+      return;
+    }
+
+    if (e.target.closest('#btn-ed-delete')) {
+      const deletedExam = { ...exam };
+      const ok = await askConfirm({
+        title: 'Xóa kết quả đề thi?',
+        message: `Bạn có chắc chắn muốn xóa đề "${exam.name || ''}" không?`,
+        confirmText: 'Xóa đề',
+        danger: true
+      });
+      if (!ok) return;
+      state.exams = state.exams.filter(x => x.id !== exam.id);
+      saveState();
+      closeExamDetailModal();
+      renderExamsTable();
+      renderAnalytics();
+      window.dispatchEvent(new CustomEvent('studyos:exam-deleted', { detail: { exam: deletedExam } }));
+      showToast('Đã xóa đề thi.');
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !modal.classList.contains('hidden')) {
+      const confirmModal = document.getElementById('modal-confirm');
+      if (confirmModal && !confirmModal.classList.contains('hidden')) return;
+      closeExamDetailModal();
+    }
+  });
+
+  window.addEventListener('studyos:exam-deleted', (e) => {
+    const delId = e.detail?.exam?.id;
+    if (delId && activeExamDetailContext?.examId === delId) {
+      closeExamDetailModal();
+    }
+  });
 }
 
 // ================= TAB 5: ANALYTICS (MULTI-CHART BY EXAM CATEGORY) =================
@@ -3479,6 +3949,13 @@ function bindEvents() {
         window.dispatchEvent(new CustomEvent('studyos:exam-deleted', { detail: { exam: deletedExam } }));
       }
       showToast('Đã xóa đề thi.');
+      return;
+    }
+
+    if (e.target.closest('select, button, a, input')) return;
+    const detailRow = e.target.closest('[data-open-exam-detail]');
+    if (detailRow) {
+      openExamDetailModal(detailRow.dataset.openExamDetail);
     }
   });
 
@@ -3729,15 +4206,6 @@ function bindEvents() {
     }
     showToast('Đã xóa đề thi.');
   });
-
-  // Mistake notebook filters
-  ['mistake-filter-subject', 'mistake-filter-reason', 'mistake-filter-level'].forEach(id => {
-    document.getElementById(id).addEventListener('change', renderMistakes);
-  });
-  document.getElementById('mistake-search-input').addEventListener('input', (e) => {
-    if (!e.isComposing) renderMistakes();
-  });
-  document.getElementById('mistake-search-input').addEventListener('compositionend', renderMistakes);
 
   // Analytics controls (Subject, Split/Combined Mode, Error Filters)
   document.getElementById('analytics-subject-pills')?.addEventListener('click', (e) => {
