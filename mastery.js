@@ -971,6 +971,7 @@
               <button type="button" class="btn-icon" id="btn-close-exam-bridge">✕</button>
             </div>
             <div class="modal-body">
+              <div class="bridge-mastery-ref-badge hidden" id="bridge-mastery-ref-badge"></div>
               <p style="font-size:13px;color:var(--text-muted);margin:0;">
                 Kiểm tra lại thông tin trước khi chuyển thẳng sang <strong>Bảng luyện đề</strong>:
               </p>
@@ -2882,27 +2883,50 @@
   }
 
   function openExamSubmitBridge() {
-    const sub = detectActiveExamSubject();
+    const activeRef = typeof window.getActiveExamMasteryRef === 'function' ? window.getActiveExamMasteryRef() : null;
+    const snap = typeof window.getExamTimerSnapshot === 'function' ? window.getExamTimerSnapshot() : null;
+    const sub = activeRef?.examSubject || detectActiveExamSubject();
     const defaultMins = SUBJECTS[sub]?.defaultTime || 50;
-    const customMins = parseInt(document.getElementById('pomo-exam-custom-mins')?.value, 10) || defaultMins;
-    const isCustom = document.querySelector('#pomo-exam-tabs .pomo-mode-btn.active')?.dataset?.examPreset === 'custom';
-    const baseMins = isCustom ? customMins : defaultMins;
-    const baseTotal = Math.max(baseMins * 60, lastExamMaxSec || baseMins * 60);
 
-    const clockEl = document.getElementById('pomo-clock-display');
-    const remSec = parseClockToSec(clockEl?.textContent || '');
-
-    let elapsedMin = baseMins;
-    if (remSec !== null && remSec < baseTotal) {
-      elapsedMin = Math.max(1, Math.round((baseTotal - remSec) / 60));
+    let elapsedMin = defaultMins;
+    if (snap && snap.totalSeconds > 0) {
+      const elapsedSec = Math.max(0, snap.totalSeconds - snap.remainingSeconds);
+      elapsedMin = elapsedSec > 10
+        ? Math.max(1, Math.round(elapsedSec / 60))
+        : Math.max(1, Math.round(snap.totalSeconds / 60));
+    } else {
+      const customMins = parseInt(document.getElementById('pomo-exam-custom-mins')?.value, 10) || defaultMins;
+      const isCustom = document.querySelector('#pomo-exam-tabs .pomo-mode-btn.active')?.dataset?.examPreset === 'custom';
+      const baseMins = isCustom ? customMins : defaultMins;
+      const baseTotal = Math.max(baseMins * 60, lastExamMaxSec || baseMins * 60);
+      const clockEl = document.getElementById('pomo-clock-display');
+      const remSec = parseClockToSec(clockEl?.textContent || '');
+      elapsedMin = baseMins;
+      if (remSec !== null && remSec < baseTotal) {
+        elapsedMin = Math.max(1, Math.round((baseTotal - remSec) / 60));
+      }
     }
 
     const nameInp = document.getElementById('pomo-exam-name');
-    const examName = (nameInp?.value || '').trim();
+    const examName = (nameInp?.value || '').trim() || activeRef?.displayName || '';
 
     document.getElementById('bridge-exam-subject').value = sub;
     document.getElementById('bridge-exam-duration').value = elapsedMin;
     document.getElementById('bridge-exam-name').value = examName;
+
+    const refBadge = document.getElementById('bridge-mastery-ref-badge');
+    if (refBadge) {
+      if (activeRef && activeRef.nodeId) {
+        const found = window.StudyOSMastery?.findNode?.(activeRef.nodeId, activeRef.subjectId);
+        const nodeName = found?.node?.name || activeRef.displayName || 'Đề thi';
+        refBadge.textContent = `📘 Lưu thẳng về: ${activeRef.setName ? activeRef.setName + ' › ' : ''}${nodeName}`;
+        refBadge.classList.remove('hidden');
+      } else {
+        refBadge.textContent = '';
+        refBadge.classList.add('hidden');
+      }
+    }
+
     document.getElementById('modal-exam-submit-bridge').classList.remove('hidden');
   }
 
@@ -3522,6 +3546,8 @@
       }
     };
 
+    window.openGradeModalForMasteryExamNode = openGradeModalForExamNode;
+
     topicListEl?.addEventListener('click', async (e) => {
       const errBadge = e.target.closest('.mastery-err-badge');
       if (errBadge && errBadge.dataset.errTip) {
@@ -3631,17 +3657,7 @@
         if (typeof window.startExamTimerForMasteryNode === 'function') {
           window.startExamTimerForMasteryNode(curSub.id, nid);
         } else {
-          const eCtx = M ? M.resolveExamContext(curSub.id, nid) : null;
-          if (typeof window.switchTab === 'function') window.switchTab('pomodoro');
-          setTimeout(() => {
-            document.getElementById('pomo-appmode-exam')?.click();
-            if (eCtx?.examSubject) {
-              document.querySelector(`#pomo-exam-tabs [data-exam-preset="${eCtx.examSubject}"]`)?.click();
-            }
-            const nameInp = document.getElementById('pomo-exam-name');
-            if (nameInp && eCtx?.displayName) nameInp.value = eCtx.displayName;
-          }, 40);
-          showToast('Đã mở Thi thử — hoàn thiện lưu 1 chạm về Bộ đề ở Phase 3!');
+          showToast('Trình bấm giờ Thi thật chưa sẵn sàng, hãy thử lại.');
         }
         return;
       }
@@ -4165,18 +4181,77 @@
     const launchExamFromBridge = (asPending) => {
       const subject = document.getElementById('bridge-exam-subject').value;
       const duration = Math.max(1, parseInt(document.getElementById('bridge-exam-duration').value, 10) || SUBJECTS[subject].defaultTime);
-      const name = document.getElementById('bridge-exam-name').value.trim() || `Đề thi thử ${SUBJECTS[subject].name} (${formatDateVN(formatDateISO(new Date()))})`;
+      const activeRef = typeof window.getActiveExamMasteryRef === 'function' ? window.getActiveExamMasteryRef() : null;
+      const name = document.getElementById('bridge-exam-name').value.trim()
+        || activeRef?.displayName
+        || `Đề thi thử ${SUBJECTS[subject].name} (${formatDateVN(formatDateISO(new Date()))})`;
+
+      if (typeof window.completeExamTimerOnSubmit === 'function') {
+        window.completeExamTimerOnSubmit();
+      }
+
       closeBridge();
       window.switchTab('exams');
+
       if (typeof openExamModal === 'function') {
-        openExamModal(null, { subject, name, duration });
-        renderExamTopicSuggestions();
-        if (asPending) {
-          const cb = document.getElementById('exam-is-pending');
-          if (cb) {
-            cb.checked = true;
-            if (typeof syncExamPendingUI === 'function') syncExamPendingUI();
+        if (activeRef && activeRef.nodeId) {
+          const M = window.StudyOSMastery;
+          let ctx = M && typeof M.resolveExamContext === 'function'
+            ? M.resolveExamContext(activeRef.subjectId, activeRef.nodeId)
+            : null;
+          let categoryId = activeRef.categoryId || ctx?.categoryId || '';
+          if (M && typeof M.ensureExamCategoryForNode === 'function' && (!categoryId || (ctx?.setNode && ctx.setNode.nodeKind === 'exam_set' && !ctx.setNode.examCategoryId))) {
+            const cat = M.ensureExamCategoryForNode(activeRef.subjectId, ctx?.setNode?.id || activeRef.nodeId, { skipSave: true });
+            if (cat?.id) categoryId = cat.id;
+            ctx = M.resolveExamContext(activeRef.subjectId, activeRef.nodeId);
           }
+          const masteryRef = {
+            subjectId: activeRef.subjectId,
+            nodeId: activeRef.nodeId,
+            setNodeId: activeRef.setNodeId || ctx?.setNode?.id || ''
+          };
+
+          if (ctx?.linkedExam) {
+            openExamModal(ctx.linkedExam, {
+              autoGrade: !asPending,
+              duration,
+              pending: asPending,
+              masteryRef
+            });
+            const durEl = document.getElementById('exam-duration');
+            if (durEl && duration > 0) durEl.value = String(duration);
+            const nameEl = document.getElementById('exam-name');
+            if (nameEl && name) nameEl.value = name;
+            const subEl = document.getElementById('exam-subject');
+            if (subEl && subject && subEl.value !== subject) {
+              subEl.value = subject;
+              subEl.dispatchEvent(new Event('change'));
+            }
+            if (categoryId) {
+              const catSel = document.getElementById('exam-category');
+              if (catSel && (state.examCategories || []).some(c => c.id === categoryId)) {
+                catSel.value = categoryId;
+              }
+            }
+          } else {
+            openExamModal(null, {
+              subject,
+              name,
+              duration,
+              categoryId,
+              pending: asPending,
+              masteryRef
+            });
+          }
+        } else {
+          openExamModal(null, { subject, name, duration, pending: asPending });
+        }
+
+        renderExamTopicSuggestions();
+        const cb = document.getElementById('exam-is-pending');
+        if (cb) {
+          cb.checked = Boolean(asPending);
+          if (typeof syncExamPendingUI === 'function') syncExamPendingUI();
         }
       }
     };

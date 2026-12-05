@@ -1501,3 +1501,220 @@
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
+
+/* ===================== PHASE 3 (EXAM SETS): POMODORO EXAM BRIDGE & TREE UI ===================== */
+#modal-exam,
+#modal-exam-submit-bridge {
+  z-index: 220;
+}
+
+.pomo-exam-link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(138, 180, 248, 0.14);
+  border: 1px solid rgba(138, 180, 248, 0.42);
+  color: #cfe0fc;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.pomo-exam-link-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.pomo-exam-link-clear {
+  background: none;
+  border: none;
+  color: #93c5fd;
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 3px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+.pomo-exam-link-clear:hover {
+  color: #f28b82;
+  background: rgba(242, 139, 130, 0.16);
+}
+
+.pt-node-kind-ico {
+  margin-right: 5px;
+  font-size: 12px;
+}
+
+.pt-exam-set-pill {
+  background: rgba(138, 180, 248, 0.14);
+  color: #8ab4f8;
+  border: 1px solid rgba(138, 180, 248, 0.32);
+}
+
+.pt-exam-score-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+}
+.pt-exam-score-chip.is-todo {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-dim);
+  font-weight: 500;
+}
+.pt-exam-score-chip.is-pending {
+  background: rgba(253, 214, 99, 0.16);
+  color: #fdd663;
+}
+.pt-exam-score-chip.lvl-1 {
+  background: rgba(242, 139, 130, 0.18);
+  color: #f28b82;
+}
+.pt-exam-score-chip.lvl-2 {
+  background: rgba(253, 214, 99, 0.16);
+  color: #fdd663;
+}
+.pt-exam-score-chip.lvl-3 {
+  background: rgba(129, 201, 149, 0.18);
+  color: #81c995;
+}
+
+.pt-exam-timer-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1px solid rgba(129, 201, 149, 0.32);
+  background: rgba(129, 201, 149, 0.12);
+  color: #81c995;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, color 0.15s;
+}
+.pt-exam-timer-btn:hover {
+  background: #81c995;
+  border-color: #81c995;
+  color: #111216;
+}
+
+.pt-exam-detail-card {
+  background: rgba(138, 180, 248, 0.06);
+  border: 1px solid rgba(138, 180, 248, 0.25);
+  border-radius: 12px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pt-exam-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #cfe0fc;
+}
+.pt-exam-detail-status {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.pt-exam-detail-status.is-pending {
+  color: #fdd663;
+}
+.pt-exam-detail-status.lvl-1 {
+  color: #f28b82;
+}
+.pt-exam-detail-status.lvl-2 {
+  color: #fdd663;
+}
+.pt-exam-detail-status.lvl-3 {
+  color: #81c995;
+}
+.pt-exam-detail-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pt-exam-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pt-exam-action-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: center;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.pt-exam-action-btn.is-timer {
+  border: 1px solid rgba(129, 201, 149, 0.42);
+  background: rgba(129, 201, 149, 0.14);
+  color: #81c995;
+}
+.pt-exam-action-btn.is-timer:hover {
+  background: #81c995;
+  color: #111216;
+}
+.pt-exam-action-btn.is-grade {
+  border: 1px solid rgba(138, 180, 248, 0.42);
+  background: rgba(138, 180, 248, 0.14);
+  color: #8ab4f8;
+}
+.pt-exam-action-btn.is-grade:hover {
+  background: #8ab4f8;
+  color: #111216;
+}
+.pt-exam-action-btn.is-focus {
+  border: 1px solid rgba(159, 133, 247, 0.42);
+  background: rgba(159, 133, 247, 0.14);
+  color: var(--accent-hover);
+}
+.pt-exam-action-btn.is-focus:hover,
+.pt-exam-action-btn.is-focus.active {
+  background: var(--accent);
+  color: #111216;
+}
+
+.bridge-mastery-ref-badge {
+  padding: 7px 11px;
+  border-radius: 9px;
+  background: rgba(138, 180, 248, 0.12);
+  border: 1px solid rgba(138, 180, 248, 0.36);
+  color: #cfe0fc;
+  font-size: 12.5px;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+@media (max-width: 960px) {
+  .pomo-exam-link-pill {
+    max-width: 100%;
+    font-size: 11px;
+  }
+  .pt-exam-detail-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .pt-exam-action-btn.is-focus {
+    grid-column: 1 / -1;
+  }
+}
+

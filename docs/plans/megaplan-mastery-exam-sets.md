@@ -8,7 +8,7 @@ Tài liệu tổng hợp kế hoạch nâng cấp **StudyOS 2027** (`baobaby0612
 
 - [x] **Phase 1**: Engine lõi Bộ đề, Nhận diện thông minh & Đồng bộ 2 chiều ([`mastery-store.js`](../../mastery-store.js), [`app.js`](../../app.js)) → [exam-phase-1-store-sync.md](./exam-phase-1-store-sync.md)
 - [x] **Phase 2**: Giao diện Chuyên đề + Bộ đề, Lưới nhanh `01..40` & Chuyển đổi 1 chạm ([`mastery.js`](../../mastery.js), [`mastery.css`](../../mastery.css), [`mobile.css`](../../mobile.css)) → [exam-phase-2-mastery-ui-grid.md](./exam-phase-2-mastery-ui-grid.md)
-- [ ] **Phase 3**: Nút `⏱ Thi thật` 1 chạm & Đồng bộ bảng Tasks bên Focus & Thi thử ([`pomodoro.js`](../../pomodoro.js), [`pomodoro.css`](../../pomodoro.css), [`mastery.js`](../../mastery.js)) → [exam-phase-3-pomodoro-exam-bridge.md](./exam-phase-3-pomodoro-exam-bridge.md)
+- [x] **Phase 3**: Nút `⏱ Thi thật` 1 chạm & Đồng bộ bảng Tasks bên Focus & Thi thử ([`pomodoro.js`](../../pomodoro.js), [`pomodoro.css`](../../pomodoro.css), [`mastery.js`](../../mastery.js)) → [exam-phase-3-pomodoro-exam-bridge.md](./exam-phase-3-pomodoro-exam-bridge.md)
 - [ ] **Phase 4**: Nhập nhanh nhiều tầng & AI Tách mục lục nhận diện Sách lai ([`mastery-store.js`](../../mastery-store.js), [`mastery.js`](../../mastery.js), [`automation.js`](../../automation.js), CSS) → [exam-phase-4-import-ai-hybrid.md](./exam-phase-4-import-ai-hybrid.md)
 - [ ] **Phase 5**: Kiểm tra tổng toàn diện toàn bộ tính năng, rà soát hồi quy & sửa lỗi phát sinh (Desktop + Mobile `360px` + JSON/Firestore) → [exam-phase-5-full-qa-bugfix.md](./exam-phase-5-full-qa-bugfix.md)
 

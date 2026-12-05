@@ -106,6 +106,7 @@
     examAlert5: true,
     examAlert15Fired: false,
     examAlert5Fired: false,
+    examMasteryRef: null,
     totalSeconds: 60 * 60,
     remainingSeconds: 60 * 60,
     running: false,
@@ -419,11 +420,26 @@
     return false;
   }
 
-  function selectMasteryFocus(subjectId, nodeId, opts) {
+  async function selectMasteryFocus(subjectId, nodeId, opts) {
     const M = window.StudyOSMastery;
     const found = M ? M.findNode(nodeId, subjectId) : null;
     if (!found) return false;
-    flushUnsavedSeconds();
+    if (pomoRuntime.appMode === 'exam') {
+      if (hasTimerProgress()) {
+        const ok = await askConfirm({
+          title: 'Chuyển sang chế độ Focus bình thường?',
+          message: 'Đang có phiên Thi thật chạy dở. Chuyển sang Focus sẽ lưu thời gian đã làm và chọn mục này để Focus.',
+          confirmText: 'Chuyển sang Focus'
+        });
+        if (!ok) return false;
+      }
+      stopPomoInterval();
+      pomoRuntime.examMasteryRef = null;
+      pomoRuntime.appMode = 'normal';
+      resetPomoToMode('focus');
+    } else {
+      flushUnsavedSeconds();
+    }
     const p = ensurePomoState();
     p.activeFocus = { source: 'mastery', subjectId: found.subject.id, nodeId: found.node.id };
     M.markNodeFocused(found.subject.id, found.node.id, { skipSave: true, source: 'pomo-ui' });
@@ -529,7 +545,17 @@
     if (!p.dailyLogs[iso]) p.dailyLogs[iso] = { seconds: 0, sessions: 0 };
     p.dailyLogs[iso].seconds += secToAdd;
 
-    if (p.activeFocus) {
+    if (pomoRuntime.appMode === 'exam') {
+      const ref = pomoRuntime.examMasteryRef;
+      if (ref && ref.nodeId && window.StudyOSMastery) {
+        window.StudyOSMastery.creditSeconds(
+          ref.subjectId,
+          ref.nodeId,
+          secToAdd,
+          { skipSave: true, source: 'timer' }
+        );
+      }
+    } else if (p.activeFocus) {
       if (p.activeFocus.source === 'mastery') {
         if (window.StudyOSMastery) {
           window.StudyOSMastery.creditSeconds(
@@ -624,7 +650,8 @@
 
   function savePomoSession() {
     try {
-      if (!hasTimerProgress()) {
+      const hasLinkedExamSession = pomoRuntime.appMode === 'exam' && Boolean(pomoRuntime.examMasteryRef?.nodeId);
+      if (!hasTimerProgress() && !hasLinkedExamSession) {
         localStorage.removeItem(POMO_SESSION_KEY);
         return;
       }
@@ -638,6 +665,7 @@
         examAlert5: pomoRuntime.examAlert5,
         examAlert15Fired: pomoRuntime.examAlert15Fired,
         examAlert5Fired: pomoRuntime.examAlert5Fired,
+        examMasteryRef: pomoRuntime.examMasteryRef ? { ...pomoRuntime.examMasteryRef } : null,
         totalSeconds: pomoRuntime.totalSeconds,
         remainingSeconds: liveRemainingSeconds(),
         savedAt: Date.now()
@@ -665,6 +693,20 @@
       if (typeof s.examAlert5 === 'boolean') pomoRuntime.examAlert5 = s.examAlert5;
       pomoRuntime.examAlert15Fired = !!s.examAlert15Fired;
       pomoRuntime.examAlert5Fired = !!s.examAlert5Fired;
+      if (pomoRuntime.appMode === 'exam' && s.examMasteryRef && typeof s.examMasteryRef === 'object' && s.examMasteryRef.nodeId) {
+        const M = window.StudyOSMastery;
+        const found = M ? M.findNode(s.examMasteryRef.nodeId, s.examMasteryRef.subjectId) : null;
+        if (found) {
+          pomoRuntime.examMasteryRef = {
+            ...s.examMasteryRef,
+            subjectId: found.subject.id
+          };
+        } else {
+          pomoRuntime.examMasteryRef = null;
+        }
+      } else {
+        pomoRuntime.examMasteryRef = null;
+      }
       pomoRuntime.totalSeconds = s.totalSeconds;
       pomoRuntime.remainingSeconds = s.remainingSeconds;
       pomoRuntime.running = false;
@@ -784,6 +826,23 @@
 
     document.getElementById('pomo-exam-custom-wrap')?.classList.toggle('hidden', !(isExam && pomoRuntime.examSubject === 'custom'));
 
+    const linkPill = document.getElementById('pomo-exam-link-pill');
+    const linkText = document.getElementById('pomo-exam-link-text');
+    if (linkPill && linkText) {
+      const ref = isExam ? pomoRuntime.examMasteryRef : null;
+      if (ref && ref.nodeId) {
+        const f = window.StudyOSMastery?.findNode?.(ref.nodeId, ref.subjectId);
+        const nodeTitle = f?.node?.name || ref.displayName || 'Đề thi';
+        const label = ref.setName ? `📘 Bộ đề: ${ref.setName} › ${nodeTitle}` : `📘 Đề: ${nodeTitle}`;
+        linkText.textContent = label;
+        linkText.title = label;
+        linkPill.classList.remove('hidden');
+      } else {
+        linkText.textContent = '';
+        linkPill.classList.add('hidden');
+      }
+    }
+
     const focusCountEl = document.getElementById('pomo-focus-count');
     const breakCountEl = document.getElementById('pomo-break-count');
     if (focusCountEl) focusCountEl.textContent = p.focusCount;
@@ -820,9 +879,11 @@
     if (sessionDot) sessionDot.classList.toggle('exam-dot', isExam);
     if (sessionText) {
       if (isExam) {
-        const presetName = getCurrentExamPreset().name;
+        const linkedSubName = pomoRuntime.examMasteryRef?.examSubject
+          ? (EXAM_PRESETS.find(x => x.key === pomoRuntime.examMasteryRef.examSubject)?.name || getCurrentExamPreset().name)
+          : getCurrentExamPreset().name;
         const customTitle = pomoRuntime.examName.trim();
-        const examLabel = customTitle ? `Thi thật · ${customTitle}` : `Thi thật · ${presetName}`;
+        const examLabel = customTitle ? `Thi thật · ${customTitle}` : `Thi thật · ${linkedSubName}`;
         sessionText.textContent = examLabel;
         sessionText.title = examLabel;
       } else if (pomoRuntime.mode === 'break') {
@@ -857,6 +918,9 @@
     }
 
     stopPomoInterval();
+    if (targetAppMode !== 'exam') {
+      pomoRuntime.examMasteryRef = null;
+    }
     pomoRuntime.appMode = targetAppMode;
 
     if (targetAppMode === 'exam') {
@@ -1020,20 +1084,138 @@
       ? Math.max(1, Math.round(elapsedSec / 60))
       : Math.round(pomoRuntime.totalSeconds / 60);
 
-    const subForModal = pomoRuntime.examSubject === 'custom' ? 'toan' : pomoRuntime.examSubject;
-    const examTitle = pomoRuntime.examName.trim();
+    const ref = pomoRuntime.examMasteryRef;
+    const subForModal = ref?.examSubject || (pomoRuntime.examSubject === 'custom' ? 'toan' : pomoRuntime.examSubject);
+    const examTitle = pomoRuntime.examName.trim() || ref?.displayName || '';
+
+    let existingExam = null;
+    const preset = {
+      subject: subForModal,
+      name: examTitle,
+      duration: elapsedMins
+    };
+    if (ref && ref.nodeId) {
+      const ctx = window.StudyOSMastery?.resolveExamContext?.(ref.subjectId, ref.nodeId);
+      existingExam = ctx?.linkedExam || null;
+      preset.categoryId = ref.categoryId || ctx?.categoryId || '';
+      preset.masteryRef = {
+        subjectId: ref.subjectId,
+        nodeId: ref.nodeId,
+        setNodeId: ref.setNodeId || ctx?.setNode?.id || ''
+      };
+    }
 
     resetExamTimer();
     renderPomoTasksPanel();
 
     if (typeof openExamModal === 'function') {
-      openExamModal(null, {
-        subject: subForModal,
-        name: examTitle,
-        duration: elapsedMins
-      });
+      if (existingExam) {
+        openExamModal(existingExam, { autoGrade: true, duration: elapsedMins, masteryRef: preset.masteryRef });
+        const durEl = document.getElementById('exam-duration');
+        if (durEl && elapsedMins > 0) durEl.value = String(elapsedMins);
+      } else {
+        openExamModal(null, preset);
+      }
     }
   }
+
+  async function startExamTimerForMasteryNode(subjectId, nodeId) {
+    const M = window.StudyOSMastery;
+    const ctx = M && typeof M.resolveExamContext === 'function'
+      ? M.resolveExamContext(subjectId, nodeId)
+      : null;
+    if (!ctx) return false;
+
+    if (hasTimerProgress()) {
+      const ok = await askConfirm({
+        title: 'Bắt đầu bấm giờ đề thi này?',
+        message: 'Đồng hồ hiện tại đang có phiên chạy dở. Chuyển sang đề mới sẽ lưu thời gian đã tập trung và đặt lại đồng hồ.',
+        confirmText: 'Bắt đầu thi đề này'
+      });
+      if (!ok) return false;
+    }
+
+    const ensuredCat = M.ensureExamCategoryForNode(ctx.subject.id, ctx.setNode ? ctx.setNode.id : ctx.node.id, { skipSave: true });
+    const categoryId = (ensuredCat && ensuredCat.id) || ctx.categoryId || '';
+
+    stopPomoInterval();
+
+    const matchingPreset = EXAM_PRESETS.find(pr => pr.key === ctx.examSubject);
+    const targetMins = Math.max(1, Math.min(360, Number(ctx.duration) || (matchingPreset ? matchingPreset.minutes : 50)));
+
+    pomoRuntime.appMode = 'exam';
+    pomoRuntime.panelOpen = false;
+    document.getElementById('btn-pomo-toggle-tasks')?.classList.remove('active');
+
+    pomoRuntime.examMasteryRef = {
+      subjectId: ctx.subject.id,
+      nodeId: ctx.node.id,
+      setNodeId: ctx.setNode ? ctx.setNode.id : '',
+      categoryId,
+      examSubject: ctx.examSubject,
+      displayName: ctx.displayName || ctx.node.name || '',
+      setName: ctx.setNode ? ctx.setNode.name : ''
+    };
+
+    if (matchingPreset && targetMins === matchingPreset.minutes) {
+      pomoRuntime.examSubject = matchingPreset.key;
+    } else {
+      pomoRuntime.examSubject = 'custom';
+      pomoRuntime.examCustomMins = targetMins;
+      const minsInp = document.getElementById('pomo-exam-custom-mins');
+      if (minsInp) minsInp.value = String(targetMins);
+    }
+
+    pomoRuntime.examName = ctx.displayName || ctx.node.name || '';
+    const nameInp = document.getElementById('pomo-exam-name');
+    if (nameInp) nameInp.value = pomoRuntime.examName;
+
+    pomoRuntime.totalSeconds = targetMins * 60;
+    pomoRuntime.remainingSeconds = targetMins * 60;
+    pomoRuntime.examAlert15Fired = false;
+    pomoRuntime.examAlert5Fired = false;
+
+    M.markNodeFocused(ctx.subject.id, ctx.node.id, { skipSave: true, source: 'pomo-ui' });
+    saveState();
+
+    pomoRuntime.activeSource = ctx.subject.id;
+    (ctx.ancestors || []).forEach(a => pomoRuntime.expandedMasteryIds.add(a.id));
+
+    if (typeof window.switchTab === 'function') window.switchTab('pomodoro');
+    updatePomoTimerUI();
+    renderPomoTasksPanel();
+
+    if (!pomoRuntime.running) {
+      await togglePomoTimer();
+    }
+    showToast(`Đang bấm giờ Thi thật: ${pomoRuntime.examName}`);
+    return true;
+  }
+
+  window.startExamTimerForMasteryNode = startExamTimerForMasteryNode;
+  window.getActiveExamMasteryRef = () => (pomoRuntime.examMasteryRef ? { ...pomoRuntime.examMasteryRef } : null);
+  window.clearActiveExamMasteryRef = () => {
+    flushUnsavedSeconds();
+    pomoRuntime.examMasteryRef = null;
+    updatePomoTimerUI();
+    savePomoSession();
+  };
+  window.getExamTimerSnapshot = () => ({
+    appMode: pomoRuntime.appMode,
+    examSubject: pomoRuntime.examSubject,
+    examCustomMins: pomoRuntime.examCustomMins,
+    examName: pomoRuntime.examName,
+    totalSeconds: pomoRuntime.totalSeconds,
+    remainingSeconds: liveRemainingSeconds(),
+    examMasteryRef: pomoRuntime.examMasteryRef ? { ...pomoRuntime.examMasteryRef } : null
+  });
+  window.completeExamTimerOnSubmit = () => {
+    stopPomoInterval();
+    const elapsedSec = Math.max(0, pomoRuntime.totalSeconds - pomoRuntime.remainingSeconds);
+    if (elapsedSec >= 60) recordCompletedFocusSession(false);
+    resetExamTimer();
+    renderPomoTasksPanel();
+  };
 
   // ================= CUSTOM WALLPAPER RENDER =================
   async function applySavedWallpaper() {
@@ -2268,6 +2450,10 @@
 
             <!-- EXAM META BAR -->
             <div class="pomo-exam-meta-bar hidden" id="pomo-exam-meta-bar">
+              <div class="pomo-exam-link-pill hidden" id="pomo-exam-link-pill">
+                <span class="pomo-exam-link-text" id="pomo-exam-link-text"></span>
+                <button type="button" class="pomo-exam-link-clear" id="btn-pomo-clear-exam-ref" title="Gỡ liên kết bộ đề">✕</button>
+              </div>
               <input type="text" id="pomo-exam-name" class="pomo-exam-name-input" placeholder="Nhập tên đề đang làm (tùy chọn)..." />
               <div class="pomo-exam-custom-wrap hidden" id="pomo-exam-custom-wrap">
                 <input type="number" id="pomo-exam-custom-mins" class="pomo-exam-custom-input" min="1" max="360" value="60" />
@@ -2467,6 +2653,21 @@
     bindPomoPanelBodyEvents(p, curSub);
   }
 
+  function buildPomoExamScoreChipHtml(node, M) {
+    const linked = M ? M.getLinkedExam(node) : null;
+    if (!linked) {
+      return `<span class="pt-exam-score-chip is-todo" title="Chưa làm">—</span>`;
+    }
+    if (linked.pending) {
+      return `<span class="pt-exam-score-chip is-pending" title="Đang chờ chấm">⏳</span>`;
+    }
+    const lvl = M && typeof M.suggestLevelFromScore === 'function'
+      ? M.suggestLevelFromScore(linked.totalScore, linked.maxScore, linked.subject)
+      : 2;
+    const scoreTxt = Number(linked.totalScore).toFixed(2).replace(/\.?0+$/, '');
+    return `<span class="pt-exam-score-chip lvl-${lvl}" title="${scoreTxt}/${linked.maxScore} điểm">${scoreTxt}đ</span>`;
+  }
+
   function renderPomoTreeBranch(node, depth, curSub, searchQ, p) {
     const M = window.StudyOSMastery;
     if (!M) return '';
@@ -2474,38 +2675,74 @@
 
     const m = M.getNodeMetrics(node, depth);
     const subs = Array.isArray(node.subtopics) ? node.subtopics : [];
-    const hasChildren = subs.length > 0;
+    const isExam = node.nodeKind === 'exam';
+    const isExamSet = node.nodeKind === 'exam_set';
+    const hasChildren = !isExam && subs.length > 0;
     const isExpanded = searchQ ? hasChildren : pomoRuntime.expandedMasteryIds.has(node.id);
     const isClosed = m.derivedStatus === 'done' || m.derivedStatus === 'canceled';
     const isFocusing = p.activeFocus?.source === 'mastery' && p.activeFocus?.nodeId === node.id;
     const lvlIdx = m.derivedLevel || 0;
     const shortLvl = MASTERY_LEVEL_SHORT[lvlIdx] || 'Chưa ôn';
-    const canAddChild = depth < M.MAX_DEPTH;
-    const nextDepthLabel = (M.DEPTH_LABELS[depth] || 'mục con').toLowerCase();
+    const canAddChild = !isExam && depth < M.MAX_DEPTH;
+    const nextDepthLabel = isExamSet ? 'đề thi' : (M.DEPTH_LABELS[depth] || 'mục con').toLowerCase();
 
-    const toggleHtml = (hasChildren || canAddChild)
+    const toggleHtml = (!isExam && (hasChildren || canAddChild))
       ? `<button type="button" class="pt-tree-toggle ${hasChildren ? 'has-children' : 'no-children'}" data-pm-toggle="${escapeHtml(node.id)}" title="${isExpanded ? 'Thu gọn' : 'Mở rộng'}">${isExpanded ? '▾' : '▸'}</button>`
       : `<span class="pt-tree-toggle-spacer"></span>`;
 
+    const kindIcoHtml = isExam
+      ? `<span class="pt-node-kind-ico" aria-hidden="true">📝</span>`
+      : (isExamSet ? `<span class="pt-node-kind-ico" aria-hidden="true">🗂</span>` : '');
+
+    let subMetaHtml = '';
+    if (isExam) {
+      subMetaHtml = `
+        <div class="pt-task-submeta">
+          ${buildPomoExamScoreChipHtml(node, M)}
+          ${node.dueDate ? `<span class="pt-sub-pill">📅 ${escapeHtml(node.dueDate.slice(5))}</span>` : ''}
+        </div>
+      `;
+    } else if (isExamSet) {
+      subMetaHtml = `
+        <div class="pt-task-submeta">
+          <span class="pt-sub-pill pt-exam-set-pill">${m.examDoneCount}/${m.examCount} đề</span>
+          ${m.topicLeafCount > 0 ? `<span class="pt-sub-pill">${m.doneLeafCount}/${m.activeLeafCount}</span>` : ''}
+          ${m.examAvgScore !== null ? `<span class="pt-sub-pill">TB ${m.examAvgScore}đ</span>` : ''}
+          ${node.dueDate ? `<span class="pt-sub-pill">📅 ${escapeHtml(node.dueDate.slice(5))}</span>` : ''}
+        </div>
+      `;
+    } else {
+      subMetaHtml = `
+        <div class="pt-task-submeta">
+          <span class="pt-mlvl-tag lvl-${lvlIdx}">${shortLvl}</span>
+          ${hasChildren ? `<span class="pt-sub-pill">${m.doneLeafCount}/${m.activeLeafCount}</span>` : ''}
+          ${node.dueDate ? `<span class="pt-sub-pill">📅 ${escapeHtml(node.dueDate.slice(5))}</span>` : ''}
+        </div>
+      `;
+    }
+
+    const rowActionsHtml = isExam
+      ? `
+        <button type="button" class="pt-exam-timer-btn" data-pm-exam-timer="${escapeHtml(node.id)}" title="Bấm giờ Thi thật đề này">⏱</button>
+        <button type="button" class="pt-quick-focus-btn ${isFocusing ? 'active' : ''}" data-pm-focus="${escapeHtml(node.id)}" title="Focus chữa đề">▶</button>
+      `
+      : `<button type="button" class="pt-quick-focus-btn ${isFocusing ? 'active' : ''}" data-pm-focus="${escapeHtml(node.id)}" title="Focus mục này ngay">▶</button>`;
+
     const rowHtml = `
-      <div class="pt-task-row pt-tree-row depth-${depth} ${isClosed ? 'is-closed' : ''} ${isFocusing ? 'is-focusing' : ''}" data-pm-open="${escapeHtml(node.id)}">
+      <div class="pt-task-row pt-tree-row depth-${depth} ${isClosed ? 'is-closed' : ''} ${isFocusing ? 'is-focusing' : ''} ${isExam ? 'is-exam-row' : ''}" data-pm-open="${escapeHtml(node.id)}">
         ${toggleHtml}
         <span class="status-dot ${m.derivedStatus}" data-pm-status="${escapeHtml(node.id)}" title="Đổi trạng thái (${STATUS_LABELS[m.derivedStatus] || m.derivedStatus})">${STATUS_SYMBOL[m.derivedStatus] || ''}</span>
         <div class="pt-task-main">
-          <div class="pt-task-name">${escapeHtml(node.name)}</div>
-          <div class="pt-task-submeta">
-            <span class="pt-mlvl-tag lvl-${lvlIdx}">${shortLvl}</span>
-            ${hasChildren ? `<span class="pt-sub-pill">${m.doneLeafCount}/${m.activeLeafCount}</span>` : ''}
-            ${node.dueDate ? `<span class="pt-sub-pill">📅 ${escapeHtml(node.dueDate.slice(5))}</span>` : ''}
-          </div>
+          <div class="pt-task-name">${kindIcoHtml}${escapeHtml(node.name)}</div>
+          ${subMetaHtml}
         </div>
         ${m.totalSeconds > 0 ? `<span class="pt-task-time">${formatDurationShort(m.totalSeconds)}</span>` : ''}
-        <button type="button" class="pt-quick-focus-btn ${isFocusing ? 'active' : ''}" data-pm-focus="${escapeHtml(node.id)}" title="Focus mục này ngay">▶</button>
+        ${rowActionsHtml}
       </div>
     `;
 
     let childrenHtml = '';
-    if (isExpanded) {
+    if (isExpanded && !isExam) {
       childrenHtml = subs.map(c => renderPomoTreeBranch(c, depth + 1, curSub, searchQ, p)).join('');
       if (canAddChild && !searchQ) {
         if (pomoRuntime.inlineAddParentId === node.id) {
@@ -2611,6 +2848,8 @@
     const depth = pathInfo.depth;
     const m = M.getNodeMetrics(node, depth);
     const hasChildren = m.hasChildren;
+    const isExam = node.nodeKind === 'exam';
+    const isExamSet = node.nodeKind === 'exam_set';
     const isFocusing = p.activeFocus?.source === 'mastery' && p.activeFocus?.nodeId === node.id;
     const prObj = POMO_PRIORITIES.find(x => x.key === (node.priority || 'none')) || POMO_PRIORITIES[0];
     const lvlObj = M.MASTERY_LEVELS[m.derivedLevel] || M.MASTERY_LEVELS[0];
@@ -2628,32 +2867,81 @@
       </div>
     `;
 
+    let examDetailBoxHtml = '';
+    if (isExam) {
+      const eCtx = typeof M.resolveExamContext === 'function' ? M.resolveExamContext(curSub.id, node.id) : null;
+      const linkedExam = eCtx?.linkedExam || M.getLinkedExam(node);
+      const duration = eCtx?.duration || 50;
+      let statusLineHtml = '';
+      let partsLineHtml = '';
+
+      if (!linkedExam) {
+        statusLineHtml = `<div class="pt-exam-detail-status is-todo">Chưa làm · Thời gian: ${duration} phút</div>`;
+      } else if (linkedExam.pending) {
+        const estText = (linkedExam.estimatedScore !== null && linkedExam.estimatedScore !== undefined)
+          ? ` · Ước lượng ${Number(linkedExam.estimatedScore).toFixed(2)}đ`
+          : '';
+        statusLineHtml = `<div class="pt-exam-detail-status is-pending">⏳ Chờ chấm · ${formatDateVN(linkedExam.date)} · ${linkedExam.duration || duration}p${estText}</div>`;
+      } else {
+        const lvl = M.suggestLevelFromScore(linkedExam.totalScore, linkedExam.maxScore, linkedExam.subject);
+        statusLineHtml = `<div class="pt-exam-detail-status lvl-${lvl}"><strong>${Number(linkedExam.totalScore).toFixed(2)} / ${linkedExam.maxScore}đ</strong> · ${formatDateVN(linkedExam.date)} · ${linkedExam.duration || duration}p</div>`;
+        if (linkedExam.subject === 'hsg' && Array.isArray(linkedExam.scoring?.questions)) {
+          partsLineHtml = `<div class="pt-exam-detail-parts">${linkedExam.scoring.questions.map(q => `<span class="pt-sub-pill">C${q.num}: ${q.score}/${q.max}</span>`).join('')}</div>`;
+        } else if (linkedExam.scoring?.parts) {
+          const ps = linkedExam.scoring.parts;
+          partsLineHtml = `<div class="pt-exam-detail-parts"><span class="pt-sub-pill">PI: ${ps.p1?.score ?? 0}</span><span class="pt-sub-pill">PII: ${ps.p2?.score ?? 0}</span><span class="pt-sub-pill">PIII: ${ps.p3?.score ?? 0}</span></div>`;
+        }
+      }
+
+      examDetailBoxHtml = `
+        <div class="pt-exam-detail-card">
+          <div class="pt-exam-detail-head">
+            <span>📝 Kết quả &amp; Liên kết Luyện đề</span>
+            ${eCtx?.setNode ? `<span class="pt-sub-pill">${escapeHtml(eCtx.setNode.name)}</span>` : ''}
+          </div>
+          ${statusLineHtml}
+          ${partsLineHtml}
+          <div class="pt-exam-detail-actions">
+            <button type="button" class="pt-exam-action-btn is-timer" id="pt-m-btn-exam-timer">⏱ Thi thật</button>
+            <button type="button" class="pt-exam-action-btn is-grade" id="pt-m-btn-exam-grade">${linkedExam && !linkedExam.pending ? '✎ Sửa điểm' : '✎ Nhập điểm'}</button>
+            <button type="button" class="pt-exam-action-btn is-focus ${isFocusing ? 'active' : ''}" id="pt-m-btn-focus-this">${isFocusing ? '● Đang Focus' : '▶ Focus chữa đề'}</button>
+          </div>
+        </div>
+      `;
+    }
+
     const timeSummary = hasChildren
       ? `${formatDurationShort(m.totalSeconds)} tổng · ${formatDurationShort(m.directSeconds)} trực tiếp + ${formatDurationShort(m.childrenSeconds)} từ ${m.leafCount} mục con`
       : `${formatDurationShort(m.totalSeconds)} đã học cho mục này`;
 
     const normalizedLink = (node.link || '').trim() ? normalizeUrl(node.link.trim()) : '';
     const children = Array.isArray(node.subtopics) ? node.subtopics : [];
-    const canAddChild = depth < M.MAX_DEPTH;
-    const nextDepthLabel = M.DEPTH_LABELS[depth] || 'Mục con';
+    const canAddChild = !isExam && depth < M.MAX_DEPTH;
+    const nextDepthLabel = isExamSet ? 'Đề thi' : (M.DEPTH_LABELS[depth] || 'Mục con');
 
     const renderChildRow = (child) => {
       const cm = M.getNodeMetrics(child, depth + 1);
       const cClosed = cm.derivedStatus === 'done' || cm.derivedStatus === 'canceled';
       const cFocusing = p.activeFocus?.source === 'mastery' && p.activeFocus?.nodeId === child.id;
       const cLvl = cm.derivedLevel || 0;
+      const cIsExam = child.nodeKind === 'exam';
+      const cIsSet = child.nodeKind === 'exam_set';
+      const cIco = cIsExam ? `<span class="pt-node-kind-ico">📝</span>` : (cIsSet ? `<span class="pt-node-kind-ico">🗂</span>` : '');
+      const cSubMeta = cIsExam
+        ? `<div class="pt-task-submeta">${buildPomoExamScoreChipHtml(child, M)}</div>`
+        : (cIsSet
+            ? `<div class="pt-task-submeta"><span class="pt-sub-pill pt-exam-set-pill">${cm.examDoneCount}/${cm.examCount} đề</span></div>`
+            : `<div class="pt-task-submeta"><span class="pt-mlvl-tag lvl-${cLvl}">${MASTERY_LEVEL_SHORT[cLvl] || 'Chưa ôn'}</span>${cm.hasChildren ? `<span class="pt-sub-pill">${cm.doneLeafCount}/${cm.activeLeafCount}</span>` : ''}</div>`);
       return `
-        <div class="pt-task-row pt-tree-row ${cClosed ? 'is-closed' : ''} ${cFocusing ? 'is-focusing' : ''}" data-pm-open="${escapeHtml(child.id)}">
+        <div class="pt-task-row pt-tree-row ${cClosed ? 'is-closed' : ''} ${cFocusing ? 'is-focusing' : ''} ${cIsExam ? 'is-exam-row' : ''}" data-pm-open="${escapeHtml(child.id)}">
           <span class="status-dot ${cm.derivedStatus}" data-pm-status="${escapeHtml(child.id)}" title="Đổi trạng thái">${STATUS_SYMBOL[cm.derivedStatus] || ''}</span>
           <div class="pt-task-main">
-            <div class="pt-task-name">${escapeHtml(child.name)}</div>
-            <div class="pt-task-submeta">
-              <span class="pt-mlvl-tag lvl-${cLvl}">${MASTERY_LEVEL_SHORT[cLvl] || 'Chưa ôn'}</span>
-              ${cm.hasChildren ? `<span class="pt-sub-pill">${cm.doneLeafCount}/${cm.activeLeafCount}</span>` : ''}
-            </div>
+            <div class="pt-task-name">${cIco}${escapeHtml(child.name)}</div>
+            ${cSubMeta}
           </div>
           ${cm.totalSeconds > 0 ? `<span class="pt-task-time">${formatDurationShort(cm.totalSeconds)}</span>` : ''}
-          <button type="button" class="pt-quick-focus-btn ${cFocusing ? 'active' : ''}" data-pm-focus="${escapeHtml(child.id)}" title="Focus mục này ngay">▶</button>
+          ${cIsExam ? `<button type="button" class="pt-exam-timer-btn" data-pm-exam-timer="${escapeHtml(child.id)}" title="Bấm giờ Thi thật đề này">⏱</button>` : ''}
+          <button type="button" class="pt-quick-focus-btn ${cFocusing ? 'active' : ''}" data-pm-focus="${escapeHtml(child.id)}" title="${cIsExam ? 'Focus chữa đề' : 'Focus mục này ngay'}">▶</button>
         </div>`;
     };
 
@@ -2664,11 +2952,15 @@
         <button type="button" class="btn-icon danger-icon" id="pt-m-detail-delete" title="Xóa mục này">🗑</button>
       </div>
 
+      ${examDetailBoxHtml}
+
       <div class="pt-detail-card">
         <input type="text" class="pt-detail-title-input" id="pt-m-detail-title" value="${escapeHtml(node.name)}" />
-        <button type="button" class="pt-focus-btn ${isFocusing ? 'active' : ''}" id="pt-m-btn-focus-this">
-          ${isFocusing ? '● Đang Focus mục này' : '▶ Focus mục này'}
-        </button>
+        ${isExam ? '' : `
+          <button type="button" class="pt-focus-btn ${isFocusing ? 'active' : ''}" id="pt-m-btn-focus-this">
+            ${isFocusing ? '● Đang Focus mục này' : '▶ Focus mục này'}
+          </button>
+        `}
         <div class="pt-time-breakdown">${timeSummary}</div>
 
         <div class="pt-props-grid">
@@ -3061,6 +3353,13 @@
     document.getElementById('pomo-exam-alert5').addEventListener('change', (e) => {
       pomoRuntime.examAlert5 = e.target.checked;
     });
+    document.getElementById('btn-pomo-clear-exam-ref')?.addEventListener('click', () => {
+      flushUnsavedSeconds();
+      pomoRuntime.examMasteryRef = null;
+      updatePomoTimerUI();
+      savePomoSession();
+      showToast('Đã gỡ liên kết bộ đề.');
+    });
 
     // Bottom dock & quick actions
     document.getElementById('btn-pomo-toggle').addEventListener('click', togglePomoTimer);
@@ -3272,7 +3571,9 @@
         const name = (inp?.value || '').trim();
         const pid = inlineForm.dataset.parentId;
         if (!name || !pid) return;
-        const res = M.addNode(curSub.id, pid, { name }, { source: 'pomo-ui' });
+        const pFound = M.findNode(pid, curSub.id);
+        const childKind = pFound?.node?.nodeKind === 'exam_set' ? 'exam' : 'topic';
+        const res = M.addNode(curSub.id, pid, { name, nodeKind: childKind }, { source: 'pomo-ui' });
         if (res.ok) {
           pomoRuntime.expandedMasteryIds.add(pid);
           renderPomoTasksPanel();
@@ -3297,6 +3598,14 @@
           M.setNodeStatus(curSub.id, nid, newSt, { source: 'pomo-ui' });
           renderPomoTasksPanel();
         });
+      });
+    });
+
+    // Quick 1-tap Exam Timer button on row
+    body.querySelectorAll('[data-pm-exam-timer]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        startExamTimerForMasteryNode(curSub.id, btn.dataset.pmExamTimer);
       });
     });
 
@@ -3352,6 +3661,37 @@
         });
         titleInp.addEventListener('compositionend', (e) => syncTitle(e.target.value));
       }
+
+      document.getElementById('pt-m-btn-exam-timer')?.addEventListener('click', () => {
+        startExamTimerForMasteryNode(curSub.id, node.id);
+      });
+
+      document.getElementById('pt-m-btn-exam-grade')?.addEventListener('click', () => {
+        if (typeof window.openGradeModalForMasteryExamNode === 'function') {
+          window.openGradeModalForMasteryExamNode(curSub.id, node.id);
+          return;
+        }
+        let eCtx = M.resolveExamContext ? M.resolveExamContext(curSub.id, node.id) : null;
+        if (!eCtx) return;
+        if (eCtx.setNode && eCtx.setNode.nodeKind === 'exam_set' && !eCtx.setNode.examCategoryId) {
+          M.ensureExamCategoryForNode(curSub.id, eCtx.setNode.id, { skipSave: true });
+          eCtx = M.resolveExamContext(curSub.id, node.id);
+        }
+        const masteryRef = { subjectId: curSub.id, nodeId: node.id, setNodeId: eCtx.setNode?.id || '' };
+        if (typeof openExamModal === 'function') {
+          if (eCtx.linkedExam) {
+            openExamModal(eCtx.linkedExam, { autoGrade: Boolean(eCtx.linkedExam.pending), masteryRef });
+          } else {
+            openExamModal(null, {
+              subject: eCtx.examSubject,
+              name: eCtx.displayName,
+              duration: eCtx.duration,
+              categoryId: eCtx.categoryId,
+              masteryRef
+            });
+          }
+        }
+      });
 
       document.getElementById('pt-m-btn-focus-this')?.addEventListener('click', () => {
         selectMasteryFocus(curSub.id, node.id);
@@ -3438,7 +3778,8 @@
         const inp = document.getElementById('pt-m-new-child-title');
         const name = (inp?.value || '').trim();
         if (!name) return;
-        const res = M.addNode(curSub.id, node.id, { name }, { source: 'pomo-ui' });
+        const childKind = node.nodeKind === 'exam_set' ? 'exam' : 'topic';
+        const res = M.addNode(curSub.id, node.id, { name, nodeKind: childKind }, { source: 'pomo-ui' });
         if (res.ok) {
           pomoRuntime.expandedMasteryIds.add(node.id);
           renderPomoTasksPanel();
@@ -3717,12 +4058,12 @@
   };
 
   // Focus 1 chạm từ Tab Chuyên đề (cây 4 tầng)
-  window.startFocusForMasteryNode = function (subjectId, nodeId) {
+  window.startFocusForMasteryNode = async function (subjectId, nodeId) {
     const M = window.StudyOSMastery;
     const found = M ? M.findNode(nodeId, subjectId) : null;
     if (!found) return;
-    if (pomoRuntime.appMode === 'exam') {
-      showToast('Đang ở chế độ Thi thật — hãy chuyển về Học bình thường trước.');
+    if (pomoRuntime.appMode === 'exam' && hasTimerProgress()) {
+      showToast('Đang có phiên Thi thật chạy dở — hãy hoàn thành hoặc dừng phiên thi trước.');
       return;
     }
 
@@ -3733,7 +4074,8 @@
     pomoRuntime.selectedMasteryNodeId = null;
     pomoRuntime.inlineAddParentId = null;
 
-    selectMasteryFocus(found.subject.id, found.node.id, { silentToast: true });
+    const ok = await selectMasteryFocus(found.subject.id, found.node.id, { silentToast: true });
+    if (!ok) return;
 
     if (typeof switchTab === 'function') switchTab('pomodoro');
     if (!pomoRuntime.running) {
@@ -3763,6 +4105,25 @@
     }
     if (src === 'pomo-ui' || src === 'pomo-migrate') return;
     updatePomoTimerUI();
+    if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
+  });
+
+  window.addEventListener('studyos:exam-saved', (e) => {
+    const savedExam = e.detail?.exam;
+    const ref = pomoRuntime.examMasteryRef;
+    if (ref && savedExam) {
+      const sameNode = savedExam.masteryRef?.nodeId && savedExam.masteryRef.nodeId === ref.nodeId;
+      const nodeLinked = !sameNode && window.StudyOSMastery?.findNode?.(ref.nodeId, ref.subjectId)?.node?.examId === savedExam.id;
+      if (sameNode || nodeLinked) {
+        pomoRuntime.examMasteryRef = null;
+        updatePomoTimerUI();
+        savePomoSession();
+      }
+    }
+    if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
+  });
+
+  window.addEventListener('studyos:exam-deleted', () => {
     if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
   });
 
