@@ -1028,5 +1028,45 @@
     padding-left: 10px;
     margin-left: 4px;
   }
+
+  /* Phase 2 (Exam Sets): Exam Sets, Quick Grid & Batch Modal on 360px */
+  .mastery-filter-groups {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .mastery-set-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .mastery-view-switcher {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .mastery-view-btn {
+    text-align: center;
+    padding: 5px 6px;
+  }
+  .mastery-set-toolbar-actions {
+    width: 100%;
+  }
+  .mastery-set-toolbar-actions > button {
+    flex: 1 1 auto;
+    justify-content: center;
+    text-align: center;
+  }
+  .mastery-exam-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .mastery-grid-selected-card {
+    padding: 9px 10px;
+  }
+  .mastery-cat-chip {
+    max-width: 100%;
+  }
 }
 
