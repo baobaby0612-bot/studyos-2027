@@ -158,9 +158,14 @@
     } else if (!Array.isArray(target.subtopics)) {
       target.subtopics = [];
     } else {
-      target.subtopics = target.subtopics
-        .filter(child => child && typeof child === 'object')
-        .map(child => normalizeNode(child, depth + 1));
+      for (let i = target.subtopics.length - 1; i >= 0; i--) {
+        if (!target.subtopics[i] || typeof target.subtopics[i] !== 'object') {
+          target.subtopics.splice(i, 1);
+        }
+      }
+      for (let i = 0; i < target.subtopics.length; i++) {
+        normalizeNode(target.subtopics[i], depth + 1);
+      }
     }
     return target;
   }
@@ -177,9 +182,14 @@
       if (typeof sub.name !== 'string' || !sub.name.trim()) sub.name = 'Môn học';
       if (!sub.color) sub.color = SUBJECT_COLORS[sIdx % SUBJECT_COLORS.length];
       if (!Array.isArray(sub.topics)) sub.topics = [];
-      sub.topics = sub.topics
-        .filter(t => t && typeof t === 'object')
-        .map(t => normalizeNode(t, 1));
+      for (let i = sub.topics.length - 1; i >= 0; i--) {
+        if (!sub.topics[i] || typeof sub.topics[i] !== 'object') {
+          sub.topics.splice(i, 1);
+        }
+      }
+      for (let i = 0; i < sub.topics.length; i++) {
+        normalizeNode(sub.topics[i], 1);
+      }
     });
     return st.mastery;
   }

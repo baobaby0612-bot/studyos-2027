@@ -7,7 +7,7 @@ Tài liệu tổng hợp kế hoạch nâng cấp **StudyOS 2027** (`baobaby0612
 ## Trạng thái
 
 - [x] **Phase 1**: Engine lõi Cây 4 tầng & Quy tắc đồng bộ 2 chiều (`mastery-store.js`) → [sync-phase-1-mastery-store.md](./sync-phase-1-mastery-store.md)
-- [ ] **Phase 2**: Nâng cấp Tab Chuyên đề 4 tầng, Giờ Focus & Liên kết Luyện đề → [sync-phase-2-mastery-tree-ui.md](./sync-phase-2-mastery-tree-ui.md)
+- [x] **Phase 2**: Nâng cấp Tab Chuyên đề 4 tầng, Giờ Focus & Liên kết Luyện đề → [sync-phase-2-mastery-tree-ui.md](./sync-phase-2-mastery-tree-ui.md)
 - [ ] **Phase 3**: Đồng bộ hoàn toàn 2 chiều bảng Tasks bên Pomodoro Timer → [sync-phase-3-pomodoro-sync.md](./sync-phase-3-pomodoro-sync.md)
 - [ ] **Phase 4**: Nhập nhanh cây 4 tầng (`📋 Dán mục lục thụt lề` + `✨ AI Tách mục lục 4 tầng`) → [sync-phase-4-multilevel-import-ai.md](./sync-phase-4-multilevel-import-ai.md)
 

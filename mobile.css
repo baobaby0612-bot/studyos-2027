@@ -969,4 +969,25 @@
     justify-content: center;
     text-align: center;
   }
+
+  /* Phase 2 (Sync): 4-level Mastery Tree & Unified Node Edit Modal on 360px */
+  #modal-mastery-node-edit .form-row-2 {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .mastery-topic-card,
+  .mastery-node-branch,
+  .mastery-sub-row,
+  .mastery-subtopics-panel {
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  .mastery-search-tools .btn-sm {
+    flex-shrink: 0;
+  }
+  .mastery-subtopics-panel .mastery-sub-add-form input {
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
+  }
 }
