@@ -144,6 +144,8 @@ let draftTaskLinks = [];
 let draftTaskAttachments = [];
 let viewingTaskId = null;
 let activeSchoolSlot = null;
+let activeExamMasteryRef = null;
+let activeExamPresetCategoryId = '';
 
 let trendChartInstances = [];
 let chartReasons = null;
@@ -237,6 +239,66 @@ function getExamCategoryObj(catId) {
 
 // ================= AUTO-INJECT UI (PENDING + EXAM CATEGORIES + MULTI-CHARTS) =================
 function injectDynamicControls() {
+  if (!document.getElementById('exam-sync-phase1-styles')) {
+    const stEl = document.createElement('style');
+    stEl.id = 'exam-sync-phase1-styles';
+    stEl.textContent = `
+      .exam-mastery-link-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        padding: 9px 12px;
+        margin-bottom: 10px;
+        border-radius: 10px;
+        background: rgba(159, 133, 247, 0.14);
+        border: 1px solid rgba(159, 133, 247, 0.42);
+        color: var(--accent-hover, #c4b5fd);
+        font-size: 12.5px;
+        line-height: 1.4;
+      }
+      .exam-mastery-link-banner strong { color: var(--text-main, #eef0f6); }
+      .exam-cat-ref-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-top: 5px;
+      }
+      .exam-cat-ref-row .cat-inline-wrap { margin-top: 0; }
+      .exam-mastery-ref-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        max-width: 190px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        padding: 2px 8px;
+        border-radius: 99px;
+        border: 1px solid rgba(159, 133, 247, 0.42);
+        background: rgba(159, 133, 247, 0.14);
+        color: var(--accent-hover, #c4b5fd);
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: border-color 0.15s, background 0.15s;
+      }
+      .exam-mastery-ref-badge:hover {
+        border-color: var(--accent, #9f85f7);
+        background: rgba(159, 133, 247, 0.24);
+      }
+      .analytics-card-highlight {
+        border-color: var(--accent, #9f85f7) !important;
+        box-shadow: 0 0 0 2px rgba(159, 133, 247, 0.45);
+        transition: box-shadow 0.25s ease, border-color 0.25s ease;
+      }
+    `;
+    document.head.appendChild(stEl);
+  }
+
   // 1. Bảng luyện đề: nút "Chờ chấm" + dropdown lọc Loại đề
   const filterBar = document.getElementById('exam-subject-filters');
   if (filterBar && !document.getElementById('filter-pill-pending')) {
@@ -258,7 +320,17 @@ function injectDynamicControls() {
     examsHeaderRight.insertBefore(sel, addBtn);
   }
 
-  // 2. Modal Thêm / Sửa đề thi: Loại đề + Chờ chấm
+  // 2. Modal Thêm / Sửa đề thi: Banner nguồn sách + Loại đề + Chờ chấm
+  const formExam = document.getElementById('form-exam');
+  if (formExam && !document.getElementById('exam-mastery-link-banner')) {
+    const banner = document.createElement('div');
+    banner.id = 'exam-mastery-link-banner';
+    banner.className = 'exam-mastery-link-banner hidden';
+    const firstGrid = formExam.querySelector('.exam-top-grid');
+    if (firstGrid) formExam.insertBefore(banner, firstGrid);
+    else formExam.insertBefore(banner, formExam.firstChild);
+  }
+
   const topGrid = document.querySelector('#form-exam .exam-top-grid');
   if (topGrid && !document.getElementById('exam-category-group')) {
     const catGroup = document.createElement('div');
@@ -373,6 +445,40 @@ function injectDynamicControls() {
   refreshCategorySelects();
 }
 
+function updateExamMasteryLinkBanner() {
+  let banner = document.getElementById('exam-mastery-link-banner');
+  if (!banner) {
+    const formExam = document.getElementById('form-exam');
+    if (!formExam) return;
+    banner = document.createElement('div');
+    banner.id = 'exam-mastery-link-banner';
+    banner.className = 'exam-mastery-link-banner hidden';
+    const firstGrid = formExam.querySelector('.exam-top-grid');
+    if (firstGrid) formExam.insertBefore(banner, firstGrid);
+    else formExam.insertBefore(banner, formExam.firstChild);
+  }
+  if (!activeExamMasteryRef || !activeExamMasteryRef.nodeId) {
+    banner.classList.add('hidden');
+    banner.innerHTML = '';
+    return;
+  }
+  let detailLabel = '';
+  const M = window.StudyOSMastery;
+  if (M && typeof M.findNode === 'function') {
+    const hit = M.findNode(activeExamMasteryRef.nodeId, activeExamMasteryRef.subjectId);
+    const setHit = activeExamMasteryRef.setNodeId
+      ? M.findNode(activeExamMasteryRef.setNodeId, activeExamMasteryRef.subjectId)
+      : null;
+    if (hit?.node?.name) {
+      detailLabel = setHit?.node?.name && setHit.node.id !== hit.node.id
+        ? `${setHit.node.name} › ${hit.node.name}`
+        : hit.node.name;
+    }
+  }
+  banner.innerHTML = `<span>📘 Đang lưu điểm cho mục trong Bản đồ Chuyên đề${detailLabel ? `: <strong>${escapeHtml(detailLabel)}</strong>` : ''}</span>`;
+  banner.classList.remove('hidden');
+}
+
 function refreshCategorySelects() {
   const cats = state.examCategories || [];
 
@@ -402,6 +508,7 @@ function refreshCategorySelects() {
     analyticsErrCategory = errCatSel.value;
   }
 }
+window.refreshCategorySelects = refreshCategorySelects;
 
 function renderManageExamCatsList() {
   const wrap = document.getElementById('exam-cats-manage-list');
@@ -1760,6 +1867,12 @@ function openExamModal(exam = null, preset = null) {
   const isGradingPending = Boolean(preset?.autoGrade);
   refreshCategorySelects();
 
+  activeExamMasteryRef = exam?.masteryRef
+    ? { ...exam.masteryRef }
+    : (preset?.masteryRef ? { ...preset.masteryRef } : null);
+  activeExamPresetCategoryId = (!exam && preset?.categoryId) ? String(preset.categoryId) : '';
+  updateExamMasteryLinkBanner();
+
   document.getElementById('modal-exam-title').textContent = isGradingPending
     ? 'Nhập điểm & Chữa đề thi'
     : (exam ? 'Chi tiết & Chỉnh sửa đề thi' : 'Thêm kết quả đề thi thử');
@@ -2052,6 +2165,17 @@ function renderExamsTable() {
           ${(state.examCategories || []).map(c => `<option value="${c.id}" ${c.id === e.categoryId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
         </select>
       </div>`;
+    let refBadgeHtml = '';
+    if (e.masteryRef?.nodeId) {
+      let badgeLabel = 'Bộ đề';
+      const M = window.StudyOSMastery;
+      if (M && typeof M.findNode === 'function' && e.masteryRef.setNodeId) {
+        const setHit = M.findNode(e.masteryRef.setNodeId, e.masteryRef.subjectId);
+        if (setHit?.node?.name) badgeLabel = setHit.node.name;
+      }
+      refBadgeHtml = `<button type="button" class="exam-mastery-ref-badge" data-jump-mastery="${escapeHtml(e.masteryRef.subjectId || '')}|${escapeHtml(e.masteryRef.nodeId)}" title="Xem đề này trong tab Chuyên đề">📘 ${escapeHtml(badgeLabel)}</button>`;
+    }
+    const catAndRefHtml = `<div class="exam-cat-ref-row">${catHtml}${refBadgeHtml}</div>`;
     const isPending = Boolean(e.pending);
 
     if (isPending) {
@@ -2064,7 +2188,7 @@ function renderExamsTable() {
             <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">
               ${formatDateVN(e.date)} ${e.topics ? `· ${escapeHtml(e.topics)}` : ''}
             </div>
-            ${catHtml}
+            ${catAndRefHtml}
           </td>
           <td><span class="subject-badge ${e.subject}">${sub.name}</span></td>
           <td style="font-family:'JetBrains Mono',monospace;font-size:12.5px;">${e.duration}p</td>
@@ -2116,7 +2240,7 @@ function renderExamsTable() {
           <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">
             ${formatDateVN(e.date)} ${e.topics ? `· ${escapeHtml(e.topics)}` : ''}
           </div>
-          ${catHtml}
+          ${catAndRefHtml}
         </td>
         <td><span class="subject-badge ${e.subject}">${sub.name}</span></td>
         <td style="font-family:'JetBrains Mono',monospace;font-size:12.5px;">${e.duration}p</td>
@@ -2286,7 +2410,7 @@ function renderAnalytics() {
         const avg = (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(2);
         const maxVal = Math.max(...scores).toFixed(2);
         return `
-          <div class="chart-card">
+          <div class="chart-card" data-analytics-cat-id="${escapeHtml(g.cat.id)}">
             <div class="chart-header">
               <div style="display:flex;align-items:center;gap:8px;">
                 <span class="cat-dot" style="background:${g.cat.color};width:10px;height:10px;"></span>
@@ -2488,6 +2612,37 @@ function renderAnalytics() {
   });
 }
 
+window.openAnalyticsForCategory = function (subjectKey, categoryId) {
+  if (subjectKey && SUBJECTS[subjectKey] && subjectKey !== 'other') {
+    analyticsSubject = subjectKey;
+  }
+  analyticsChartMode = 'split';
+  document.querySelectorAll('#analytics-subject-pills .filter-pill').forEach(p => {
+    p.classList.toggle('active', p.dataset.subject === analyticsSubject);
+  });
+  document.querySelectorAll('#analytics-mode-switch .analytics-mode-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.chartMode === 'split');
+  });
+  if (typeof window.switchTab === 'function') window.switchTab('analytics');
+  else switchTab('analytics');
+
+  if (categoryId) {
+    setTimeout(() => {
+      const escapedId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+        ? CSS.escape(categoryId)
+        : String(categoryId).replace(/"/g, '\\"');
+      const card = document.querySelector(`#analytics-trend-grid .chart-card[data-analytics-cat-id="${escapedId}"]`);
+      if (card) {
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        card.classList.remove('analytics-card-highlight');
+        void card.offsetWidth;
+        card.classList.add('analytics-card-highlight');
+        setTimeout(() => card.classList.remove('analytics-card-highlight'), 1550);
+      }
+    }, 60);
+  }
+};
+
 // ================= DEMO DATA =================
 async function loadDemoData() {
   const ok = await askConfirm({
@@ -2564,11 +2719,21 @@ function bindEvents() {
   document.querySelectorAll('[data-close-modal]').forEach(btn => {
     btn.addEventListener('click', () => {
       document.getElementById(btn.dataset.closeModal).classList.add('hidden');
+      if (btn.dataset.closeModal === 'modal-exam') {
+        activeExamMasteryRef = null;
+        activeExamPresetCategoryId = '';
+      }
     });
   });
   document.querySelectorAll('.modal-backdrop:not(.confirm-backdrop)').forEach(bg => {
     bg.addEventListener('click', (e) => {
-      if (e.target === bg) bg.classList.add('hidden');
+      if (e.target === bg) {
+        bg.classList.add('hidden');
+        if (bg.id === 'modal-exam') {
+          activeExamMasteryRef = null;
+          activeExamPresetCategoryId = '';
+        }
+      }
     });
   });
 
@@ -2613,6 +2778,7 @@ function bindEvents() {
     state.examCategories = state.examCategories.filter(c => c.id !== catId);
     const fallbackId = state.examCategories[0]?.id || '';
     state.exams.forEach(ex => { if (ex.categoryId === catId) ex.categoryId = fallbackId; });
+    window.StudyOSMastery?.clearCategoryReferences?.(catId, { skipSave: true, source: 'exam-cat-del' });
     saveState();
     refreshCategorySelects();
     renderManageExamCatsList();
@@ -3063,6 +3229,20 @@ function bindEvents() {
       }
       return;
     }
+
+    const jumpBtn = e.target.closest('[data-jump-mastery]');
+    if (jumpBtn) {
+      const [subId, nodeId] = (jumpBtn.dataset.jumpMastery || '').split('|');
+      if (typeof window.jumpToMasteryNode === 'function') {
+        window.jumpToMasteryNode(subId, nodeId);
+      } else if (typeof window.switchTab === 'function') {
+        window.switchTab('mastery');
+      } else {
+        switchTab('mastery');
+      }
+      return;
+    }
+
     const gradeBtn = e.target.closest('[data-grade-exam]');
     if (gradeBtn) {
       const ex = state.exams.find(x => x.id === gradeBtn.dataset.gradeExam);
@@ -3080,6 +3260,7 @@ function bindEvents() {
     const delBtn = e.target.closest('[data-del-exam]');
     if (delBtn) {
       const ex = state.exams.find(x => x.id === delBtn.dataset.delExam);
+      const deletedExam = ex ? { ...ex } : null;
       const ok = await askConfirm({
         title: 'Xóa kết quả đề thi?',
         message: `Bạn có chắc chắn muốn xóa đề "${ex?.name || ''}" không?`,
@@ -3090,6 +3271,11 @@ function bindEvents() {
       state.exams = state.exams.filter(x => x.id !== delBtn.dataset.delExam);
       saveState();
       renderExamsTable();
+      renderMistakes();
+      renderAnalytics();
+      if (deletedExam) {
+        window.dispatchEvent(new CustomEvent('studyos:exam-deleted', { detail: { exam: deletedExam } }));
+      }
       showToast('Đã xóa đề thi.');
     }
   });
@@ -3101,7 +3287,7 @@ function bindEvents() {
     document.getElementById('exam-duration').value = SUBJECTS[sub].defaultTime;
     document.getElementById('exam-default-time-hint').textContent = `(mặc định ${SUBJECTS[sub].defaultTime}p)`;
     const catSel = document.getElementById('exam-category');
-    if (catSel && !document.getElementById('exam-id').value) {
+    if (catSel && !document.getElementById('exam-id').value && !activeExamMasteryRef && !activeExamPresetCategoryId) {
       catSel.value = getDefaultCategoryIdForSubject(sub);
     }
     draftScoring = createEmptyScoring(sub);
@@ -3250,6 +3436,8 @@ function bindEvents() {
 
     const estRaw = (document.getElementById('exam-est-score')?.value || '').trim();
     const existingExam = id ? state.exams.find(x => x.id === id) : null;
+    const prevTotalScore = existingExam ? existingExam.totalScore : undefined;
+    const prevPending = existingExam ? Boolean(existingExam.pending) : undefined;
     const estimatedScore = isPending
       ? (estRaw !== '' && !Number.isNaN(Number(estRaw)) ? round2(Number(estRaw)) : null)
       : (existingExam?.estimatedScore ?? null);
@@ -3281,6 +3469,16 @@ function bindEvents() {
       createdAt: existingExam?.createdAt || Date.now()
     };
 
+    if (existingExam?.hsgInboxId) {
+      payload.hsgInboxId = existingExam.hsgInboxId;
+    }
+    const refToKeep = existingExam?.masteryRef
+      ? { ...existingExam.masteryRef }
+      : (activeExamMasteryRef ? { ...activeExamMasteryRef } : null);
+    if (refToKeep) {
+      payload.masteryRef = refToKeep;
+    }
+
     if (id) {
       const idx = state.exams.findIndex(x => x.id === id);
       if (idx !== -1) state.exams[idx] = payload;
@@ -3289,11 +3487,15 @@ function bindEvents() {
     }
 
     saveState();
+    activeExamMasteryRef = null;
+    activeExamPresetCategoryId = '';
     document.getElementById('modal-exam').classList.add('hidden');
     renderExamsTable();
     renderMistakes();
     renderAnalytics();
-    window.dispatchEvent(new CustomEvent('studyos:exam-saved', { detail: { exam: payload } }));
+    window.dispatchEvent(new CustomEvent('studyos:exam-saved', {
+      detail: { exam: payload, prevTotalScore, prevPending }
+    }));
     showToast(isPending
       ? 'Đã lưu đề ở trạng thái Chờ chấm!'
       : `Đã lưu kết quả: ${payload.totalScore}/${payload.maxScore} điểm!`
@@ -3303,6 +3505,8 @@ function bindEvents() {
   document.getElementById('btn-delete-exam').addEventListener('click', async () => {
     const id = document.getElementById('exam-id').value;
     if (!id) return;
+    const ex = state.exams.find(x => x.id === id);
+    const deletedExam = ex ? { ...ex } : null;
     const ok = await askConfirm({
       title: 'Xóa kết quả đề thi?',
       message: 'Đề thi này và toàn bộ chi tiết liên quan sẽ bị xóa vĩnh viễn.',
@@ -3312,9 +3516,15 @@ function bindEvents() {
     if (!ok) return;
     state.exams = state.exams.filter(x => x.id !== id);
     saveState();
+    activeExamMasteryRef = null;
+    activeExamPresetCategoryId = '';
     document.getElementById('modal-exam').classList.add('hidden');
     renderExamsTable();
+    renderMistakes();
     renderAnalytics();
+    if (deletedExam) {
+      window.dispatchEvent(new CustomEvent('studyos:exam-deleted', { detail: { exam: deletedExam } }));
+    }
     showToast('Đã xóa đề thi.');
   });
 

@@ -20,7 +20,25 @@
   ];
   const VALID_STATUS_SET = new Set(TASK_STATUSES.map(s => s.key));
   const VALID_PRIORITY_SET = new Set(['none', 'low', 'medium', 'high']);
+  const VALID_NODE_KINDS = new Set(['topic', 'exam_set', 'exam']);
+  const VALID_VIEW_MODES = new Set(['list', 'grid']);
+  const VALID_EXAM_SUBJECTS = new Set(['hsg', 'toan', 'ly', 'hoa']);
+  const DEFAULT_SUBJECT_TIMES = { hsg: 120, toan: 90, ly: 50, hoa: 50, other: 60 };
   const DEPTH_LABELS = ['Chuyên đề / Sách', 'Chương / Phần', 'Dạng / Bài học', 'Mục nhỏ'];
+
+  const TOPIC_GUARD_RE = /^(?:chuyên\s*đề|vấn\s*đề|chương|bài\s*(?:giảng|học|tập)|dạng|lý\s*thuyết|phương\s*pháp|chủ\s*đề|mục\s*lục|tuần|buổi|phần\s*lý\s*thuyết|tổng\s*hợp\s*kiến\s*thức)(?=$|[\s:.,;\-–—/()0-9])/i;
+  const HYBRID_BOOK_TITLE_RE = /(?:sách\s*tư\s*duy\s*giải\s*đề|tư\s*duy\s*giải\s*đề|bí\s*quyết\s*giải\s*đề|hướng\s*dẫn\s*giải\s*đề|chữa\s*đề|phương\s*pháp\s*giải\s*đề)/i;
+  const PART_WITH_EXAM_NUM_RE = /^phần\b.*\bđề\s*(?:số\s*)?\d+\b/i;
+  const EXAM_LEAF_RE_1 = /^(?:phần\s+[^:–—-]+[:–—-]\s*)?đề\s*(?:số|thi(?:\s*thử)?|luyện(?:\s*tập)?|minh\s*họa|tổng\s*ôn|kiểm\s*tra|ôn\s*tập|giữa\s*k[ìỳ]|cuối\s*k[ìỳ]|hsg|sở|trường|tham\s*khảo|chuẩn|phát\s*triển|thực\s*chiến|tự\s*luyện)?\s*(?:#|số\s*)?\d+\b/i;
+  const EXAM_LEAF_RE_2 = /^(?:test|mock(?:\s*exam)?|exam)\s*#?\s*\d+\b/i;
+  const EXAM_LEAF_RE_3 = /^đề\s+(?:thi\s*thử|minh\s*họa|giữa\s*k[ìỳ]|cuối\s*k[ìỳ]|sở|trường|tham\s*khảo)(?=$|[\s:.,;\-–—/()])/i;
+  const EXAM_SET_NAME_RE = /(?:^bộ\s*\d*\s*đề|(?:^|\s)\d+\s*đề(?=$|[\s:.,;\-–—/()])|thực\s*chiến\s*luyện\s*đề|tuyển\s*tập\s*đề|kho\s*đề|ngân\s*hàng\s*đề|sách\s*luyện\s*đề|bộ\s*đề\s*(?:cuối\s*k[ìỳ]|giữa\s*k[ìỳ]|minh\s*họa|tổng\s*ôn|thi\s*thử))/i;
+
+  const lastSyncedExamSnapshot = new Map();
+
+  function round2(n) {
+    return Math.round((Number(n) || 0) * 100) / 100;
+  }
 
   function safeUid() {
     if (typeof uid === 'function') return uid();
@@ -40,6 +58,40 @@
     } else if (root && typeof root.saveState === 'function') {
       root.saveState();
     }
+  }
+
+  function callRefreshCategorySelects() {
+    if (typeof refreshCategorySelects === 'function') {
+      refreshCategorySelects();
+    } else if (root && typeof root.refreshCategorySelects === 'function') {
+      root.refreshCategorySelects();
+    }
+  }
+
+  function getSubjectDefaultDuration(subKey) {
+    if (typeof SUBJECTS !== 'undefined' && SUBJECTS && SUBJECTS[subKey] && SUBJECTS[subKey].defaultTime) {
+      return SUBJECTS[subKey].defaultTime;
+    }
+    if (root && root.SUBJECTS && root.SUBJECTS[subKey] && root.SUBJECTS[subKey].defaultTime) {
+      return root.SUBJECTS[subKey].defaultTime;
+    }
+    return DEFAULT_SUBJECT_TIMES[subKey] || 50;
+  }
+
+  function getDefaultCategoryForExamSubject(subKey, categories) {
+    const cats = Array.isArray(categories) ? categories : (getGlobalState()?.examCategories || []);
+    if (typeof getDefaultCategoryIdForSubject === 'function') {
+      return getDefaultCategoryIdForSubject(subKey, cats);
+    }
+    if (root && typeof root.getDefaultCategoryIdForSubject === 'function') {
+      return root.getDefaultCategoryIdForSubject(subKey, cats);
+    }
+    if (subKey === 'hsg') {
+      const hsgCat = cats.find(c => c && c.id === 'cat_hsg');
+      if (hsgCat) return hsgCat.id;
+    }
+    const tsCat = cats.find(c => c && c.id === 'cat_truong_so');
+    return tsCat ? tsCat.id : (cats[0]?.id || '');
   }
 
   function clampLevel(val) {
@@ -153,6 +205,13 @@
     target.link = typeof target.link === 'string' ? target.link : '';
     target.directSeconds = Math.max(0, Number(target.directSeconds) || 0);
 
+    target.nodeKind = VALID_NODE_KINDS.has(target.nodeKind) ? target.nodeKind : 'topic';
+    target.examCategoryId = typeof target.examCategoryId === 'string' ? target.examCategoryId : '';
+    target.examId = typeof target.examId === 'string' ? target.examId : '';
+    target.examDuration = Math.max(0, Math.round(Number(target.examDuration) || 0));
+    target.examSubject = typeof target.examSubject === 'string' ? target.examSubject : '';
+    target.viewMode = VALID_VIEW_MODES.has(target.viewMode) ? target.viewMode : 'list';
+
     if (depth >= MAX_DEPTH) {
       target.subtopics = [];
     } else if (!Array.isArray(target.subtopics)) {
@@ -167,6 +226,15 @@
         normalizeNode(target.subtopics[i], depth + 1);
       }
     }
+
+    if (target.subtopics.length > 0 && target.nodeKind === 'exam') {
+      const hasExamDescendant = target.subtopics.some(c => c && (c.nodeKind === 'exam' || c.nodeKind === 'exam_set'));
+      target.nodeKind = hasExamDescendant ? 'exam_set' : 'topic';
+    }
+    if (depth >= MAX_DEPTH && target.nodeKind === 'exam_set') {
+      target.nodeKind = target.examId ? 'exam' : 'topic';
+    }
+
     return target;
   }
 
@@ -175,6 +243,12 @@
     if (!st) return [];
     if (!Array.isArray(st.mastery) || !st.mastery.length) {
       st.mastery = getDefaultMasteryData();
+    }
+    const examsById = new Map();
+    if (Array.isArray(st.exams)) {
+      st.exams.forEach(ex => {
+        if (ex && ex.id) examsById.set(ex.id, ex);
+      });
     }
     st.mastery.forEach((sub, sIdx) => {
       if (!sub || typeof sub !== 'object') return;
@@ -190,8 +264,63 @@
       for (let i = 0; i < sub.topics.length; i++) {
         normalizeNode(sub.topics[i], 1);
       }
+      walkSubject(sub, (n) => {
+        if (n.examId && !lastSyncedExamSnapshot.has(n.id)) {
+          const ex = examsById.get(n.examId);
+          if (ex) {
+            lastSyncedExamSnapshot.set(n.id, {
+              examId: ex.id,
+              pending: Boolean(ex.pending),
+              totalScore: ex.totalScore
+            });
+          }
+        }
+      });
     });
     return st.mastery;
+  }
+
+  function classifyNodeKind(name, opts) {
+    const o = opts || {};
+    const hasChildren = Boolean(o.hasChildren);
+    const childKinds = Array.isArray(o.childKinds) ? o.childKinds : [];
+    const parentKind = typeof o.parentKind === 'string' ? o.parentKind : 'topic';
+
+    const raw = String(name || '').normalize('NFC').trim();
+    if (!raw) return 'topic';
+    const lower = raw.toLowerCase().replace(/\s+/g, ' ');
+
+    const isPartWithExamNumber = PART_WITH_EXAM_NUM_RE.test(lower);
+    const isTopicGuarded = TOPIC_GUARD_RE.test(lower) && !isPartWithExamNumber;
+    const isHybridTitle = HYBRID_BOOK_TITLE_RE.test(lower);
+
+    if (!hasChildren) {
+      if (isTopicGuarded || isHybridTitle) return 'topic';
+      if (EXAM_LEAF_RE_1.test(lower) || EXAM_LEAF_RE_2.test(lower) || EXAM_LEAF_RE_3.test(lower)) {
+        return 'exam';
+      }
+      if (parentKind === 'exam_set') {
+        return 'exam';
+      }
+      return 'topic';
+    }
+
+    if (childKinds.length >= 2) {
+      const examChildren = childKinds.filter(k => k === 'exam').length;
+      if (examChildren >= 2 && (examChildren / childKinds.length) >= 0.6) {
+        return 'exam_set';
+      }
+    }
+
+    const topicChildren = childKinds.filter(k => k === 'topic').length;
+    const examChildren = childKinds.filter(k => k === 'exam').length;
+    const topicDominates = childKinds.length > 0 && topicChildren > examChildren;
+
+    if (!isTopicGuarded && !isHybridTitle && !topicDominates && EXAM_SET_NAME_RE.test(lower)) {
+      return 'exam_set';
+    }
+
+    return 'topic';
   }
 
   function getSubjects() {
@@ -330,6 +459,22 @@
     return leaves;
   }
 
+  function getLinkedExam(node) {
+    if (!node || typeof node !== 'object') return null;
+    const st = getGlobalState();
+    const exams = Array.isArray(st?.exams) ? st.exams : [];
+    if (!exams.length) return null;
+    if (node.examId) {
+      const byId = exams.find(ex => ex && ex.id === node.examId);
+      if (byId) return byId;
+    }
+    if (node.id) {
+      const byRef = exams.find(ex => ex && ex.masteryRef && ex.masteryRef.nodeId === node.id);
+      if (byRef) return byRef;
+    }
+    return null;
+  }
+
   function getNodeMetrics(node, depth = 1) {
     if (!node || typeof node !== 'object') {
       return {
@@ -348,7 +493,15 @@
         derivedStatus: 'todo',
         directSeconds: 0,
         childrenSeconds: 0,
-        totalSeconds: 0
+        totalSeconds: 0,
+        examCount: 0,
+        examDoneCount: 0,
+        examPendingCount: 0,
+        examScoreSum: 0,
+        examAvgScore: null,
+        examBestScore: null,
+        topicLeafCount: 0,
+        isHybrid: false
       };
     }
 
@@ -359,6 +512,41 @@
       const lvl = clampLevel(node.level);
       const st = normalizeStatus(node.status, lvl);
       const w = MASTERY_LEVELS[lvl] ? MASTERY_LEVELS[lvl].weight : 0;
+      const isExam = node.nodeKind === 'exam';
+      if (isExam) {
+        const linked = getLinkedExam(node);
+        const rawScore = linked ? linked.totalScore : null;
+        const isGraded = Boolean(linked && !linked.pending && rawScore !== null && rawScore !== undefined && Number.isFinite(Number(rawScore)));
+        const isPending = Boolean(linked && linked.pending);
+        const scoreNum = isGraded ? round2(Number(rawScore)) : 0;
+        return {
+          hasChildren: false,
+          depth,
+          leafCount: 1,
+          activeLeafCount: st === 'canceled' ? 0 : 1,
+          doneLeafCount: st === 'done' ? 1 : 0,
+          strongLeafCount: lvl === 3 ? 1 : 0,
+          weakLeafCount: lvl === 1 ? 1 : 0,
+          untouchedLeafCount: lvl === 0 ? 1 : 0,
+          leafWeightSum: w,
+          weight: w,
+          pct: Math.round(w * 100),
+          derivedLevel: lvl,
+          derivedStatus: st,
+          directSeconds,
+          childrenSeconds: 0,
+          totalSeconds: directSeconds,
+          examCount: 1,
+          examDoneCount: isGraded ? 1 : 0,
+          examPendingCount: isPending ? 1 : 0,
+          examScoreSum: scoreNum,
+          examAvgScore: isGraded ? scoreNum : null,
+          examBestScore: isGraded ? scoreNum : null,
+          topicLeafCount: 0,
+          isHybrid: false
+        };
+      }
+      const isTopicLeaf = node.nodeKind !== 'exam_set';
       return {
         hasChildren: false,
         depth,
@@ -375,7 +563,15 @@
         derivedStatus: st,
         directSeconds,
         childrenSeconds: 0,
-        totalSeconds: directSeconds
+        totalSeconds: directSeconds,
+        examCount: 0,
+        examDoneCount: 0,
+        examPendingCount: 0,
+        examScoreSum: 0,
+        examAvgScore: null,
+        examBestScore: null,
+        topicLeafCount: isTopicLeaf ? 1 : 0,
+        isHybrid: false
       };
     }
 
@@ -388,6 +584,12 @@
     let untouchedLeafCount = 0;
     let leafWeightSum = 0;
     let childrenSeconds = 0;
+    let examCount = 0;
+    let examDoneCount = 0;
+    let examPendingCount = 0;
+    let examScoreSum = 0;
+    let examBestScore = null;
+    let topicLeafCount = 0;
 
     for (let i = 0; i < childMetrics.length; i++) {
       const cm = childMetrics[i];
@@ -399,6 +601,14 @@
       untouchedLeafCount += cm.untouchedLeafCount;
       leafWeightSum += cm.leafWeightSum;
       childrenSeconds += cm.totalSeconds;
+      examCount += cm.examCount;
+      examDoneCount += cm.examDoneCount;
+      examPendingCount += cm.examPendingCount;
+      examScoreSum += cm.examScoreSum;
+      topicLeafCount += cm.topicLeafCount;
+      if (cm.examBestScore !== null && (examBestScore === null || cm.examBestScore > examBestScore)) {
+        examBestScore = cm.examBestScore;
+      }
     }
 
     const weight = leafCount > 0 ? leafWeightSum / leafCount : 0;
@@ -424,6 +634,9 @@
       derivedStatus = 'backlog';
     }
 
+    const examAvgScore = examDoneCount > 0 ? round2(examScoreSum / examDoneCount) : null;
+    const isHybrid = topicLeafCount > 0 && examCount > 0;
+
     return {
       hasChildren: true,
       depth,
@@ -440,7 +653,15 @@
       derivedStatus,
       directSeconds,
       childrenSeconds,
-      totalSeconds: directSeconds + childrenSeconds
+      totalSeconds: directSeconds + childrenSeconds,
+      examCount,
+      examDoneCount,
+      examPendingCount,
+      examScoreSum: round2(examScoreSum),
+      examAvgScore,
+      examBestScore,
+      topicLeafCount,
+      isHybrid
     };
   }
 
@@ -454,6 +675,10 @@
     let weakLeafCount = 0;
     let leafWeightSum = 0;
     let totalSeconds = 0;
+    let examCount = 0;
+    let examDoneCount = 0;
+    let examPendingCount = 0;
+    let topicLeafCount = 0;
 
     for (let i = 0; i < topics.length; i++) {
       const m = getNodeMetrics(topics[i], 1);
@@ -465,6 +690,10 @@
       weakLeafCount += m.weakLeafCount;
       leafWeightSum += m.leafWeightSum;
       totalSeconds += m.totalSeconds;
+      examCount += m.examCount;
+      examDoneCount += m.examDoneCount;
+      examPendingCount += m.examPendingCount;
+      topicLeafCount += m.topicLeafCount;
     }
 
     const pct = leafCount > 0 ? Math.round((leafWeightSum / leafCount) * 100) : 0;
@@ -478,7 +707,11 @@
       doneLeafCount,
       weakLeafCount,
       pct,
-      totalSeconds
+      totalSeconds,
+      examCount,
+      examDoneCount,
+      examPendingCount,
+      topicLeafCount
     };
   }
 
@@ -592,6 +825,8 @@
 
     const p = patch || {};
     const node = found.node;
+    const oldNameNorm = normOutlineName(node.name);
+    const st = getGlobalState();
 
     if (typeof p.name === 'string') node.name = p.name;
     if (typeof p.note === 'string') node.note = p.note;
@@ -599,6 +834,25 @@
     if (typeof p.dueDate === 'string') node.dueDate = p.dueDate;
     if (p.priority !== undefined) node.priority = normalizePriority(p.priority);
     if (p.hsgTopicId !== undefined) node.hsgTopicId = p.hsgTopicId;
+
+    if (p.nodeKind !== undefined && VALID_NODE_KINDS.has(p.nodeKind)) {
+      const hasChildren = Array.isArray(node.subtopics) && node.subtopics.length > 0;
+      if (!(p.nodeKind === 'exam' && hasChildren) && !(p.nodeKind === 'exam_set' && found.depth >= MAX_DEPTH)) {
+        node.nodeKind = p.nodeKind;
+      }
+    }
+    if (typeof p.examCategoryId === 'string') node.examCategoryId = p.examCategoryId;
+    if (p.examDuration !== undefined) node.examDuration = Math.max(0, Math.round(Number(p.examDuration) || 0));
+    if (typeof p.examSubject === 'string') node.examSubject = p.examSubject;
+    if (p.viewMode !== undefined && VALID_VIEW_MODES.has(p.viewMode)) node.viewMode = p.viewMode;
+
+    if (typeof p.name === 'string' && p.name.trim() && node.examCategoryId && Array.isArray(st?.examCategories)) {
+      const linkedCat = st.examCategories.find(c => c && c.id === node.examCategoryId && c.masterySetNodeId === node.id);
+      if (linkedCat && normOutlineName(linkedCat.name) === oldNameNorm) {
+        linkedCat.name = p.name.trim();
+        callRefreshCategorySelects();
+      }
+    }
 
     if (p.level !== undefined) {
       applyLevelRules(node, p.level);
@@ -622,9 +876,27 @@
     if (!found) return { ok: false, reason: 'NOT_FOUND' };
 
     const deletedIds = collectSubtreeIds(found.node);
+    const st = getGlobalState();
+
+    if (st && Array.isArray(st.exams)) {
+      st.exams.forEach(ex => {
+        if (ex && ex.masteryRef && (deletedIds.has(ex.masteryRef.nodeId) || deletedIds.has(ex.masteryRef.setNodeId))) {
+          delete ex.masteryRef;
+        }
+      });
+    }
+    if (st && Array.isArray(st.examCategories)) {
+      st.examCategories.forEach(cat => {
+        if (cat && cat.masterySetNodeId && deletedIds.has(cat.masterySetNodeId)) {
+          delete cat.masterySetNodeId;
+          delete cat.masterySubjectId;
+        }
+      });
+    }
+    deletedIds.forEach(id => lastSyncedExamSnapshot.delete(id));
+
     found.siblings.splice(found.index, 1);
 
-    const st = getGlobalState();
     if (
       st &&
       st.pomodoro &&
@@ -1031,6 +1303,578 @@
     };
   }
 
+  function suggestLevelFromScore(totalScore, maxScore, subject) {
+    if (totalScore === null || totalScore === undefined || totalScore === '') return 0;
+    const score = Number(totalScore);
+    if (!Number.isFinite(score)) return 0;
+    const mScore = Number(maxScore);
+
+    if (subject === 'hsg' || (Number.isFinite(mScore) && mScore >= 18)) {
+      if (score < 13) return 1;
+      if (score < 16.5) return 2;
+      return 3;
+    }
+
+    let s10 = score;
+    if (Number.isFinite(mScore) && mScore > 0 && mScore !== 10) {
+      s10 = (score / mScore) * 10;
+    }
+    if (s10 < 7.0) return 1;
+    if (s10 < 8.5) return 2;
+    return 3;
+  }
+
+  function resolveExamSubject(subId, node, ancestors) {
+    if (node && VALID_EXAM_SUBJECTS.has(node.examSubject)) {
+      return node.examSubject;
+    }
+    if (Array.isArray(ancestors)) {
+      for (let i = ancestors.length - 1; i >= 0; i--) {
+        if (ancestors[i] && VALID_EXAM_SUBJECTS.has(ancestors[i].examSubject)) {
+          return ancestors[i].examSubject;
+        }
+      }
+    }
+    if (VALID_EXAM_SUBJECTS.has(subId)) return subId;
+    return 'toan';
+  }
+
+  function resolveExamContext(subId, nodeId) {
+    ensureState();
+    const found = findNode(nodeId, subId);
+    if (!found) return null;
+
+    const node = found.node;
+    const ancestors = found.path.slice(0, -1);
+    const examSubject = resolveExamSubject(found.subject.id, node, ancestors);
+
+    let setNode = null;
+    for (let i = ancestors.length - 1; i >= 0; i--) {
+      if (ancestors[i] && ancestors[i].nodeKind === 'exam_set') {
+        setNode = ancestors[i];
+        break;
+      }
+    }
+    if (!setNode && ancestors.length > 0) {
+      setNode = ancestors[0];
+    }
+
+    let duration = Number(node.examDuration) || 0;
+    if (duration <= 0) {
+      for (let i = ancestors.length - 1; i >= 0; i--) {
+        const d = Number(ancestors[i]?.examDuration) || 0;
+        if (d > 0) {
+          duration = d;
+          break;
+        }
+      }
+    }
+    if (duration <= 0) {
+      duration = getSubjectDefaultDuration(examSubject);
+    }
+
+    const st = getGlobalState();
+    const cats = Array.isArray(st?.examCategories) ? st.examCategories : [];
+    const hasCat = (id) => Boolean(id && cats.some(c => c && c.id === id));
+
+    let categoryId = '';
+    if (hasCat(node.examCategoryId)) {
+      categoryId = node.examCategoryId;
+    } else if (setNode && hasCat(setNode.examCategoryId)) {
+      categoryId = setNode.examCategoryId;
+    } else {
+      for (let i = ancestors.length - 1; i >= 0; i--) {
+        if (hasCat(ancestors[i]?.examCategoryId)) {
+          categoryId = ancestors[i].examCategoryId;
+          break;
+        }
+      }
+    }
+    if (!categoryId) {
+      categoryId = getDefaultCategoryForExamSubject(examSubject, cats);
+    }
+
+    let displayName = node.name || '';
+    if (setNode && setNode.name) {
+      const normSet = normOutlineName(setNode.name);
+      const normNode = normOutlineName(displayName);
+      if (normSet && !normNode.includes(normSet)) {
+        displayName = `${setNode.name} — ${displayName}`;
+      }
+    }
+
+    return {
+      subjectId: found.subject.id,
+      subject: found.subject,
+      node,
+      setNode: setNode || null,
+      ancestors,
+      depth: found.depth,
+      examSubject,
+      duration,
+      categoryId,
+      displayName,
+      linkedExam: getLinkedExam(node)
+    };
+  }
+
+  function ensureExamCategoryForNode(subId, nodeId, opts) {
+    ensureState();
+    const st = getGlobalState();
+    if (!st) return null;
+    if (!Array.isArray(st.examCategories)) st.examCategories = [];
+
+    const found = findNode(nodeId, subId);
+    if (!found) return null;
+
+    const node = found.node;
+    const cats = st.examCategories;
+
+    if (node.examCategoryId) {
+      const existingById = cats.find(c => c && c.id === node.examCategoryId);
+      if (existingById) return existingById;
+    }
+
+    const targetNorm = normOutlineName(node.name);
+    let matched = cats.find(c => c && c.masterySetNodeId === node.id) || null;
+    if (!matched && targetNorm) {
+      matched = cats.find(c => c && normOutlineName(c.name) === targetNorm) || null;
+    }
+
+    if (!matched) {
+      const palette = (typeof CAT_COLORS !== 'undefined' && Array.isArray(CAT_COLORS) && CAT_COLORS.length)
+        ? CAT_COLORS
+        : SUBJECT_COLORS;
+      const color = palette[cats.length % palette.length];
+      matched = {
+        id: 'cat_' + safeUid(),
+        name: String(node.name || 'Bộ đề').trim() || 'Bộ đề',
+        color,
+        masterySetNodeId: node.id,
+        masterySubjectId: found.subject.id
+      };
+      cats.push(matched);
+    } else if (!matched.masterySetNodeId && node.nodeKind === 'exam_set') {
+      matched.masterySetNodeId = node.id;
+      matched.masterySubjectId = found.subject.id;
+    }
+
+    node.examCategoryId = matched.id;
+
+    if (!opts?.skipSave) {
+      callSaveState();
+    }
+    callRefreshCategorySelects();
+    return matched;
+  }
+
+  function syncExamToMasteryNode(exam, opts) {
+    ensureState();
+    if (!exam || typeof exam !== 'object') return { ok: false, reason: 'INVALID_EXAM' };
+
+    let found = null;
+    const ref = exam.masteryRef;
+    if (ref && ref.nodeId) {
+      found = findNode(ref.nodeId, ref.subjectId);
+    }
+    if (!found && exam.id) {
+      const subjects = getSubjects();
+      for (let i = 0; i < subjects.length && !found; i++) {
+        walkSubject(subjects[i], (n, depth, parent, path) => {
+          if (!found && n.examId === exam.id) {
+            found = {
+              subject: subjects[i],
+              node: n,
+              parent,
+              depth,
+              path
+            };
+          }
+        });
+      }
+    }
+    if (!found) return { ok: false, reason: 'NOT_FOUND' };
+
+    const node = found.node;
+    const prevExamId = node.examId || '';
+    const prevStatus = node.status;
+
+    node.examId = exam.id;
+    if (node.nodeKind !== 'exam' && (!Array.isArray(node.subtopics) || node.subtopics.length === 0)) {
+      node.nodeKind = 'exam';
+    }
+
+    if (exam.pending) {
+      node.status = 'in_progress';
+    } else if (exam.totalScore !== null && exam.totalScore !== undefined && Number.isFinite(Number(exam.totalScore))) {
+      node.status = 'done';
+      const suggested = suggestLevelFromScore(exam.totalScore, exam.maxScore, exam.subject);
+
+      const hasPrevMeta = Boolean(
+        opts && (
+          Object.prototype.hasOwnProperty.call(opts, 'prevTotalScore') ||
+          Object.prototype.hasOwnProperty.call(opts, 'prevPending')
+        )
+      );
+      const snap = lastSyncedExamSnapshot.get(node.id);
+
+      let shouldUpdateLevel = false;
+      if (!prevExamId || prevStatus !== 'done' || node.level === 0) {
+        shouldUpdateLevel = true;
+      } else if (hasPrevMeta) {
+        if (opts.prevPending || Number(opts.prevTotalScore) !== Number(exam.totalScore)) {
+          shouldUpdateLevel = true;
+        }
+      } else if (snap) {
+        if (snap.pending || snap.examId !== exam.id || Number(snap.totalScore) !== Number(exam.totalScore)) {
+          shouldUpdateLevel = true;
+        }
+      } else {
+        shouldUpdateLevel = true;
+      }
+
+      if (shouldUpdateLevel) {
+        node.level = suggested;
+      }
+    }
+
+    lastSyncedExamSnapshot.set(node.id, {
+      examId: exam.id,
+      pending: Boolean(exam.pending),
+      totalScore: exam.totalScore
+    });
+
+    commitMutation({
+      action: 'exam-sync',
+      subjectId: found.subject.id,
+      nodeId: node.id,
+      examId: exam.id
+    }, opts);
+
+    return { ok: true, node, subjectId: found.subject.id };
+  }
+
+  function unlinkDeletedExam(exam, opts) {
+    ensureState();
+    if (!exam || typeof exam !== 'object') return { ok: false, reason: 'INVALID_EXAM' };
+
+    let found = null;
+    const ref = exam.masteryRef;
+    if (ref && ref.nodeId) {
+      found = findNode(ref.nodeId, ref.subjectId);
+    }
+    if (!found && exam.id) {
+      const subjects = getSubjects();
+      for (let i = 0; i < subjects.length && !found; i++) {
+        walkSubject(subjects[i], (n, depth, parent, path) => {
+          if (!found && n.examId === exam.id) {
+            found = {
+              subject: subjects[i],
+              node: n,
+              parent,
+              depth,
+              path
+            };
+          }
+        });
+      }
+    }
+    if (!found) return { ok: false, reason: 'NOT_FOUND' };
+
+    const node = found.node;
+    node.examId = '';
+    node.status = 'todo';
+    node.level = 0;
+    lastSyncedExamSnapshot.delete(node.id);
+
+    commitMutation({
+      action: 'exam-unlink',
+      subjectId: found.subject.id,
+      nodeId: node.id
+    }, opts);
+
+    return { ok: true, node, subjectId: found.subject.id };
+  }
+
+  function setNodeKind(subId, nodeId, newKind, opts) {
+    ensureState();
+    if (!VALID_NODE_KINDS.has(newKind)) {
+      return { ok: false, reason: 'INVALID_KIND' };
+    }
+    const found = findNode(nodeId, subId);
+    if (!found) return { ok: false, reason: 'NOT_FOUND' };
+
+    const node = found.node;
+    const subs = Array.isArray(node.subtopics) ? node.subtopics : [];
+    if (newKind === 'exam' && subs.length > 0) {
+      return { ok: false, reason: 'HAS_CHILDREN' };
+    }
+    if (newKind === 'exam_set' && found.depth >= MAX_DEPTH) {
+      return { ok: false, reason: 'MAX_DEPTH' };
+    }
+
+    node.nodeKind = newKind;
+    if (newKind === 'exam_set' && opts?.autoCreateCategory !== false) {
+      ensureExamCategoryForNode(found.subject.id, node.id, { skipSave: true });
+    }
+
+    commitMutation({
+      action: 'kind',
+      subjectId: found.subject.id,
+      nodeId: node.id,
+      nodeKind: newKind
+    }, opts);
+
+    return { ok: true, node };
+  }
+
+  function convertSubtreeToExamSet(subId, nodeId, opts) {
+    ensureState();
+    const found = findNode(nodeId, subId);
+    if (!found) return { ok: false, reason: 'NOT_FOUND' };
+    if (found.depth >= MAX_DEPTH) return { ok: false, reason: 'MAX_DEPTH' };
+
+    const o = opts || {};
+    const node = found.node;
+    const subs = Array.isArray(node.subtopics) ? node.subtopics : [];
+    const candidateLeaves = [];
+    let examCandidates = 0;
+    let topicKept = 0;
+    const branchUpdates = [];
+
+    const isLeafCandidate = (leaf) => {
+      const raw = String(leaf?.name || '').normalize('NFC').trim();
+      const lower = raw.toLowerCase().replace(/\s+/g, ' ');
+      const isPartWithNum = PART_WITH_EXAM_NUM_RE.test(lower);
+      const isGuarded = (TOPIC_GUARD_RE.test(lower) && !isPartWithNum) || HYBRID_BOOK_TITLE_RE.test(lower);
+      if (o.forceAllLeaves) {
+        return !isGuarded;
+      }
+      if (leaf.nodeKind === 'exam') return true;
+      return classifyNodeKind(leaf.name, { hasChildren: false, parentKind: 'topic' }) === 'exam';
+    };
+
+    const inspectBranch = (branchNode, isRootTarget) => {
+      const children = Array.isArray(branchNode.subtopics) ? branchNode.subtopics : [];
+      if (children.length === 0) {
+        if (!isRootTarget) {
+          if (isLeafCandidate(branchNode)) {
+            examCandidates++;
+            candidateLeaves.push(branchNode);
+            return { leafTotal: 1, leafExams: 1 };
+          }
+          topicKept++;
+          return { leafTotal: 1, leafExams: 0 };
+        }
+        return { leafTotal: 0, leafExams: 0 };
+      }
+
+      let branchLeafTotal = 0;
+      let branchLeafExams = 0;
+      for (let i = 0; i < children.length; i++) {
+        const res = inspectBranch(children[i], false);
+        branchLeafTotal += res.leafTotal;
+        branchLeafExams += res.leafExams;
+      }
+
+      if (!isRootTarget) {
+        const ratio = branchLeafTotal > 0 ? branchLeafExams / branchLeafTotal : 0;
+        const shouldBeSet = branchLeafExams >= 2 && ratio >= 0.6;
+        branchUpdates.push({ node: branchNode, kind: shouldBeSet ? 'exam_set' : 'topic' });
+      }
+      return { leafTotal: branchLeafTotal, leafExams: branchLeafExams };
+    };
+
+    inspectBranch(node, true);
+
+    const st = getGlobalState();
+    const cats = Array.isArray(st?.examCategories) ? st.examCategories : [];
+    const targetNorm = normOutlineName(node.name);
+    const hasExistingCat = Boolean(
+      (node.examCategoryId && cats.some(c => c && c.id === node.examCategoryId)) ||
+      cats.some(c => c && (c.masterySetNodeId === node.id || (targetNorm && normOutlineName(c.name) === targetNorm)))
+    );
+    const willCreateCategory = !hasExistingCat;
+
+    if (o.dryRun) {
+      return {
+        ok: true,
+        dryRun: true,
+        targetSetName: node.name,
+        totalChildren: subs.length,
+        examCandidates,
+        topicKept,
+        willCreateCategory
+      };
+    }
+
+    node.nodeKind = 'exam_set';
+    candidateLeaves.forEach(leaf => {
+      leaf.nodeKind = 'exam';
+    });
+    branchUpdates.forEach(({ node: br, kind }) => {
+      br.nodeKind = kind;
+    });
+
+    const cat = ensureExamCategoryForNode(found.subject.id, node.id, { skipSave: true });
+
+    commitMutation({
+      action: 'convert-exam-set',
+      subjectId: found.subject.id,
+      nodeId: node.id,
+      examCandidates,
+      topicKept
+    }, o);
+
+    return {
+      ok: true,
+      dryRun: false,
+      targetSetName: node.name,
+      totalChildren: subs.length,
+      examCandidates,
+      topicKept,
+      willCreateCategory,
+      categoryId: cat?.id || node.examCategoryId || '',
+      setNode: node
+    };
+  }
+
+  function generateBatchExams(subId, parentId, config, opts) {
+    ensureState();
+    const sub = getSubject(subId);
+    if (!sub) return { ok: false, reason: 'SUBJECT_NOT_FOUND' };
+
+    const cfg = config || {};
+    const count = Math.floor(Number(cfg.count));
+    if (!Number.isFinite(count) || count < 1 || count > 200) {
+      return { ok: false, reason: 'INVALID_COUNT' };
+    }
+
+    const prefix = typeof cfg.prefix === 'string' && cfg.prefix.trim() ? cfg.prefix.trim() : 'Đề số';
+    const startNum = (cfg.startNum !== undefined && cfg.startNum !== null && Number.isFinite(Number(cfg.startNum)))
+      ? Math.max(0, Math.floor(Number(cfg.startNum)))
+      : 1;
+    const padDigits = (cfg.padDigits !== undefined && cfg.padDigits !== null && Number.isFinite(Number(cfg.padDigits)))
+      ? Math.max(1, Math.min(4, Math.floor(Number(cfg.padDigits))))
+      : 2;
+    const duration = Math.max(0, Math.round(Number(cfg.duration) || 0));
+    const examSubject = VALID_EXAM_SUBJECTS.has(cfg.examSubject) ? cfg.examSubject : '';
+    const autoCreateCategory = cfg.autoCreateCategory !== false;
+    const requestedCatId = typeof cfg.categoryId === 'string' ? cfg.categoryId : '';
+
+    let setNode = null;
+    let childDepth = 2;
+
+    if (!parentId) {
+      const setName = (typeof cfg.setName === 'string' && cfg.setName.trim())
+        ? cfg.setName.trim()
+        : `${prefix} (${count} đề)`;
+      setNode = normalizeNode({
+        name: setName,
+        nodeKind: 'exam_set',
+        examDuration: duration,
+        examSubject,
+        examCategoryId: requestedCatId,
+        viewMode: VALID_VIEW_MODES.has(cfg.viewMode) ? cfg.viewMode : 'list',
+        subtopics: []
+      }, 1);
+      sub.topics.push(setNode);
+      childDepth = 2;
+    } else {
+      const found = findNode(parentId, sub.id);
+      if (!found || found.subject.id !== sub.id) {
+        return { ok: false, reason: 'PARENT_NOT_FOUND' };
+      }
+      if (found.depth >= MAX_DEPTH) {
+        return { ok: false, reason: 'MAX_DEPTH' };
+      }
+      setNode = found.node;
+      setNode.nodeKind = 'exam_set';
+      if (duration > 0 && !setNode.examDuration) setNode.examDuration = duration;
+      if (examSubject && !setNode.examSubject) setNode.examSubject = examSubject;
+      if (requestedCatId) setNode.examCategoryId = requestedCatId;
+      if (!Array.isArray(setNode.subtopics)) setNode.subtopics = [];
+      childDepth = found.depth + 1;
+    }
+
+    const st = getGlobalState();
+    const cats = Array.isArray(st?.examCategories) ? st.examCategories : [];
+    if (requestedCatId && cats.some(c => c && c.id === requestedCatId)) {
+      setNode.examCategoryId = requestedCatId;
+    } else if (autoCreateCategory) {
+      ensureExamCategoryForNode(sub.id, setNode.id, { skipSave: true });
+    }
+
+    const existingNames = new Set(
+      setNode.subtopics.map(c => normOutlineName(c?.name)).filter(Boolean)
+    );
+    let createdCount = 0;
+    let skippedCount = 0;
+
+    for (let i = 0; i < count; i++) {
+      const num = startNum + i;
+      const numStr = padDigits > 1 ? String(num).padStart(padDigits, '0') : String(num);
+      const name = `${prefix} ${numStr}`;
+      const norm = normOutlineName(name);
+      if (existingNames.has(norm)) {
+        skippedCount++;
+        continue;
+      }
+      existingNames.add(norm);
+      const child = normalizeNode({
+        name,
+        nodeKind: 'exam',
+        examDuration: duration,
+        examSubject,
+        level: 0,
+        status: 'todo',
+        subtopics: []
+      }, childDepth);
+      setNode.subtopics.push(child);
+      createdCount++;
+    }
+
+    commitMutation({
+      action: 'batch-exams',
+      subjectId: sub.id,
+      nodeId: setNode.id,
+      createdCount,
+      skippedCount
+    }, opts);
+
+    return {
+      ok: true,
+      setNode,
+      createdCount,
+      skippedCount,
+      categoryId: setNode.examCategoryId || ''
+    };
+  }
+
+  function clearCategoryReferences(catId, opts) {
+    ensureState();
+    if (!catId) return { ok: false, clearedCount: 0 };
+    const subjects = getSubjects();
+    let clearedCount = 0;
+    subjects.forEach(sub => {
+      walkSubject(sub, (node) => {
+        if (node.examCategoryId === catId) {
+          node.examCategoryId = '';
+          clearedCount++;
+        }
+      });
+    });
+
+    if (clearedCount > 0) {
+      commitMutation({
+        action: 'clear-category',
+        categoryId: catId,
+        clearedCount
+      }, opts);
+    }
+    return { ok: true, clearedCount };
+  }
+
   const api = {
     MAX_DEPTH,
     SUBJECT_COLORS,
@@ -1038,10 +1882,13 @@
     TASK_STATUSES,
     VALID_STATUS_SET,
     VALID_PRIORITY_SET,
+    VALID_NODE_KINDS,
+    VALID_VIEW_MODES,
     DEPTH_LABELS,
     getDefaultMasteryData,
     normalizeNode,
     ensureState,
+    classifyNodeKind,
     getSubjects,
     getSubject,
     findNode,
@@ -1051,8 +1898,19 @@
     walkNode,
     walkSubject,
     getAllLeaves,
+    getLinkedExam,
     getNodeMetrics,
     getSubjectMetrics,
+    suggestLevelFromScore,
+    resolveExamSubject,
+    resolveExamContext,
+    ensureExamCategoryForNode,
+    syncExamToMasteryNode,
+    unlinkDeletedExam,
+    setNodeKind,
+    convertSubtreeToExamSet,
+    generateBatchExams,
+    clearCategoryReferences,
     addNode,
     updateNode,
     deleteNode,
@@ -1074,6 +1932,34 @@
     if (typeof root.addEventListener === 'function') {
       root.addEventListener('studyos:synced', () => {
         ensureState();
+      });
+
+      root.addEventListener('studyos:exam-saved', (e) => {
+        const exam = e && e.detail ? e.detail.exam : null;
+        if (!exam) return;
+        const hasRef = Boolean(exam.masteryRef && exam.masteryRef.nodeId);
+        let hasLinkedNode = false;
+        if (!hasRef) {
+          const subjects = getSubjects();
+          for (let i = 0; i < subjects.length && !hasLinkedNode; i++) {
+            walkSubject(subjects[i], (n) => {
+              if (n.examId === exam.id) hasLinkedNode = true;
+            });
+          }
+        }
+        if (hasRef || hasLinkedNode) {
+          syncExamToMasteryNode(exam, {
+            source: 'exam-sync',
+            prevTotalScore: e.detail?.prevTotalScore,
+            prevPending: e.detail?.prevPending
+          });
+        }
+      });
+
+      root.addEventListener('studyos:exam-deleted', (e) => {
+        const exam = e && e.detail ? e.detail.exam : null;
+        if (!exam) return;
+        unlinkDeletedExam(exam, { source: 'exam-sync' });
       });
     }
   }
