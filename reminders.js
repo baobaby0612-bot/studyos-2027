@@ -219,6 +219,170 @@
     };
   }
 
+  function getPickerState(kind, reminderObj, settingsOverride) {
+    const cfg = settingsOverride ? { ...DEFAULT_REMINDER_SETTINGS, ...settingsOverride } : ensureReminderSettings();
+    const defaultMins = clampLeadMinutes(cfg.defaultLeadMinutes, 15);
+    const rem = reminderObj && typeof reminderObj === 'object' ? reminderObj : null;
+    let customMin = kind === 'school' ? 10 : 25;
+    let mode = 'inherit';
+
+    if (!rem) {
+      mode = 'inherit';
+    } else if (rem.enabled === false) {
+      mode = 'off';
+    } else if (rem.minutesBefore === null || rem.minutesBefore === undefined || rem.minutesBefore === '') {
+      if (kind === 'school' && rem.enabled === true) {
+        customMin = defaultMins;
+        mode = PRESET_LEAD_MINUTES.includes(defaultMins) ? String(defaultMins) : 'custom';
+      } else {
+        mode = 'inherit';
+      }
+    } else {
+      const mins = clampLeadMinutes(rem.minutesBefore, defaultMins);
+      customMin = mins;
+      mode = PRESET_LEAD_MINUTES.includes(mins) ? String(mins) : 'custom';
+    }
+
+    return {
+      mode,
+      customMin,
+      isCustom: mode === 'custom',
+      defaultMins,
+      cfg
+    };
+  }
+
+  function buildReminderPickerOptionsHtml(kind, currentReminder, settingsOverride) {
+    const st = getPickerState(kind, currentReminder, settingsOverride);
+    const defaultMins = st.defaultMins;
+    const cfg = st.cfg;
+    const rem = currentReminder && typeof currentReminder === 'object' ? currentReminder : null;
+
+    const inheritLabel = kind === 'school'
+      ? (cfg.schoolDefaultEnabled ? `Mặc định tiết trường (${defaultMins}p)` : 'Tắt (mặc định tiết trường)')
+      : `Mặc định (${defaultMins}p)`;
+
+    const options = [{ value: 'inherit', label: inheritLabel }];
+    if (kind !== 'school' || cfg.schoolDefaultEnabled || (rem && rem.enabled === false)) {
+      options.push({
+        value: 'off',
+        label: kind === 'school' ? 'Tắt nhắc tiết này' : 'Tắt nhắc lịch này'
+      });
+    }
+
+    PRESET_LEAD_MINUTES.forEach((m) => {
+      options.push({
+        value: String(m),
+        label: m === 0 ? 'Đúng giờ bắt đầu (0p)' : `Trước ${m} phút`
+      });
+    });
+    options.push({ value: 'custom', label: 'Tùy chỉnh số phút...' });
+
+    return options.map((opt) => (
+      `<option value="${safeEscapeHtml(opt.value)}"${opt.value === st.mode ? ' selected' : ''}>${safeEscapeHtml(opt.label)}</option>`
+    )).join('');
+  }
+
+  function syncPickerDom(selectEl, customInputWrapEl, customInputEl, kind, reminderObj) {
+    if (!selectEl) return;
+    const st = getPickerState(kind, reminderObj);
+    selectEl.innerHTML = buildReminderPickerOptionsHtml(kind, reminderObj);
+    selectEl.value = st.mode;
+    if (customInputEl) {
+      customInputEl.value = String(st.customMin);
+    }
+    if (customInputWrapEl) {
+      customInputWrapEl.classList.toggle('hidden', !st.isCustom);
+    }
+  }
+
+  function readPickerDom(selectEl, customInputEl, kind) {
+    if (!selectEl) return undefined;
+    const val = String(selectEl.value || 'inherit');
+    if (val === 'inherit') return undefined;
+    if (val === 'off') return { enabled: false };
+
+    const cfg = ensureReminderSettings();
+    const defaultMins = clampLeadMinutes(cfg.defaultLeadMinutes, 15);
+    const fallbackCustom = kind === 'school' ? 10 : defaultMins;
+
+    if (val === 'custom') {
+      const rawStr = customInputEl ? String(customInputEl.value).trim() : '';
+      const num = rawStr === '' ? fallbackCustom : Number(rawStr);
+      const mins = Number.isFinite(num) ? Math.max(0, Math.min(720, Math.round(num))) : fallbackCustom;
+      return { enabled: true, minutesBefore: mins };
+    }
+
+    const num = Number(val);
+    if (Number.isFinite(num)) {
+      const mins = Math.max(0, Math.min(720, Math.round(num)));
+      return { enabled: true, minutesBefore: mins };
+    }
+    return undefined;
+  }
+
+  function formatReminderBadgeText(kind, item, settingsOverride) {
+    const cfg = settingsOverride ? { ...DEFAULT_REMINDER_SETTINGS, ...settingsOverride } : ensureReminderSettings();
+    if (!cfg.enabled) return '';
+    const defaultMins = clampLeadMinutes(cfg.defaultLeadMinutes, 15);
+    const rem = item && typeof item.reminder === 'object' ? item.reminder : null;
+
+    if (kind === 'school') {
+      if (rem && rem.enabled === true) {
+        const hasNum = rem.minutesBefore !== null && rem.minutesBefore !== undefined && rem.minutesBefore !== '' && Number.isFinite(Number(rem.minutesBefore));
+        const mins = hasNum ? clampLeadMinutes(rem.minutesBefore, defaultMins) : defaultMins;
+        if (!cfg.schoolDefaultEnabled || mins !== defaultMins) {
+          return `🔔${mins}p`;
+        }
+        return '';
+      }
+      if (rem && rem.enabled === false && cfg.schoolDefaultEnabled) {
+        return '🔕';
+      }
+      return '';
+    }
+
+    if (kind === 'task' && !cfg.notifyTasks) return '';
+    if (kind === 'fixed' && !cfg.notifyFixedTkb) return '';
+
+    if (rem && rem.enabled === false) return '🔕';
+    if (rem && rem.minutesBefore !== null && rem.minutesBefore !== undefined && rem.minutesBefore !== '' && Number.isFinite(Number(rem.minutesBefore))) {
+      const mins = clampLeadMinutes(rem.minutesBefore, defaultMins);
+      if (mins !== defaultMins) {
+        return `🔔${mins}p`;
+      }
+    }
+    return '';
+  }
+
+  function formatReminderReadable(kind, item, settingsOverride) {
+    const cfg = settingsOverride ? { ...DEFAULT_REMINDER_SETTINGS, ...settingsOverride } : ensureReminderSettings();
+    const defaultMins = clampLeadMinutes(cfg.defaultLeadMinutes, 15);
+    const rem = item && typeof item.reminder === 'object' ? item.reminder : null;
+
+    if (!cfg.enabled) return 'Thông báo nhắc lịch tổng đang tắt';
+    if (kind === 'task' && !cfg.notifyTasks) return 'Đang tắt nhắc Nhiệm vụ trong cài đặt chung';
+    if (kind === 'fixed' && !cfg.notifyFixedTkb) return 'Đang tắt nhắc TKB cố định trong cài đặt chung';
+
+    if (kind === 'school') {
+      if (rem && rem.enabled === true) {
+        const hasNum = rem.minutesBefore !== null && rem.minutesBefore !== undefined && rem.minutesBefore !== '' && Number.isFinite(Number(rem.minutesBefore));
+        const mins = hasNum ? clampLeadMinutes(rem.minutesBefore, defaultMins) : defaultMins;
+        return mins === 0 ? 'Báo đúng giờ bắt đầu (0 phút)' : `Báo trước ${mins} phút`;
+      }
+      if (rem && rem.enabled === false) return 'Đã tắt nhắc riêng cho tiết này';
+      if (cfg.schoolDefaultEnabled) return `Báo trước ${defaultMins} phút (mặc định tiết trường)`;
+      return 'Tắt (mặc định tiết trường)';
+    }
+
+    if (rem && rem.enabled === false) return 'Đã tắt nhắc riêng';
+    if (rem && rem.minutesBefore !== null && rem.minutesBefore !== undefined && rem.minutesBefore !== '' && Number.isFinite(Number(rem.minutesBefore))) {
+      const mins = clampLeadMinutes(rem.minutesBefore, defaultMins);
+      return mins === 0 ? 'Báo đúng giờ bắt đầu (0 phút)' : `Báo trước ${mins} phút`;
+    }
+    return defaultMins === 0 ? 'Báo đúng giờ bắt đầu (mặc định)' : `Báo trước ${defaultMins} phút (mặc định)`;
+  }
+
   function getScheduleRemindersForDate(isoDate, opts = {}) {
     const st = getGlobalState();
     const dObj = localParseDateISO(isoDate);
@@ -1234,6 +1398,12 @@
     DEFAULT_REMINDER_SETTINGS,
     ensureReminderSettings,
     resolveItemReminder,
+    getPickerState,
+    buildReminderPickerOptionsHtml,
+    syncPickerDom,
+    readPickerDom,
+    formatReminderBadgeText,
+    formatReminderReadable,
     getScheduleRemindersForDate,
     loadFiredMap,
     saveFiredMap,

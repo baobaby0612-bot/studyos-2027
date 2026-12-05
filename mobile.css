@@ -1205,5 +1205,38 @@
   .mh-group-body {
     padding: 8px;
   }
-}
 
+  /* Phase 4 (Unified): Per-item Reminder Pickers & TKB 2-tier Rows on 360px */
+  #tkb-list .tkb-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+  }
+  #tkb-list .tkb-row > div {
+    flex: none;
+  }
+  #tkb-list .tkb-row-controls {
+    width: 100%;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  #tkb-list .tkb-row-rem-wrap {
+    flex: 1;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  #tkb-list .tkb-rem-select {
+    flex: 1 1 130px;
+    min-width: 0;
+    max-width: 100%;
+    font-size: 11.5px !important;
+  }
+  .rem-picker-row select {
+    min-width: 0;
+    flex: 1 1 150px;
+  }
+  .today-tl-badges {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}

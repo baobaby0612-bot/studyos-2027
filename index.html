@@ -11,9 +11,9 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="style.css?v=18" />
+  <link rel="stylesheet" href="style.css?v=19" />
   <link rel="stylesheet" href="pomodoro.css?v=13" />
-  <link rel="stylesheet" href="mobile.css?v=19" />
+  <link rel="stylesheet" href="mobile.css?v=20" />
   <link rel="stylesheet" href="mastery.css?v=17" />
   <link rel="stylesheet" href="reminders.css?v=1" />
 </head>
@@ -336,6 +336,17 @@
         </div>
 
         <div class="form-group">
+          <label for="task-reminder-mode">Thông báo nhắc trước</label>
+          <div class="rem-picker-row">
+            <select id="task-reminder-mode"></select>
+            <div class="rem-custom-wrap hidden" id="task-reminder-custom-wrap">
+              <input type="number" id="task-reminder-custom-min" min="0" max="720" value="25" />
+              <span>phút</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
           <label>Ghi chú</label>
           <textarea id="task-notes" rows="2" placeholder="Nội dung chi tiết hoặc chương/bài cần hoàn thành..."></textarea>
         </div>
@@ -431,6 +442,16 @@
               <label><input type="checkbox" class="tkb-day-cb" value="0" /> CN</label>
             </div>
           </div>
+          <div class="form-group">
+            <label for="tkb-reminder-mode">Thông báo nhắc trước</label>
+            <div class="rem-picker-row">
+              <select id="tkb-reminder-mode"></select>
+              <div class="rem-custom-wrap hidden" id="tkb-reminder-custom-wrap">
+                <input type="number" id="tkb-reminder-custom-min" min="0" max="720" value="25" />
+                <span>phút</span>
+              </div>
+            </div>
+          </div>
         </form>
 
         <div class="tkb-list-wrap">
@@ -461,9 +482,19 @@
               <div class="subject-combo-dropdown hidden" id="school-subject-dropdown"></div>
             </div>
           </div>
+          <div class="form-group">
+            <label for="school-slot-reminder-mode">Nhắc lịch cho tiết này (mặc định Tắt)</label>
+            <div class="rem-picker-row">
+              <select id="school-slot-reminder-mode"></select>
+              <div class="rem-custom-wrap hidden" id="school-slot-reminder-custom-wrap">
+                <input type="number" id="school-slot-reminder-custom-min" min="0" max="720" value="10" />
+                <span>phút</span>
+              </div>
+            </div>
+          </div>
           <div style="display:flex;justify-content:flex-end;gap:8px;">
             <button type="button" class="btn-ghost btn-sm" id="btn-clear-school-slot">Xóa môn tiết này</button>
-            <button type="button" class="btn-primary btn-sm" id="btn-save-school-slot">Lưu môn học</button>
+            <button type="button" class="btn-primary btn-sm" id="btn-save-school-slot">Lưu tiết học</button>
           </div>
         </div>
 
@@ -620,14 +651,14 @@
   <!-- TOAST -->
   <div class="toast hidden" id="toast"></div>
 
-  <script src="app.js?v=18"></script>
+  <script src="app.js?v=19"></script>
   <script src="mastery-store.js?v=5"></script>
   <script src="resources.js?v=3"></script>
-  <script src="automation.js?v=6"></script>
+  <script src="automation.js?v=7"></script>
   <script src="pomodoro.js?v=13"></script>
   <script src="music.js?v=12"></script>
-  <script src="mastery.js?v=19"></script>
-  <script src="reminders.js?v=1"></script>
+  <script src="mastery.js?v=20"></script>
+  <script src="reminders.js?v=2"></script>
   <script type="module" src="sync.js?v=10"></script>
 </body>
 </html>

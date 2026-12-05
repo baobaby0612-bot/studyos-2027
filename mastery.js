@@ -1209,6 +1209,8 @@
           subLabel: p.label,
           accent: st.accent,
           slotTasks,
+          slotCfg: cfg || null,
+          hasSubject: Boolean(hasSubject),
           meta: `${todayISO}|${dow}|${p.id}`
         });
       });
@@ -1223,7 +1225,8 @@
           endMin: f.endMin,
           title: f.title,
           subLabel: 'Lịch cố định',
-          accent: sub.color
+          accent: sub.color,
+          fixedItem: f
         });
       });
     }
@@ -1242,6 +1245,15 @@
     });
 
     timeline.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+
+    const R = window.StudyOSReminders;
+    const renderTodayRemBadge = (kind, obj) => {
+      if (!R || typeof R.formatReminderBadgeText !== 'function') return '';
+      const txt = R.formatReminderBadgeText(kind, obj);
+      if (!txt) return '';
+      const tip = typeof R.formatReminderReadable === 'function' ? R.formatReminderReadable(kind, obj) : '';
+      return `<span class="today-rem-badge ${txt === '🔕' ? 'is-off' : ''}" title="${escapeHtml(tip)}">${escapeHtml(txt)}</span>`;
+    };
 
     let markedUpcoming = false;
     const timelineHtml = timeline.length ? timeline.map(item => {
@@ -1265,6 +1277,7 @@
                   ? `<span class="slot-task-badge">${pendingCnt} việc</span>`
                   : `<span class="slot-task-badge all-done">✓ Xong</span>`))
           : '';
+        const remBadgeHtml = item.hasSubject ? renderTodayRemBadge('school', item.slotCfg) : '';
         return `
           <div class="today-tl-item ${isNow ? 'is-now' : ''} ${isPast ? 'is-past' : ''}"
                style="--tl-accent:${item.accent};" data-today-school="${item.meta}">
@@ -1272,7 +1285,7 @@
             <div class="today-tl-body">
               <div class="today-tl-top">
                 <strong class="today-tl-title">${escapeHtml(item.title)}</strong>
-                <div class="today-tl-badges">${stateBadge}${taskTag}</div>
+                <div class="today-tl-badges">${remBadgeHtml}${stateBadge}${taskTag}</div>
               </div>
               <div class="today-tl-sub">${escapeHtml(item.subLabel)} · TKB trường</div>
             </div>
@@ -1280,14 +1293,15 @@
       }
 
       if (item.kind === 'fixed') {
+        const remBadgeHtml = renderTodayRemBadge('fixed', item.fixedItem);
         return `
           <div class="today-tl-item ${isNow ? 'is-now' : ''} ${isPast ? 'is-past' : ''}"
-               style="--tl-accent:${item.accent};" data-today-fixed="true">
+               style="--tl-accent:${item.accent};" data-today-fixed="true" title="Nhấn để chỉnh TKB cố định & giờ nhắc">
             <div class="today-tl-time">${minToTimeStr(item.startMin)}<small>${minToTimeStr(item.endMin)}</small></div>
             <div class="today-tl-body">
               <div class="today-tl-top">
                 <strong class="today-tl-title">[TKB] ${escapeHtml(item.title)}</strong>
-                <div class="today-tl-badges">${stateBadge}</div>
+                <div class="today-tl-badges">${remBadgeHtml}${stateBadge}</div>
               </div>
               <div class="today-tl-sub">${escapeHtml(item.subLabel)}</div>
             </div>
@@ -1295,6 +1309,7 @@
       }
 
       const t = item.task;
+      const remBadgeHtml = renderTodayRemBadge('task', t);
       return `
         <div class="today-tl-item status-${t.status} ${isNow ? 'is-now' : ''} ${isPast ? 'is-past' : ''}"
              style="--tl-accent:${item.accent};" data-today-task="${t.id}">
@@ -1305,7 +1320,7 @@
                 <span class="status-dot ${t.status}" data-today-cycle="${t.id}" title="Đổi trạng thái">${STATUS_SYMBOL[t.status] || ''}</span>
                 <strong class="today-tl-title">${escapeHtml(t.title)}</strong>
               </div>
-              <div class="today-tl-badges">${stateBadge}</div>
+              <div class="today-tl-badges">${remBadgeHtml}${stateBadge}</div>
             </div>
             <div class="today-tl-sub">${escapeHtml(item.subLabel)} · ${STATUS_LABELS[t.status] || t.status}</div>
           </div>
@@ -3479,6 +3494,7 @@
     });
 
     saveState();
+    window.dispatchEvent(new CustomEvent('studyos:reminders-updated', { detail: { source: 'auto-review' } }));
     document.getElementById('modal-auto-review')?.classList.add('hidden');
     window.switchTab('calendar');
     if (earliestDate && typeof window.jumpCalendarToDate === 'function') {
@@ -3693,6 +3709,7 @@
           saveState();
           renderTodayDashboard();
           if (typeof renderCalendar === 'function') renderCalendar();
+          window.dispatchEvent(new CustomEvent('studyos:reminders-updated', { detail: { source: 'today' } }));
         }
         return;
       }
@@ -5371,6 +5388,10 @@
     window.addEventListener('studyos:hsg-synced', () => {
       if (document.getElementById('view-today')?.classList.contains('active')) renderTodayDashboard();
       if (isViewMasteryActive()) renderActiveMasterySubView();
+    });
+
+    window.addEventListener('studyos:reminders-updated', () => {
+      if (document.getElementById('view-today')?.classList.contains('active')) renderTodayDashboard();
     });
 
     window.addEventListener('studyos:mastery-changed', (e) => {

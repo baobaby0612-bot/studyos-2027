@@ -1089,11 +1089,18 @@ function getGoalsForDate(isoDate) {
   return state.goals[isoDate];
 }
 
+function notifyRemindersUpdated(source = 'calendar') {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('studyos:reminders-updated', { detail: { source } }));
+  }
+}
+
 function renderCalendar() {
   const daysHeader = document.getElementById('cal-days-header');
   const goalsRow = document.getElementById('cal-goals-row');
   const colsContainer = document.getElementById('cal-columns-container');
   const todayISO = formatDateISO(new Date());
+  const R = window.StudyOSReminders;
 
   const weekDates = [];
   for (let i = 0; i < 7; i++) weekDates.push(addDays(currentWeekStart, i));
@@ -1146,11 +1153,24 @@ function renderCalendar() {
       fixedItems.forEach(f => {
         const top = ((Math.max(f.startMin, START_MIN) - START_MIN) / 60) * HOUR_HEIGHT;
         const height = Math.max(22, ((Math.min(f.endMin, END_MIN) - Math.max(f.startMin, START_MIN)) / 60) * HOUR_HEIGHT);
+        const remBadge = R && typeof R.formatReminderBadgeText === 'function' ? R.formatReminderBadgeText('fixed', f) : '';
+        const remRead = R && typeof R.formatReminderReadable === 'function' ? R.formatReminderReadable('fixed', f) : '';
+        const remBadgeHtml = remBadge
+          ? `<span class="cal-rem-badge ${remBadge === '🔕' ? 'is-off' : ''}" title="${escapeHtml(remRead)}">${escapeHtml(remBadge)}</span>`
+          : '';
         eventsHtml += `
           <div class="cal-event fixed-tkb sub-${f.subject}" data-open-tkb="true"
-               style="top:${top}px; height:${height}px;" title="TKB cố định: ${escapeHtml(f.title)}">
-            <div class="ev-title">[TKB] ${escapeHtml(f.title)}</div>
-            <div class="ev-time">${minToTimeStr(f.startMin)}–${minToTimeStr(f.endMin)}</div>
+               style="top:${top}px; height:${height}px;" title="TKB cố định: ${escapeHtml(f.title)}${remRead ? '\nNhắc: ' + escapeHtml(remRead) : ''}">
+            ${height >= 36
+              ? `<div class="ev-title">[TKB] ${escapeHtml(f.title)}</div>
+                 <div class="ev-meta-row">
+                   <span class="ev-time">${minToTimeStr(f.startMin)}–${minToTimeStr(f.endMin)}</span>
+                   ${remBadgeHtml}
+                 </div>`
+              : `<div class="ev-header">
+                   <span class="ev-title">[TKB] ${escapeHtml(f.title)}</span>
+                   ${remBadgeHtml}
+                 </div>`}
           </div>`;
       });
     }
@@ -1181,6 +1201,16 @@ function renderCalendar() {
           }
         }
 
+        const remBadge = (hasSubject && R && typeof R.formatReminderBadgeText === 'function')
+          ? R.formatReminderBadgeText('school', slotCfg)
+          : '';
+        const remRead = (hasSubject && R && typeof R.formatReminderReadable === 'function')
+          ? R.formatReminderReadable('school', slotCfg)
+          : '';
+        const remBadgeHtml = remBadge
+          ? `<span class="cal-rem-badge ${remBadge === '🔕' ? 'is-off' : ''}" title="${escapeHtml(remRead)}">${escapeHtml(remBadge)}</span>`
+          : '';
+
         const styleVars = hasSubject
           ? (() => {
               const st = getSchoolSubjectStyle(slotCfg.name);
@@ -1192,6 +1222,7 @@ function renderCalendar() {
         const tooltipLines = [
           `${p.label} (${minToTimeStr(p.startMin)}–${minToTimeStr(p.endMin)})`,
           hasSubject ? `Môn: ${slotCfg.name}` : 'Nhấn để điền môn & thêm BTVN/Kiểm tra',
+          ...(remBadge && remRead ? [`Nhắc lịch: ${remRead}`] : []),
           ...slotTasks.map(t => `${t.done ? '✓' : '○'} [${t.tag}] ${t.text}`)
         ];
 
@@ -1202,7 +1233,7 @@ function renderCalendar() {
                title="${escapeHtml(tooltipLines.join('\n'))}">
             <div class="school-slot-top">
               <span class="school-slot-name">${displayTitle}</span>
-              ${badgeHtml}
+              ${(remBadgeHtml || badgeHtml) ? `<span class="school-slot-badges">${remBadgeHtml}${badgeHtml}</span>` : ''}
             </div>
             ${height >= 34 ? `<div class="school-slot-time">${minToTimeStr(p.startMin)}–${minToTimeStr(p.endMin)}</div>` : ''}
           </div>`;
@@ -1224,17 +1255,24 @@ function renderCalendar() {
       const horiz = lay.cols > 1
         ? `left:calc(${lay.col * widthPct}% + 2px); right:auto; width:calc(${widthPct}% - 4px);`
         : '';
+      const remBadge = R && typeof R.formatReminderBadgeText === 'function' ? R.formatReminderBadgeText('task', t) : '';
+      const remRead = R && typeof R.formatReminderReadable === 'function' ? R.formatReminderReadable('task', t) : '';
+      const remBadgeHtml = remBadge
+        ? `<span class="cal-rem-badge ${remBadge === '🔕' ? 'is-off' : ''}" title="${escapeHtml(remRead)}">${escapeHtml(remBadge)}</span>`
+        : '';
       eventsHtml += `
         <div class="cal-event task-card sub-${t.subject} status-${t.status}" data-task-id="${t.id}"
              style="top:${top}px; height:${height}px; ${horiz}" title="Nhấn để xem chi tiết · Kéo để dời · Kéo cạnh dưới để đổi giờ">
           <div class="ev-header">
             <span class="status-dot ${t.status}" data-cycle-status="${t.id}" title="Nhấn để đổi trạng thái">${STATUS_SYMBOL[t.status] || ''}</span>
             <span class="ev-title">${escapeHtml(t.title)}</span>
+            ${height < 36 && remBadgeHtml ? remBadgeHtml : ''}
           </div>
           ${height >= 36 ? `
             <div class="ev-meta-row">
               <span class="ev-time">${minToTimeStr(t.startMin)}–${minToTimeStr(t.endMin)}</span>
               ${t.focusedSeconds ? `<span class="ev-focus-done" title="Thời gian Focus thực tế">⏱${formatFocusMin(t.focusedSeconds)}</span>` : ''}
+              ${remBadgeHtml}
               ${extraIcons ? `<span class="ev-extra-icons">${extraIcons}</span>` : ''}
             </div>` : ''}
           <div class="ev-resize-handle" data-resize-task="${t.id}" title="Kéo để đổi thời lượng"></div>
@@ -1265,6 +1303,8 @@ function openTaskViewModal(taskId) {
   const fullDateStr = `${DAY_NAMES_FULL[dObj.getDay()]}, ${formatDateVN(t.date)}`;
   const links = getTaskLinks(t);
   const files = t.attachments || [];
+  const R = window.StudyOSReminders;
+  const remReadable = R && typeof R.formatReminderReadable === 'function' ? R.formatReminderReadable('task', t) : '';
 
   const content = document.getElementById('task-view-content');
   content.innerHTML = `
@@ -1291,6 +1331,20 @@ function openTaskViewModal(taskId) {
       <div class="tv-body" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
         <button type="button" class="btn-primary btn-sm" id="btn-focus-cal-task">▶ Focus việc này</button>
         <span style="font-size:12px;color:var(--text-muted);">Đã học: ${formatFocusMin(t.focusedSeconds)} / ${t.endMin - t.startMin}'</span>
+      </div>
+    </div>
+
+    <div class="tv-row">
+      <div class="tv-icon">🔔</div>
+      <div class="tv-body tv-reminder-body">
+        <div class="rem-picker-row">
+          <select class="tv-status-select" id="tv-inline-reminder" title="Đổi thời gian nhắc trước"></select>
+          <div class="rem-custom-wrap hidden" id="tv-inline-rem-custom-wrap">
+            <input type="number" id="tv-inline-rem-custom-min" min="0" max="720" value="25" />
+            <span>phút</span>
+          </div>
+        </div>
+        ${remReadable ? `<div class="tv-rem-readable" id="tv-rem-readable">${escapeHtml(remReadable)}</div>` : `<div class="tv-rem-readable" id="tv-rem-readable"></div>`}
       </div>
     </div>
 
@@ -1342,6 +1396,16 @@ function openTaskViewModal(taskId) {
       </div>
     ` : ''}
   `;
+
+  if (R && typeof R.syncPickerDom === 'function') {
+    R.syncPickerDom(
+      document.getElementById('tv-inline-reminder'),
+      document.getElementById('tv-inline-rem-custom-wrap'),
+      document.getElementById('tv-inline-rem-custom-min'),
+      'task',
+      t.reminder || null
+    );
+  }
 
   document.getElementById('modal-task-view').classList.remove('hidden');
   document.getElementById('btn-focus-cal-task')?.addEventListener('click', () => {
@@ -1468,6 +1532,7 @@ function initCalendarMoveResize() {
       task.endMin = newEnd;
       saveState();
       renderCalendar();
+      notifyRemindersUpdated();
     }
 
     window.addEventListener('mousemove', onMove);
@@ -1665,6 +1730,16 @@ function openTaskModal(task = null, presetDate = null, presetStartMin = null, pr
 
   renderTaskLinksEditor();
   renderTaskAttachmentsEditor();
+  const R = window.StudyOSReminders;
+  if (R && typeof R.syncPickerDom === 'function') {
+    R.syncPickerDom(
+      document.getElementById('task-reminder-mode'),
+      document.getElementById('task-reminder-custom-wrap'),
+      document.getElementById('task-reminder-custom-min'),
+      'task',
+      task?.reminder || null
+    );
+  }
   modal.classList.remove('hidden');
   document.getElementById('task-title').focus();
 }
@@ -1672,9 +1747,20 @@ function openTaskModal(task = null, presetDate = null, presetStartMin = null, pr
 function openTkbModal() {
   document.getElementById('tkb-start').value = '19:30';
   document.getElementById('tkb-end').value = '21:30';
+  const R = window.StudyOSReminders;
+  if (R && typeof R.syncPickerDom === 'function') {
+    R.syncPickerDom(
+      document.getElementById('tkb-reminder-mode'),
+      document.getElementById('tkb-reminder-custom-wrap'),
+      document.getElementById('tkb-reminder-custom-min'),
+      'fixed',
+      null
+    );
+  }
   renderTkbList();
   document.getElementById('modal-tkb').classList.remove('hidden');
 }
+window.openTkbModal = openTkbModal;
 
 function renderTkbList() {
   const list = document.getElementById('tkb-list');
@@ -1687,18 +1773,33 @@ function renderTkbList() {
     const db = b.dayOfWeek === 0 ? 7 : b.dayOfWeek;
     return da !== db ? da - db : a.startMin - b.startMin;
   });
-  list.innerHTML = sorted.map(item => `
-    <div class="tkb-row">
-      <div>
-        <span class="subject-badge ${item.subject}">${DAY_NAMES_SHORT[item.dayOfWeek]}</span>
-        <strong style="margin:0 8px;">${escapeHtml(item.title)}</strong>
-        <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--text-muted);">
-          ${minToTimeStr(item.startMin)} – ${minToTimeStr(item.endMin)}
-        </span>
-      </div>
-      <button type="button" class="btn-icon" data-del-tkb="${item.id}" title="Xóa">✕</button>
-    </div>
-  `).join('');
+  const R = window.StudyOSReminders;
+  list.innerHTML = sorted.map(item => {
+    const st = R && typeof R.getPickerState === 'function'
+      ? R.getPickerState('fixed', item.reminder)
+      : { mode: 'inherit', customMin: 25, isCustom: false };
+    const optHtml = R && typeof R.buildReminderPickerOptionsHtml === 'function'
+      ? R.buildReminderPickerOptionsHtml('fixed', item.reminder)
+      : '<option value="inherit">Mặc định (15p)</option>';
+    return `
+      <div class="tkb-row" data-tkb-row="${item.id}">
+        <div class="tkb-row-main">
+          <span class="subject-badge ${item.subject}">${DAY_NAMES_SHORT[item.dayOfWeek]}</span>
+          <strong class="tkb-row-title">${escapeHtml(item.title)}</strong>
+          <span class="tkb-row-time">${minToTimeStr(item.startMin)} – ${minToTimeStr(item.endMin)}</span>
+        </div>
+        <div class="tkb-row-controls">
+          <div class="tkb-row-rem-wrap">
+            <select class="tkb-rem-select" data-tkb-rem-sel="${item.id}" title="Chỉnh thời gian nhắc trước">${optHtml}</select>
+            <div class="rem-custom-wrap ${st.isCustom ? '' : 'hidden'}" data-tkb-rem-custom-wrap="${item.id}">
+              <input type="number" class="tkb-rem-custom-input" data-tkb-rem-custom="${item.id}" min="0" max="720" value="${st.customMin}" />
+              <span>p</span>
+            </div>
+          </div>
+          <button type="button" class="btn-icon" data-del-tkb="${item.id}" title="Xóa">✕</button>
+        </div>
+      </div>`;
+  }).join('');
 }
 
 // ================= SCHOOL SLOT DETAIL & MATRIX =================
@@ -1716,6 +1817,16 @@ function openSchoolSlotModal(isoDate, dayOfWeek, periodId) {
     `Khung giờ cố định: ${minToTimeStr(period.startMin)} – ${minToTimeStr(period.endMin)}`;
 
   document.getElementById('school-slot-subject-name').value = slotCfg.name || '';
+  const R = window.StudyOSReminders;
+  if (R && typeof R.syncPickerDom === 'function') {
+    R.syncPickerDom(
+      document.getElementById('school-slot-reminder-mode'),
+      document.getElementById('school-slot-reminder-custom-wrap'),
+      document.getElementById('school-slot-reminder-custom-min'),
+      'school',
+      slotCfg.reminder || null
+    );
+  }
   document.getElementById('school-slot-tasks-heading').textContent =
     `Việc cần làm (BTVN, Kiểm tra...) ngày ${formatDateVN(isoDate)}`;
 
@@ -3313,8 +3424,8 @@ function bindEvents() {
   document.getElementById('btn-prev-week').addEventListener('click', () => { currentWeekStart = addDays(currentWeekStart, -7); renderCalendar(); });
   document.getElementById('btn-next-week').addEventListener('click', () => { currentWeekStart = addDays(currentWeekStart, 7); renderCalendar(); });
   document.getElementById('btn-today-week').addEventListener('click', () => { currentWeekStart = getMonday(new Date()); renderCalendar(); });
-  document.getElementById('toggle-fixed-tkb').addEventListener('change', (e) => { state.settings.showFixedTkb = e.target.checked; saveState(); renderCalendar(); });
-  document.getElementById('toggle-school-tkb').addEventListener('change', (e) => { state.settings.showSchoolTkb = e.target.checked; saveState(); renderCalendar(); });
+  document.getElementById('toggle-fixed-tkb').addEventListener('change', (e) => { state.settings.showFixedTkb = e.target.checked; saveState(); renderCalendar(); notifyRemindersUpdated(); });
+  document.getElementById('toggle-school-tkb').addEventListener('change', (e) => { state.settings.showSchoolTkb = e.target.checked; saveState(); renderCalendar(); notifyRemindersUpdated(); });
   document.getElementById('btn-open-task-modal').addEventListener('click', () => openTaskModal());
   document.getElementById('btn-open-tkb-modal').addEventListener('click', () => openTkbModal());
   document.getElementById('btn-open-school-matrix').addEventListener('click', () => openSchoolMatrixModal());
@@ -3351,6 +3462,7 @@ function bindEvents() {
         t.status = STATUS_ORDER[nextIdx];
         saveState();
         renderCalendar();
+        notifyRemindersUpdated();
       }
       return;
     }
@@ -3398,17 +3510,57 @@ function bindEvents() {
     saveState();
     document.getElementById('modal-task-view').classList.add('hidden');
     renderCalendar();
+    notifyRemindersUpdated();
     showToast('Đã xóa nhiệm vụ.');
   });
 
   document.getElementById('task-view-content').addEventListener('change', (e) => {
+    const t = state.tasks.find(x => x.id === viewingTaskId);
+    if (!t) return;
+
     if (e.target.id === 'tv-inline-status') {
-      const t = state.tasks.find(x => x.id === viewingTaskId);
-      if (t) {
-        t.status = e.target.value;
-        saveState();
-        renderCalendar();
+      t.status = e.target.value;
+      saveState();
+      renderCalendar();
+      notifyRemindersUpdated();
+      return;
+    }
+
+    if (e.target.id === 'tv-inline-reminder' || e.target.id === 'tv-inline-rem-custom-min') {
+      const selEl = document.getElementById('tv-inline-reminder');
+      const wrapEl = document.getElementById('tv-inline-rem-custom-wrap');
+      const customEl = document.getElementById('tv-inline-rem-custom-min');
+      if (e.target.id === 'tv-inline-reminder') {
+        if (selEl?.value === 'custom') {
+          wrapEl?.classList.remove('hidden');
+          customEl?.focus();
+        } else {
+          wrapEl?.classList.add('hidden');
+        }
       }
+      const R = window.StudyOSReminders;
+      const remVal = R && typeof R.readPickerDom === 'function' ? R.readPickerDom(selEl, customEl, 'task') : undefined;
+      if (remVal) {
+        t.reminder = remVal;
+        if (customEl && selEl?.value === 'custom') customEl.value = String(remVal.minutesBefore);
+      } else {
+        delete t.reminder;
+      }
+      const readableEl = document.getElementById('tv-rem-readable');
+      if (readableEl && R && typeof R.formatReminderReadable === 'function') {
+        readableEl.textContent = R.formatReminderReadable('task', t);
+      }
+      saveState();
+      renderCalendar();
+      notifyRemindersUpdated();
+    }
+  });
+
+  document.getElementById('task-view-content').addEventListener('keydown', (e) => {
+    if (e.target.id === 'tv-inline-rem-custom-min' && e.key === 'Enter') {
+      e.preventDefault();
+      e.target.dispatchEvent(new Event('change', { bubbles: true }));
+      e.target.blur();
     }
   });
 
@@ -3418,6 +3570,14 @@ function bindEvents() {
     const t = state.tasks.find(x => x.id === viewingTaskId);
     const att = t?.attachments?.[Number(fileBtn.dataset.openViewFile)];
     if (att) openAttachmentInNewTab(att);
+  });
+
+  document.getElementById('task-reminder-mode')?.addEventListener('change', (e) => {
+    const wrap = document.getElementById('task-reminder-custom-wrap');
+    const inp = document.getElementById('task-reminder-custom-min');
+    const isCustom = e.target.value === 'custom';
+    wrap?.classList.toggle('hidden', !isCustom);
+    if (isCustom) inp?.focus();
   });
 
   // Task Modal: Multiple Links
@@ -3512,6 +3672,16 @@ function bindEvents() {
 
     addLinkFromInputs();
 
+    const existingTask = id ? state.tasks.find(x => x.id === id) : null;
+    const R = window.StudyOSReminders;
+    const reminderVal = R && typeof R.readPickerDom === 'function'
+      ? R.readPickerDom(
+          document.getElementById('task-reminder-mode'),
+          document.getElementById('task-reminder-custom-min'),
+          'task'
+        )
+      : existingTask?.reminder;
+
     const payload = {
       id: id || uid(),
       title: document.getElementById('task-title').value.trim(),
@@ -3524,6 +3694,12 @@ function bindEvents() {
       lessonLinks: draftTaskLinks,
       attachments: draftTaskAttachments
     };
+    if (existingTask?.focusedSeconds) {
+      payload.focusedSeconds = existingTask.focusedSeconds;
+    }
+    if (reminderVal) {
+      payload.reminder = reminderVal;
+    }
     if (id) {
       const idx = state.tasks.findIndex(x => x.id === id);
       if (idx !== -1) state.tasks[idx] = payload;
@@ -3533,6 +3709,7 @@ function bindEvents() {
     saveState();
     document.getElementById('modal-task').classList.add('hidden');
     renderCalendar();
+    notifyRemindersUpdated();
     showToast('Đã lưu nhiệm vụ.');
   });
 
@@ -3550,19 +3727,44 @@ function bindEvents() {
     saveState();
     document.getElementById('modal-task').classList.add('hidden');
     renderCalendar();
+    notifyRemindersUpdated();
     showToast('Đã xóa nhiệm vụ.');
   });
 
   // School Slot Modal events
+  document.getElementById('school-slot-reminder-mode')?.addEventListener('change', (e) => {
+    const wrap = document.getElementById('school-slot-reminder-custom-wrap');
+    const inp = document.getElementById('school-slot-reminder-custom-min');
+    const isCustom = e.target.value === 'custom';
+    wrap?.classList.toggle('hidden', !isCustom);
+    if (isCustom) inp?.focus();
+  });
+
   document.getElementById('btn-save-school-slot').addEventListener('click', () => {
     if (!activeSchoolSlot) return;
     const schedKey = `${activeSchoolSlot.dayOfWeek}_${activeSchoolSlot.periodId}`;
     const name = document.getElementById('school-slot-subject-name').value.trim();
-    if (name) state.schoolSchedule[schedKey] = { name };
-    else delete state.schoolSchedule[schedKey];
+    const R = window.StudyOSReminders;
+    const reminderVal = R && typeof R.readPickerDom === 'function'
+      ? R.readPickerDom(
+          document.getElementById('school-slot-reminder-mode'),
+          document.getElementById('school-slot-reminder-custom-min'),
+          'school'
+        )
+      : state.schoolSchedule[schedKey]?.reminder;
+
+    if (name) {
+      state.schoolSchedule[schedKey] = reminderVal ? { name, reminder: reminderVal } : { name };
+    } else if (reminderVal && reminderVal.enabled) {
+      showToast('Hãy nhập tên môn học trước khi bật nhắc cho tiết này!');
+      return;
+    } else {
+      delete state.schoolSchedule[schedKey];
+    }
     saveState();
     renderCalendar();
-    showToast('Đã lưu môn học vào TKB trường.');
+    notifyRemindersUpdated();
+    showToast('Đã lưu tiết học vào TKB trường.');
   });
 
   document.getElementById('btn-clear-school-slot').addEventListener('click', async () => {
@@ -3577,8 +3779,19 @@ function bindEvents() {
     const schedKey = `${activeSchoolSlot.dayOfWeek}_${activeSchoolSlot.periodId}`;
     delete state.schoolSchedule[schedKey];
     document.getElementById('school-slot-subject-name').value = '';
+    const R = window.StudyOSReminders;
+    if (R && typeof R.syncPickerDom === 'function') {
+      R.syncPickerDom(
+        document.getElementById('school-slot-reminder-mode'),
+        document.getElementById('school-slot-reminder-custom-wrap'),
+        document.getElementById('school-slot-reminder-custom-min'),
+        'school',
+        null
+      );
+    }
     saveState();
     renderCalendar();
+    notifyRemindersUpdated();
     showToast('Đã xóa môn của tiết này.');
   });
 
@@ -3596,6 +3809,7 @@ function bindEvents() {
     saveState();
     renderSchoolSlotTasks();
     renderCalendar();
+    notifyRemindersUpdated();
   });
 
   document.getElementById('school-slot-tasks-list').addEventListener('click', async (e) => {
@@ -3611,6 +3825,7 @@ function bindEvents() {
         saveState();
         renderSchoolSlotTasks();
         renderCalendar();
+        notifyRemindersUpdated();
       }
       return;
     }
@@ -3629,6 +3844,7 @@ function bindEvents() {
       saveState();
       renderSchoolSlotTasks();
       renderCalendar();
+      notifyRemindersUpdated();
     }
   });
 
@@ -3637,12 +3853,19 @@ function bindEvents() {
     document.querySelectorAll('[data-matrix-cell]').forEach(inp => {
       const key = inp.dataset.matrixCell;
       const val = inp.value.trim();
-      if (val) state.schoolSchedule[key] = { name: val };
-      else delete state.schoolSchedule[key];
+      const prev = state.schoolSchedule[key];
+      if (val) {
+        state.schoolSchedule[key] = prev?.reminder
+          ? { name: val, reminder: prev.reminder }
+          : { name: val };
+      } else {
+        delete state.schoolSchedule[key];
+      }
     });
     saveState();
     document.getElementById('modal-school-matrix').classList.add('hidden');
     renderCalendar();
+    notifyRemindersUpdated();
     showToast('Đã lưu Thời khóa biểu lớp 12A2!');
   });
 
@@ -3658,10 +3881,19 @@ function bindEvents() {
     saveState();
     openSchoolMatrixModal();
     renderCalendar();
+    notifyRemindersUpdated();
     showToast('Đã khôi phục TKB lớp 12A2 mặc định!');
   });
 
-  // Fixed TKB add / delete
+  // Fixed TKB add / edit reminder / delete
+  document.getElementById('tkb-reminder-mode')?.addEventListener('change', (e) => {
+    const wrap = document.getElementById('tkb-reminder-custom-wrap');
+    const inp = document.getElementById('tkb-reminder-custom-min');
+    const isCustom = e.target.value === 'custom';
+    wrap?.classList.toggle('hidden', !isCustom);
+    if (isCustom) inp?.focus();
+  });
+
   document.getElementById('form-tkb').addEventListener('submit', (e) => {
     e.preventDefault();
     const title = document.getElementById('tkb-title').value.trim();
@@ -3674,17 +3906,93 @@ function bindEvents() {
     if (startMin === null || endMin === null) return showToast('Giờ nhập không hợp lệ (04:30 – 24:00)!');
     if (endMin <= startMin) return showToast('Giờ kết thúc phải sau giờ bắt đầu!');
 
+    const R = window.StudyOSReminders;
+    const reminderVal = R && typeof R.readPickerDom === 'function'
+      ? R.readPickerDom(
+          document.getElementById('tkb-reminder-mode'),
+          document.getElementById('tkb-reminder-custom-min'),
+          'fixed'
+        )
+      : undefined;
+
     days.forEach(d => {
-      state.fixedTkb.push({ id: uid(), dayOfWeek: d, startMin, endMin, title, subject });
+      const entry = { id: uid(), dayOfWeek: d, startMin, endMin, title, subject };
+      if (reminderVal) entry.reminder = { ...reminderVal };
+      state.fixedTkb.push(entry);
     });
     document.getElementById('tkb-title').value = '';
+    if (R && typeof R.syncPickerDom === 'function') {
+      R.syncPickerDom(
+        document.getElementById('tkb-reminder-mode'),
+        document.getElementById('tkb-reminder-custom-wrap'),
+        document.getElementById('tkb-reminder-custom-min'),
+        'fixed',
+        null
+      );
+    }
     saveState();
     renderTkbList();
     renderCalendar();
+    notifyRemindersUpdated();
     showToast('Đã thêm vào TKB cố định.');
   });
 
-  document.getElementById('tkb-list').addEventListener('click', async (e) => {
+  const tkbListEl = document.getElementById('tkb-list');
+  tkbListEl.addEventListener('change', (e) => {
+    const R = window.StudyOSReminders;
+    const sel = e.target.closest('[data-tkb-rem-sel]');
+    if (sel) {
+      const id = sel.dataset.tkbRemSel;
+      const item = state.fixedTkb.find(x => x.id === id);
+      if (!item) return;
+      const row = sel.closest('.tkb-row');
+      const customWrap = row?.querySelector(`[data-tkb-rem-custom-wrap="${id}"]`);
+      const customInp = row?.querySelector(`[data-tkb-rem-custom="${id}"]`);
+      if (sel.value === 'custom') {
+        customWrap?.classList.remove('hidden');
+        customInp?.focus();
+      } else {
+        customWrap?.classList.add('hidden');
+      }
+      const remVal = R && typeof R.readPickerDom === 'function' ? R.readPickerDom(sel, customInp, 'fixed') : undefined;
+      if (remVal) item.reminder = remVal;
+      else delete item.reminder;
+      saveState();
+      renderCalendar();
+      notifyRemindersUpdated();
+      return;
+    }
+
+    const inp = e.target.closest('[data-tkb-rem-custom]');
+    if (inp) {
+      const id = inp.dataset.tkbRemCustom;
+      const item = state.fixedTkb.find(x => x.id === id);
+      if (!item) return;
+      const row = inp.closest('.tkb-row');
+      const selEl = row?.querySelector(`[data-tkb-rem-sel="${id}"]`);
+      const remVal = R && typeof R.readPickerDom === 'function' ? R.readPickerDom(selEl, inp, 'fixed') : undefined;
+      if (remVal) {
+        item.reminder = remVal;
+        inp.value = String(remVal.minutesBefore);
+      } else {
+        delete item.reminder;
+      }
+      saveState();
+      renderCalendar();
+      notifyRemindersUpdated();
+    }
+  });
+
+  tkbListEl.addEventListener('keydown', (e) => {
+    const inp = e.target.closest('[data-tkb-rem-custom]');
+    if (inp && e.key === 'Enter') {
+      e.preventDefault();
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      inp.blur();
+    }
+  });
+
+  tkbListEl.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-del-tkb]');
     if (!btn) return;
     const ok = await askConfirm({
@@ -3698,6 +4006,13 @@ function bindEvents() {
     saveState();
     renderTkbList();
     renderCalendar();
+    notifyRemindersUpdated();
+  });
+
+  window.addEventListener('studyos:reminders-updated', (e) => {
+    if (e.detail?.source !== 'calendar') {
+      renderCalendar();
+    }
   });
 
   // Modal Đề thi events (bảng luyện đề đã gộp vào mastery.js)

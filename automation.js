@@ -1392,6 +1392,7 @@
     });
 
     saveState();
+    window.dispatchEvent(new CustomEvent('studyos:reminders-updated', { detail: { source: 'smart-schedule' } }));
     document.getElementById('modal-smart-schedule')?.classList.add('hidden');
     if (earliestDate && typeof jumpCalendarToDate === 'function') {
       jumpCalendarToDate(earliestDate);
