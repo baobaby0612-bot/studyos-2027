@@ -605,8 +605,27 @@
           <form class="mastery-add-form" id="form-mastery-add-topic">
             <input type="text" id="input-mastery-topic-name" placeholder="Nhập tên chuyên đề / sách / khóa học mới..." required />
             <input type="text" id="input-mastery-topic-note" placeholder="Ghi chú ngắn (tùy chọn)..." />
-            <button type="submit" class="btn-primary btn-sm">+ Thêm mục</button>
+            <div class="mastery-add-form-btns">
+              <button type="submit" class="btn-primary btn-sm">+ Thêm mục</button>
+              <button type="button" class="btn-ghost btn-sm" id="btn-mastery-subject-outline" title="Dán mục lục thụt lề nhiều tầng (tối đa 4 cấp)">📋 Dán mục lục</button>
+            </div>
           </form>
+          <div class="mastery-subject-outline-box hidden" id="mastery-subject-outline-box">
+            <div class="mastery-outline-head">
+              <div class="mastery-bulk-hint">
+                Thụt đầu dòng bằng phím <code>Tab</code> hoặc dấu cách (2 hoặc 4 khoảng trắng) để tạo cây tới <strong>4 cấp</strong>: <em>Sách/Khóa → Chương → Dạng → Bài tập</em>. Tự bỏ dấu <code>-</code>, <code>•</code>, <code>*</code> và gộp thông minh không trùng lặp.
+              </div>
+              <button type="button" class="btn-ghost btn-sm" id="btn-mastery-outline-sample">Dán mẫu thử</button>
+            </div>
+            <textarea id="input-mastery-subject-outline" class="ms-bulk-textarea ms-outline-textarea" rows="6" placeholder="Sách Chinh phục Toán 12&#10;  Chương 1: Ứng dụng đạo hàm&#10;    Dạng 1: Tính đơn điệu&#10;      Bài tập 1–10: Cơ bản&#10;      Bài tập 11–20: Chứa tham số m&#10;    Dạng 2: Cực trị hàm số"></textarea>
+            <div class="mastery-outline-footer">
+              <div class="outline-live-preview" id="mastery-subject-outline-preview">Nhập hoặc dán mục lục để xem trước số mục theo cấp.</div>
+              <div class="mastery-bulk-actions">
+                <button type="button" class="btn-ghost btn-sm" id="btn-mastery-outline-close">Đóng</button>
+                <button type="button" class="btn-primary btn-sm" id="btn-mastery-outline-import">✓ Nhập mục lục</button>
+              </div>
+            </div>
+          </div>
           <div class="mastery-toolbar-row">
             <div class="filter-bar compact" id="mastery-level-filters">
               <button type="button" class="filter-pill active" data-mlvl="all">Tất cả</button>
@@ -1525,20 +1544,29 @@
           }).join('')
         : `<div class="mastery-sub-empty">Chưa có ${escapeHtml(nextDepthLabel.toLowerCase())} nào. Thêm nhanh bên dưới${depth === 1 ? ' hoặc dùng AI tách mục lục' : ''}.</div>`;
 
+      const remainingDepth = Math.max(1, maxDepth - depth);
+      const bulkHintText = remainingDepth > 1
+        ? `Dán phẳng từng dòng hoặc <strong>thụt đầu dòng</strong> (Tab / 2–4 dấu cách) để tạo nhanh tới <strong>${remainingDepth} tầng con</strong> (cấp ${depth + 1}→${maxDepth}). Tự bỏ dấu <code>-</code>, <code>•</code>, <code>*</code> và gộp không trùng.`
+        : `Dán mỗi dòng 1 ${escapeHtml(nextDepthLabel.toLowerCase())} (cấp cuối). Tự bỏ dấu <code>-</code>, <code>•</code>, <code>*</code> ở đầu dòng.`;
+      const bulkPlaceholder = remainingDepth > 1
+        ? `- ${nextDepthShort} 1\n  - Mục con 1.1\n  - Mục con 1.2\n- ${nextDepthShort} 2`
+        : `- ${nextDepthShort} 1...\n- ${nextDepthShort} 2...\n- ${nextDepthShort} 3...`;
+
       const bulkBoxHtml = isBulkOpen ? `
         <div class="mastery-bulk-box">
-          <div class="mastery-bulk-hint">Dán mỗi dòng 1 ${escapeHtml(nextDepthLabel.toLowerCase())} (copy từ mục lục khóa học / PDF). Tự bỏ dấu <code>-</code>, <code>•</code>, <code>*</code> ở đầu dòng.</div>
-          <textarea class="ms-bulk-textarea" data-mn-bulk-text="${node.id}" rows="4" placeholder="- Mục 1...&#10;- Mục 2...&#10;- Mục 3..."></textarea>
-          <div class="mastery-bulk-actions">
-            <button type="button" class="btn-ghost btn-sm" data-mn-toggle-bulk="${node.id}">Đóng</button>
-            <button type="button" class="btn-primary btn-sm" data-mn-bulk-import="${node.id}">✓ Nhập tất cả</button>
+          <div class="mastery-bulk-hint">${bulkHintText}</div>
+          <textarea class="ms-bulk-textarea ms-outline-textarea" data-mn-bulk-text="${node.id}" data-mn-bulk-depth="${depth}" rows="4" placeholder="${escapeHtml(bulkPlaceholder)}"></textarea>
+          <div class="mastery-outline-footer">
+            <div class="outline-live-preview" data-mn-bulk-preview="${node.id}">Nhập hoặc dán danh sách để xem trước.</div>
+            <div class="mastery-bulk-actions">
+              <button type="button" class="btn-ghost btn-sm" data-mn-toggle-bulk="${node.id}">Đóng</button>
+              <button type="button" class="btn-primary btn-sm" data-mn-bulk-import="${node.id}">✓ Nhập tất cả</button>
+            </div>
           </div>
         </div>
       ` : '';
 
-      const aiBtnHtml = depth === 1
-        ? `<button type="button" class="btn-ghost btn-sm" data-ms-ai-syllabus="${node.id}" title="Dùng AI tách mục con từ ảnh chụp hoặc văn bản">✨ Tách từ ảnh/text</button>`
-        : '';
+      const aiBtnHtml = `<button type="button" class="btn-ghost btn-sm" data-ms-ai-syllabus="${node.id}" title="Dùng AI tách mục con từ ảnh chụp hoặc văn bản (tối đa ${remainingDepth} tầng)">✨ Tách từ ảnh/text</button>`;
 
       panelHtml = `
         <div class="mastery-subtopics-panel depth-panel-${depth}">
@@ -1548,7 +1576,7 @@
             <input type="text" class="mn-add-note" placeholder="Ghi chú ngắn (tùy chọn)..." />
             <div class="mastery-sub-add-btns">
               <button type="submit" class="btn-primary btn-sm">+ Thêm ${escapeHtml(nextDepthShort)}</button>
-              <button type="button" class="btn-ghost btn-sm ${isBulkOpen ? 'active-toggle' : ''}" data-mn-toggle-bulk="${node.id}">📋 Dán nhiều dòng</button>
+              <button type="button" class="btn-ghost btn-sm ${isBulkOpen ? 'active-toggle' : ''}" data-mn-toggle-bulk="${node.id}">${remainingDepth > 1 ? '📋 Dán nhiều tầng' : '📋 Dán nhiều dòng'}</button>
               ${aiBtnHtml}
             </div>
           </form>
@@ -2376,7 +2404,176 @@
       showToast('Đã thêm mục mới!');
     });
 
+    // Helper hiển thị xem trước số mục theo cấp cho Dán mục lục thụt lề
+    const formatOutlinePreviewText = (parsed, baseDepth) => {
+      if (!parsed || !parsed.totalCount) {
+        return 'Nhập hoặc dán mục lục thụt lề để xem trước số mục theo cấp.';
+      }
+      const parts = [];
+      (parsed.countsByLevel || []).forEach((cnt, idx) => {
+        if (cnt > 0) parts.push(`${cnt} cấp ${baseDepth + idx}`);
+      });
+      let text = `Sẽ tạo/gộp: ${parts.join(' · ')} (tổng ${parsed.totalCount} mục)`;
+      if (parsed.clampedCount > 0) {
+        text += ` · ⚠ ${parsed.clampedCount} dòng vượt quá ${getMaxDepth()} cấp sẽ được kẹp vào cấp ${getMaxDepth()}`;
+      }
+      return text;
+    };
+
+    const formatMergeResultToast = (res, clampedCount) => {
+      const parts = [];
+      if (res.addedNodes > 0) parts.push(`thêm ${res.addedNodes} mục mới`);
+      if (res.mergedBranches > 0) parts.push(`gộp vào ${res.mergedBranches} nhánh có sẵn`);
+      const extras = [];
+      if (res.skippedDups > 0) extras.push(`bỏ qua ${res.skippedDups} mục trùng`);
+      if ((clampedCount || 0) + (res.clampedNodes || 0) > 0) {
+        extras.push(`kẹp ${(clampedCount || 0) + (res.clampedNodes || 0)} mục vào cấp ${getMaxDepth()}`);
+      }
+      const extraText = extras.length ? ` (${extras.join(', ')})` : '';
+      return `✓ Đã ${parts.join(', ')}${extraText}!`;
+    };
+
+    const handleTabIndentKeydown = (e) => {
+      if (e.key !== 'Tab' || e.isComposing) return;
+      const ta = e.target;
+      if (!ta || !ta.classList?.contains('ms-outline-textarea')) return;
+      e.preventDefault();
+      const start = ta.selectionStart;
+      const end = ta.selectionEnd;
+      const val = ta.value;
+      if (e.shiftKey) {
+        const lineStart = val.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+        const linePrefix = val.slice(lineStart, lineStart + 2);
+        const removeLen = linePrefix === '  ' ? 2 : (val[lineStart] === '\t' || val[lineStart] === ' ' ? 1 : 0);
+        if (removeLen > 0) {
+          ta.value = val.slice(0, lineStart) + val.slice(lineStart + removeLen);
+          const nextPos = Math.max(lineStart, start - removeLen);
+          ta.setSelectionRange(nextPos, Math.max(nextPos, end - removeLen));
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      } else {
+        ta.value = val.slice(0, start) + '  ' + val.slice(end);
+        ta.setSelectionRange(start + 2, start + 2);
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    };
+
+    // Khung 📋 Dán mục lục 4 tầng ở cấp Môn học
+    const subjectOutlineBox = document.getElementById('mastery-subject-outline-box');
+    const subjectOutlineBtn = document.getElementById('btn-mastery-subject-outline');
+    const subjectOutlineTa = document.getElementById('input-mastery-subject-outline');
+    const subjectOutlinePrev = document.getElementById('mastery-subject-outline-preview');
+
+    const updateSubjectOutlinePreview = () => {
+      if (!subjectOutlineTa || !subjectOutlinePrev) return;
+      const M = window.StudyOSMastery;
+      if (!M || typeof M.parseIndentedOutline !== 'function') return;
+      const parsed = M.parseIndentedOutline(subjectOutlineTa.value || '', getMaxDepth());
+      subjectOutlinePrev.textContent = formatOutlinePreviewText(parsed, 1);
+      subjectOutlinePrev.classList.toggle('has-warning', parsed.clampedCount > 0);
+      subjectOutlinePrev.classList.toggle('has-data', parsed.totalCount > 0);
+    };
+
+    const toggleSubjectOutlineBox = (forceOpen) => {
+      if (!subjectOutlineBox) return;
+      const willOpen = typeof forceOpen === 'boolean'
+        ? forceOpen
+        : subjectOutlineBox.classList.contains('hidden');
+      subjectOutlineBox.classList.toggle('hidden', !willOpen);
+      subjectOutlineBtn?.classList.toggle('active-toggle', willOpen);
+      if (willOpen) {
+        updateSubjectOutlinePreview();
+        setTimeout(() => subjectOutlineTa?.focus(), 20);
+      }
+    };
+
+    subjectOutlineBtn?.addEventListener('click', () => toggleSubjectOutlineBox());
+    document.getElementById('btn-mastery-outline-close')?.addEventListener('click', () => toggleSubjectOutlineBox(false));
+
+    if (subjectOutlineTa) {
+      subjectOutlineTa.addEventListener('keydown', handleTabIndentKeydown);
+      subjectOutlineTa.addEventListener('input', (e) => {
+        if (!e.isComposing) updateSubjectOutlinePreview();
+      });
+      subjectOutlineTa.addEventListener('compositionend', updateSubjectOutlinePreview);
+    }
+
+    document.getElementById('btn-mastery-outline-sample')?.addEventListener('click', () => {
+      if (!subjectOutlineTa) return;
+      subjectOutlineTa.value = [
+        'Sách Chinh phục Toán 12',
+        '  Chương 1: Ứng dụng đạo hàm',
+        '    Dạng 1: Tính đơn điệu hàm số',
+        '      Bài tập 1–10: Cơ bản',
+        '      Bài tập 11–20: Chứa tham số m',
+        '    Dạng 2: Cực trị hàm số',
+        '  Chương 2: Nguyên hàm & Tích phân',
+        '    Dạng 1: Nguyên hàm cơ bản'
+      ].join('\n');
+      updateSubjectOutlinePreview();
+      subjectOutlineTa.focus();
+    });
+
+    document.getElementById('btn-mastery-outline-import')?.addEventListener('click', () => {
+      const M = window.StudyOSMastery;
+      if (!M || typeof M.parseIndentedOutline !== 'function' || typeof M.mergeOutlineTree !== 'function') return;
+      ensureMasteryState();
+      const curSub = state.mastery.find(s => s.id === activeMasterySubId);
+      if (!curSub || !subjectOutlineTa) return;
+
+      const parsed = M.parseIndentedOutline(subjectOutlineTa.value || '', getMaxDepth());
+      if (!parsed.totalCount) {
+        showToast('Chưa có dòng hợp lệ nào để nhập.');
+        return;
+      }
+
+      const res = M.mergeOutlineTree(curSub.id, null, parsed.nodes, { source: 'mastery-ui' });
+      if (!res.ok) {
+        showToast('Không thể nhập mục lục vào môn học này.');
+        return;
+      }
+
+      if (res.addedNodes > 0 || res.mergedBranches > 0) {
+        (res.touchedIds || []).forEach(id => expandedNodeIds.add(id));
+        subjectOutlineTa.value = '';
+        toggleSubjectOutlineBox(false);
+        renderMastery();
+        showToast(formatMergeResultToast(res, parsed.clampedCount));
+      } else if (res.skippedDups > 0) {
+        showToast(`Tất cả ${res.skippedDups} mục đều đã tồn tại trong "${curSub.name}".`);
+      } else {
+        showToast('Không có mục mới nào được thêm.');
+      }
+    });
+
     const topicListEl = document.getElementById('mastery-topic-list');
+
+    if (topicListEl) {
+      const updateBranchOutlinePreview = (ta) => {
+        if (!ta) return;
+        const nid = ta.dataset.mnBulkText;
+        const depth = Number(ta.dataset.mnBulkDepth) || 1;
+        const prevEl = topicListEl.querySelector(`[data-mn-bulk-preview="${nid}"]`);
+        const M = window.StudyOSMastery;
+        if (!prevEl || !M || typeof M.parseIndentedOutline !== 'function') return;
+        const remaining = Math.max(1, getMaxDepth() - depth);
+        const parsed = M.parseIndentedOutline(ta.value || '', remaining);
+        prevEl.textContent = formatOutlinePreviewText(parsed, depth + 1);
+        prevEl.classList.toggle('has-warning', parsed.clampedCount > 0);
+        prevEl.classList.toggle('has-data', parsed.totalCount > 0);
+      };
+
+      topicListEl.addEventListener('keydown', handleTabIndentKeydown);
+      topicListEl.addEventListener('input', (e) => {
+        if (e.isComposing) return;
+        const ta = e.target.closest('[data-mn-bulk-text]');
+        if (ta) updateBranchOutlinePreview(ta);
+      });
+      topicListEl.addEventListener('compositionend', (e) => {
+        const ta = e.target.closest('[data-mn-bulk-text]');
+        if (ta) updateBranchOutlinePreview(ta);
+      });
+    }
 
     topicListEl?.addEventListener('submit', (e) => {
       const addForm = e.target.closest('[data-mn-add-form]');
@@ -2538,7 +2735,7 @@
         return;
       }
 
-      // Nhập nhiều dòng vào nhánh
+      // Nhập nhiều dòng / nhiều tầng vào nhánh
       const bulkImport = e.target.closest('[data-mn-bulk-import]');
       if (bulkImport && M) {
         e.stopPropagation();
@@ -2546,48 +2743,40 @@
         const found = M.findNode(nid, curSub.id);
         const ta = topicListEl.querySelector(`[data-mn-bulk-text="${nid}"]`);
         if (!found || !ta) return;
-        if (found.depth >= getMaxDepth()) {
-          showToast('Đã đạt giới hạn tối đa 4 cấp!');
+        const maxDepth = getMaxDepth();
+        if (found.depth >= maxDepth) {
+          showToast(`Đã đạt giới hạn tối đa ${maxDepth} cấp!`);
           return;
         }
-        const existingKeys = new Set((found.node.subtopics || []).map(s => (s.name || '').trim().toLowerCase()));
-        const rawLines = (ta.value || '').split(/\r?\n/);
-        let added = 0;
-        let skipped = 0;
 
-        rawLines.forEach(line => {
-          const cleaned = line.trim().replace(/^[-•*+]\s+/, '').trim();
-          if (!cleaned) return;
-          const key = cleaned.toLowerCase();
-          if (existingKeys.has(key)) {
-            skipped++;
-            return;
-          }
-          existingKeys.add(key);
-          const res = M.addNode(curSub.id, nid, { name: cleaned }, { source: 'mastery-ui', skipSave: true, silent: true });
-          if (res.ok) added++;
-        });
-
-        if (added > 0) {
-          expandedNodeIds.add(nid);
-          openBulkPasteIds.delete(nid);
-          saveState();
-          window.dispatchEvent(new CustomEvent('studyos:mastery-changed', {
-            detail: { source: 'mastery-ui', subjectId: curSub.id, nodeId: nid, action: 'bulk-add' }
-          }));
-          renderMastery();
-          showToast(skipped > 0
-            ? `Đã thêm ${added} mục (bỏ qua ${skipped} dòng trùng).`
-            : `Đã thêm ${added} mục mới!`);
-        } else if (skipped > 0) {
-          showToast(`Tất cả ${skipped} dòng đều đã tồn tại.`);
-        } else {
+        const remainingDepth = Math.max(1, maxDepth - found.depth);
+        const parsed = M.parseIndentedOutline(ta.value || '', remainingDepth);
+        if (!parsed.totalCount) {
           showToast('Chưa có dòng hợp lệ để nhập.');
+          return;
+        }
+
+        const res = M.mergeOutlineTree(curSub.id, nid, parsed.nodes, { source: 'mastery-ui' });
+        if (!res.ok) {
+          showToast(res.reason === 'MAX_DEPTH' ? `Đã đạt giới hạn tối đa ${maxDepth} cấp!` : 'Không thể nhập mục con.');
+          return;
+        }
+
+        if (res.addedNodes > 0 || res.mergedBranches > 0) {
+          expandedNodeIds.add(nid);
+          (res.touchedIds || []).forEach(id => expandedNodeIds.add(id));
+          openBulkPasteIds.delete(nid);
+          renderMastery();
+          showToast(formatMergeResultToast(res, parsed.clampedCount));
+        } else if (res.skippedDups > 0) {
+          showToast(`Tất cả ${res.skippedDups} mục đều đã tồn tại.`);
+        } else {
+          showToast('Chưa có mục mới nào được thêm.');
         }
         return;
       }
 
-      // AI Tách từ ảnh/text (ở cấp 1)
+      // AI Tách từ ảnh/text (ở bất kỳ nhánh depth < 4)
       const aiSubBtn = e.target.closest('[data-ms-ai-syllabus]');
       if (aiSubBtn) {
         e.stopPropagation();
@@ -2595,10 +2784,13 @@
         if (window.StudyOSAuto && typeof window.StudyOSAuto.openAiSyllabusModal === 'function') {
           window.StudyOSAuto.openAiSyllabusModal({
             subjectId: curSub.id,
+            targetParentId: tid,
             targetTopicId: tid,
             onImported: (info) => {
               if (info?.subjectId) activeMasterySubId = info.subjectId;
-              (info?.touchedTopicIds || [tid]).forEach(id => expandedNodeIds.add(id));
+              const toExpand = info?.touchedIds || info?.touchedTopicIds || [tid];
+              toExpand.forEach(id => expandedNodeIds.add(id));
+              if (tid) expandedNodeIds.add(tid);
               ensureMasteryState();
               renderMastery();
             }
@@ -2776,10 +2968,11 @@
       if (window.StudyOSAuto && typeof window.StudyOSAuto.openAiSyllabusModal === 'function') {
         window.StudyOSAuto.openAiSyllabusModal({
           subjectId: activeMasterySubId,
+          targetParentId: '',
           targetTopicId: '',
           onImported: (info) => {
             if (info?.subjectId) activeMasterySubId = info.subjectId;
-            (info?.touchedTopicIds || []).forEach(id => expandedNodeIds.add(id));
+            (info?.touchedIds || info?.touchedTopicIds || []).forEach(id => expandedNodeIds.add(id));
             ensureMasteryState();
             renderMastery();
           }

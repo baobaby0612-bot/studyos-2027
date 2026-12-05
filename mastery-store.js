@@ -827,6 +827,210 @@
     return `${sec}s`;
   }
 
+  function normOutlineName(raw) {
+    return String(raw || '')
+      .normalize('NFC')
+      .toLowerCase()
+      .replace(/^[\s\-–—•*+▪◦📌👉]+/u, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function parseIndentedOutline(rawText, maxDepth = MAX_DEPTH) {
+    const limit = Math.max(1, Math.min(MAX_DEPTH, Math.floor(Number(maxDepth) || MAX_DEPTH)));
+    const lines = String(rawText || '').split(/\r?\n/);
+    const roots = [];
+    const indentStack = [];
+    const nodeStack = [];
+    const countsByLevel = [0, 0, 0, 0];
+    let totalCount = 0;
+    let clampedCount = 0;
+
+    for (let i = 0; i < lines.length; i++) {
+      const rawLine = lines[i];
+      if (!rawLine || !rawLine.trim()) continue;
+
+      const leadingMatch = rawLine.match(/^[\t ]*/);
+      const leadingStr = leadingMatch ? leadingMatch[0] : '';
+      const indent = leadingStr.replace(/\t/g, '  ').length;
+
+      const cleanedName = rawLine
+        .trim()
+        .replace(/^[-•*+▪◦]+\s+/, '')
+        .trim();
+      if (!cleanedName) continue;
+
+      if (indentStack.length === 0) {
+        indentStack.push(indent);
+      } else if (indent > indentStack[indentStack.length - 1]) {
+        indentStack.push(indent);
+      } else {
+        while (indentStack.length > 1 && indent < indentStack[indentStack.length - 1]) {
+          indentStack.pop();
+        }
+        if (indent > indentStack[indentStack.length - 1]) {
+          indentStack.push(indent);
+        } else if (indent < indentStack[indentStack.length - 1]) {
+          indentStack[indentStack.length - 1] = indent;
+        }
+      }
+
+      const rawLevelIdx = indentStack.length - 1;
+      let effectiveIdx = rawLevelIdx;
+      if (rawLevelIdx >= limit) {
+        effectiveIdx = limit - 1;
+        clampedCount++;
+      }
+
+      const item = {
+        name: cleanedName,
+        note: '',
+        subtopics: []
+      };
+
+      if (effectiveIdx === 0 || !nodeStack[effectiveIdx - 1]) {
+        roots.push(item);
+        effectiveIdx = 0;
+      } else {
+        nodeStack[effectiveIdx - 1].subtopics.push(item);
+      }
+
+      nodeStack[effectiveIdx] = item;
+      nodeStack.length = effectiveIdx + 1;
+      countsByLevel[effectiveIdx] = (countsByLevel[effectiveIdx] || 0) + 1;
+      totalCount++;
+    }
+
+    return {
+      nodes: roots,
+      countsByLevel,
+      totalCount,
+      clampedCount
+    };
+  }
+
+  function mergeOutlineTree(subjectId, parentId, outlineNodes, opts) {
+    ensureState();
+    const sub = getSubject(subjectId);
+    if (!sub) return { ok: false, reason: 'SUBJECT_NOT_FOUND' };
+
+    let targetArr = sub.topics;
+    let baseDepth = 1;
+
+    if (parentId) {
+      const found = findNode(parentId, sub.id);
+      if (!found || found.subject.id !== sub.id) {
+        return { ok: false, reason: 'PARENT_NOT_FOUND' };
+      }
+      if (found.depth >= MAX_DEPTH) {
+        return { ok: false, reason: 'MAX_DEPTH' };
+      }
+      if (!Array.isArray(found.node.subtopics)) found.node.subtopics = [];
+      targetArr = found.node.subtopics;
+      baseDepth = found.depth + 1;
+    }
+
+    let addedNodes = 0;
+    let mergedBranches = 0;
+    let skippedDups = 0;
+    let clampedNodes = 0;
+    const touchedIds = new Set();
+
+    function mergeInto(destArr, srcList, curDepth, ancestorId) {
+      if (!Array.isArray(srcList) || !srcList.length) return;
+      const existingMap = new Map();
+      for (let i = 0; i < destArr.length; i++) {
+        const key = normOutlineName(destArr[i]?.name);
+        if (key && !existingMap.has(key)) {
+          existingMap.set(key, destArr[i]);
+        }
+      }
+
+      for (let i = 0; i < srcList.length; i++) {
+        const src = srcList[i];
+        if (!src || typeof src !== 'object') continue;
+        const cleanName = String(src.name || src.topic || src.title || '').trim();
+        const norm = normOutlineName(cleanName);
+        if (!cleanName || !norm) continue;
+
+        const rawChildren = Array.isArray(src.subtopics) ? src.subtopics : [];
+        const canRecurse = curDepth < MAX_DEPTH;
+        const existing = existingMap.get(norm);
+
+        if (existing) {
+          if (rawChildren.length > 0 && canRecurse) {
+            if (!Array.isArray(existing.subtopics)) existing.subtopics = [];
+            const prevAdded = addedNodes;
+            const prevMerged = mergedBranches;
+            mergeInto(existing.subtopics, rawChildren, curDepth + 1, existing.id);
+            if (addedNodes > prevAdded || mergedBranches > prevMerged) {
+              mergedBranches++;
+              touchedIds.add(existing.id);
+              if (ancestorId) touchedIds.add(ancestorId);
+            } else {
+              skippedDups++;
+            }
+          } else {
+            skippedDups++;
+            if (rawChildren.length > 0 && !canRecurse) {
+              clampedNodes += rawChildren.length;
+              mergeInto(destArr, rawChildren, curDepth, ancestorId);
+            }
+          }
+        } else {
+          const newNode = normalizeNode({
+            name: cleanName,
+            note: typeof src.note === 'string' ? src.note.trim() : '',
+            link: typeof src.link === 'string' ? src.link.trim() : '',
+            level: 0,
+            status: 'todo',
+            priority: 'none',
+            dueDate: '',
+            directSeconds: 0,
+            subtopics: []
+          }, curDepth);
+          destArr.push(newNode);
+          existingMap.set(norm, newNode);
+          addedNodes++;
+          touchedIds.add(newNode.id);
+          if (ancestorId) touchedIds.add(ancestorId);
+
+          if (rawChildren.length > 0) {
+            if (canRecurse) {
+              mergeInto(newNode.subtopics, rawChildren, curDepth + 1, newNode.id);
+            } else {
+              clampedNodes += rawChildren.length;
+              mergeInto(destArr, rawChildren, curDepth, ancestorId);
+            }
+          }
+        }
+      }
+    }
+
+    mergeInto(targetArr, Array.isArray(outlineNodes) ? outlineNodes : [], baseDepth, parentId || null);
+
+    const touchedList = Array.from(touchedIds);
+    if (addedNodes > 0 || mergedBranches > 0) {
+      commitMutation({
+        action: 'outline-import',
+        subjectId: sub.id,
+        parentId: parentId || null,
+        addedNodes,
+        mergedBranches,
+        touchedIds: touchedList
+      }, Object.assign({ source: 'outline-import' }, opts || {}));
+    }
+
+    return {
+      ok: true,
+      addedNodes,
+      mergedBranches,
+      skippedDups,
+      clampedNodes,
+      touchedIds: touchedList
+    };
+  }
+
   const api = {
     MAX_DEPTH,
     SUBJECT_COLORS,
@@ -859,7 +1063,10 @@
     setSubtreeLevel,
     markNodeFocused,
     creditSeconds,
-    formatDurationShort
+    formatDurationShort,
+    normOutlineName,
+    parseIndentedOutline,
+    mergeOutlineTree
   };
 
   if (root) {

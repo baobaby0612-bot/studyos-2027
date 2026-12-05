@@ -2538,121 +2538,218 @@
     });
   }
 
-  // ================= C2: AI SYLLABUS EXTRACTOR MODAL =================
+  // ================= C2: AI SYLLABUS EXTRACTOR MODAL (4-LEVEL RECURSIVE) =================
 
   let aiSyllabusImage = null;
-  let aiSyllabusPreview = []; // [{ id, selected, topic, note, subtopics: [{ id, selected, name, note }] }]
+  let aiSyllabusPreview = []; // Recursive: [{ id, selected, name, note, subtopics: [...] }]
   let aiSyllabusOnImported = null;
 
   function normMasteryName(raw) {
+    if (window.StudyOSMastery && typeof window.StudyOSMastery.normOutlineName === 'function') {
+      return window.StudyOSMastery.normOutlineName(raw);
+    }
     return String(raw || '')
+      .normalize('NFC')
       .toLowerCase()
-      .replace(/^[\s\-–—•*+📌👉]+/u, '')
+      .replace(/^[\s\-–—•*+▪◦📌👉]+/u, '')
       .replace(/\s+/g, ' ')
       .trim();
   }
 
-  function buildSyllabusPrompt(mode, subjectName, topicName) {
-    if (mode === 'subtopics') {
-      return [
-        `Bạn là trợ lý học tập THPT, đang tách danh sách các DẠNG TOÁN / DẠNG BÀI NHỎ thuộc chuyên đề "${topicName || 'hiện tại'}" (môn ${subjectName || 'hiện tại'}) từ ảnh chụp mục lục hoặc văn bản đề cương.`,
-        'CHỈ trả về DUY NHẤT 1 JSON array hợp lệ theo schema:',
+  function getAiSyllabusMaxDepth() {
+    return (window.StudyOSMastery && Number(window.StudyOSMastery.MAX_DEPTH)) || 4;
+  }
+
+  function getAiSyllabusTargetContext() {
+    const maxDepth = getAiSyllabusMaxDepth();
+    const subId = document.getElementById('ai-syl-subject')?.value || '';
+    const targetParentId = document.getElementById('ai-syl-target-parent')?.value || '';
+    const subjects = Array.isArray(state?.mastery) ? state.mastery : [];
+    const curSub = subjects.find((s) => s.id === subId) || subjects[0] || null;
+
+    if (!curSub) {
+      return {
+        subId: '',
+        curSub: null,
+        targetParentId: '',
+        targetParentNode: null,
+        targetArr: [],
+        targetPathText: '',
+        baseDepth: 1,
+        remainingDepth: maxDepth
+      };
+    }
+
+    if (targetParentId && window.StudyOSMastery && typeof window.StudyOSMastery.findNode === 'function') {
+      const found = window.StudyOSMastery.findNode(targetParentId, curSub.id);
+      if (found && found.subject.id === curSub.id && found.depth < maxDepth) {
+        const remaining = Math.max(1, maxDepth - found.depth);
+        const pathLabels = [curSub.name].concat((found.path || []).map((n) => n.name));
+        return {
+          subId: curSub.id,
+          curSub,
+          targetParentId: found.node.id,
+          targetParentNode: found.node,
+          targetArr: Array.isArray(found.node.subtopics) ? found.node.subtopics : [],
+          targetPathText: pathLabels.join(' › '),
+          baseDepth: found.depth + 1,
+          remainingDepth: remaining
+        };
+      }
+    }
+
+    return {
+      subId: curSub.id,
+      curSub,
+      targetParentId: '',
+      targetParentNode: null,
+      targetArr: Array.isArray(curSub.topics) ? curSub.topics : [],
+      targetPathText: curSub.name,
+      baseDepth: 1,
+      remainingDepth: maxDepth
+    };
+  }
+
+  function buildSyllabusPrompt(subjectName, targetPathText, remainingDepth) {
+    const depth = Math.max(1, Math.min(getAiSyllabusMaxDepth(), Number(remainingDepth) || 4));
+    const whereText = targetPathText
+      ? `vị trí "${targetPathText}" (môn ${subjectName || 'hiện tại'})`
+      : `môn ${subjectName || 'hiện tại'}`;
+
+    let schemaLines = [];
+    if (depth === 1) {
+      schemaLines = [
+        '[',
+        '  { "name": "Mục 1: Tên bài tập / dạng toán nhỏ", "note": "" },',
+        '  { "name": "Mục 2: ...", "note": "" }',
+        ']'
+      ];
+    } else if (depth === 2) {
+      schemaLines = [
         '[',
         '  {',
-        `    "topic": "${topicName || 'Chuyên đề'}",`,
+        '    "name": "Dạng 1 / Chương 1: ...",',
         '    "note": "",',
         '    "subtopics": [',
-        '      { "name": "Dạng 1: Tên dạng toán nhỏ ngắn gọn, rõ ý", "note": "" },',
-        '      { "name": "Dạng 2: ...", "note": "" }',
+        '      { "name": "Bài 1: ...", "note": "" },',
+        '      { "name": "Bài 2: ...", "note": "" }',
         '    ]',
         '  }',
-        ']',
-        'Quy tắc: Giữ đúng tiếng Việt có dấu, loại bỏ số trang/ký tự rác, không trùng lặp.'
-      ].join('\n');
+        ']'
+      ];
+    } else if (depth === 3) {
+      schemaLines = [
+        '[',
+        '  {',
+        '    "name": "Chương 1: ...",',
+        '    "note": "",',
+        '    "subtopics": [',
+        '      {',
+        '        "name": "Dạng 1: ...",',
+        '        "subtopics": [',
+        '          { "name": "Bài tập 1–10: ..." }',
+        '        ]',
+        '      }',
+        '    ]',
+        '  }',
+        ']'
+      ];
+    } else {
+      schemaLines = [
+        '[',
+        '  {',
+        '    "name": "Tên sách / Khóa học / Chuyên đề lớn",',
+        '    "note": "",',
+        '    "subtopics": [',
+        '      {',
+        '        "name": "Chương 1: ...",',
+        '        "subtopics": [',
+        '          {',
+        '            "name": "Dạng 1: ...",',
+        '            "subtopics": [',
+        '              { "name": "Bài tập 1–10: ..." }',
+        '            ]',
+        '          }',
+        '        ]',
+        '      }',
+        '    ]',
+        '  }',
+        ']'
+      ];
     }
+
     return [
-      `Bạn là trợ lý học tập THPT, đang tách mục lục sách / khóa học môn ${subjectName || 'hiện tại'} thành cây CHUYÊN ĐỀ và các DẠNG TOÁN NHỎ.`,
-      'CHỈ trả về DUY NHẤT 1 JSON array hợp lệ theo schema sau (không giải thích thêm):',
-      '[',
-      '  {',
-      '    "topic": "Tên chuyên đề / chương lớn",',
-      '    "note": "",',
-      '    "subtopics": [',
-      '      { "name": "Dạng 1: Tên dạng toán nhỏ", "note": "" },',
-      '      { "name": "Dạng 2: Tên dạng toán nhỏ", "note": "" }',
-      '    ]',
-      '  }',
-      ']',
-      'Quy tắc: Giữ đúng tiếng Việt có dấu, bỏ số trang và ký tự trang trí thừa, gộp các bài cùng chuyên đề vào chung 1 object.'
+      `Bạn là trợ lý học tập THPT, đang tách mục lục sách / khóa học / đề cương để nhập vào ${whereText} dưới dạng cây phân cấp tối đa ${depth} tầng.`,
+      'CHỈ trả về DUY NHẤT 1 JSON array hợp lệ theo schema đệ quy sau (không giải thích thêm):',
+      ...schemaLines,
+      'Quy tắc bắt buộc:',
+      '1. Giữ đúng tiếng Việt có dấu, loại bỏ số trang, dấu chấm nối (....) và ký tự trang trí thừa.',
+      `2. Tuyệt đối KHÔNG vượt quá ${depth} cấp lồng nhau (nếu mục lục nguồn có ít cấp hơn ${depth} thì giữ nguyên đúng số cấp tự nhiên, không ép thêm tầng giả).`,
+      '3. Gộp các mục con thuộc cùng một chương/chuyên đề vào đúng mảng "subtopics" của cha, không tạo trùng lặp.'
     ].join('\n');
   }
 
-  function normalizeSyllabusAiData(parsed, fallbackTopicName) {
-    const arr = Array.isArray(parsed)
-      ? parsed
-      : (Array.isArray(parsed?.topics) ? parsed.topics : (parsed && typeof parsed === 'object' ? [parsed] : []));
-    const out = [];
+  function normalizeSyllabusAiData(parsed, remainingDepth) {
+    const maxLevels = Math.max(1, Math.min(getAiSyllabusMaxDepth(), Number(remainingDepth) || getAiSyllabusMaxDepth()));
 
-    // Nếu AI trả về mảng chuỗi đơn ["Dạng 1", "Dạng 2"] hoặc mảng {name: "..."}
-    const looksLikeFlatSubtopics = arr.length > 0 && arr.every((item) => (
-      typeof item === 'string' ||
-      (item && typeof item === 'object' && typeof item.name === 'string' && !item.topic && !Array.isArray(item.subtopics))
-    ));
+    let rootArr = [];
+    if (Array.isArray(parsed)) {
+      rootArr = parsed;
+    } else if (parsed && typeof parsed === 'object') {
+      if (Array.isArray(parsed.topics)) rootArr = parsed.topics;
+      else if (Array.isArray(parsed.subtopics)) rootArr = parsed.subtopics;
+      else if (Array.isArray(parsed.children)) rootArr = parsed.children;
+      else if (Array.isArray(parsed.items)) rootArr = parsed.items;
+      else rootArr = [parsed];
+    }
 
-    if (looksLikeFlatSubtopics) {
-      const subs = arr
-        .map((item) => {
-          const name = typeof item === 'string' ? item.trim() : String(item.name || '').trim();
-          const note = typeof item === 'object' && typeof item.note === 'string' ? item.note.trim() : '';
-          return name ? { id: uid(), selected: true, name, note } : null;
-        })
-        .filter(Boolean);
-      if (subs.length) {
-        out.push({
-          id: uid(),
-          selected: true,
-          topic: fallbackTopicName || 'Chuyên đề mới',
-          note: '',
-          subtopics: subs
-        });
+    function normalizeList(list, curLevel) {
+      const out = [];
+      if (!Array.isArray(list)) return out;
+
+      for (let i = 0; i < list.length; i++) {
+        const raw = list[i];
+        if (typeof raw === 'string') {
+          const name = raw.trim();
+          if (name) {
+            out.push({ id: uid(), selected: true, name, note: '', subtopics: [] });
+          }
+          continue;
+        }
+        if (!raw || typeof raw !== 'object') continue;
+
+        const name = String(raw.name || raw.topic || raw.title || '').trim();
+        const note = typeof raw.note === 'string' ? raw.note.trim() : '';
+        const rawChildren = Array.isArray(raw.subtopics)
+          ? raw.subtopics
+          : (Array.isArray(raw.children)
+              ? raw.children
+              : (Array.isArray(raw.items) ? raw.items : []));
+
+        if (!name && !rawChildren.length) continue;
+
+        if (curLevel >= maxLevels) {
+          // Đã đạt giới hạn tầng cho phép: giữ node hiện tại và trải phẳng hậu duệ vào cùng cấp thay vì tạo tầng vượt giới hạn
+          if (name) {
+            out.push({ id: uid(), selected: true, name, note, subtopics: [] });
+          }
+          if (rawChildren.length) {
+            const flattened = normalizeList(rawChildren, maxLevels);
+            flattened.forEach((f) => out.push(f));
+          }
+        } else {
+          const children = normalizeList(rawChildren, curLevel + 1);
+          if (name) {
+            out.push({ id: uid(), selected: true, name, note, subtopics: children });
+          } else {
+            children.forEach((c) => out.push(c));
+          }
+        }
       }
       return out;
     }
 
-    arr.forEach((item) => {
-      if (!item || typeof item !== 'object') return;
-      const topicName = String(item.topic || item.name || item.title || fallbackTopicName || '').trim();
-      const topicNote = typeof item.note === 'string' ? item.note.trim() : '';
-      const rawSubs = Array.isArray(item.subtopics)
-        ? item.subtopics
-        : (Array.isArray(item.items) ? item.items : []);
-      const subs = rawSubs
-        .map((st) => {
-          if (typeof st === 'string') {
-            const name = st.trim();
-            return name ? { id: uid(), selected: true, name, note: '' } : null;
-          }
-          if (st && typeof st === 'object') {
-            const name = String(st.name || st.title || '').trim();
-            const note = typeof st.note === 'string' ? st.note.trim() : '';
-            return name ? { id: uid(), selected: true, name, note } : null;
-          }
-          return null;
-        })
-        .filter(Boolean);
-
-      if (topicName || subs.length) {
-        out.push({
-          id: uid(),
-          selected: true,
-          topic: topicName || fallbackTopicName || 'Chuyên đề mới',
-          note: topicNote,
-          subtopics: subs
-        });
-      }
-    });
-
-    return out;
+    return normalizeList(rootArr, 1);
   }
 
   function injectAiSyllabusModal() {
@@ -2663,8 +2760,8 @@
         <div class="modal-box modal-xl">
           <div class="modal-header">
             <div>
-              <h2>✨ AI Tách mục lục Chuyên đề &amp; Dạng toán</h2>
-              <div class="smart-sched-subtitle">Dán ảnh chụp mục lục sách/khóa học hoặc dán đề cương văn bản — AI tách cây &amp; gộp thông minh không trùng lặp.</div>
+              <h2>✨ AI Tách mục lục cây 4 tầng</h2>
+              <div class="smart-sched-subtitle">Dán ảnh chụp mục lục sách/khóa học hoặc đề cương văn bản — AI tách cây tối đa 4 cấp &amp; gộp thông minh không trùng lặp.</div>
             </div>
             <div class="ai-modal-head-right">
               <button type="button" class="btn-ghost btn-sm" id="btn-ai-syl-settings">⚙ API Key</button>
@@ -2672,21 +2769,19 @@
             </div>
           </div>
           <div class="modal-body">
-            <div class="ai-syl-config-grid">
-              <div class="form-group">
-                <label for="ai-syl-mode">Chế độ nhập</label>
-                <select id="ai-syl-mode">
-                  <option value="tree">Tách nhiều Chuyên đề + Dạng toán nhỏ</option>
-                  <option value="subtopics">Chỉ tách các Dạng toán nhỏ (vào 1 chuyên đề)</option>
-                </select>
+            <div class="ai-syl-config-head">
+              <div class="ai-syl-config-grid">
+                <div class="form-group">
+                  <label for="ai-syl-subject">Môn học đích</label>
+                  <select id="ai-syl-subject"></select>
+                </div>
+                <div class="form-group">
+                  <label for="ai-syl-target-parent">Vị trí nhập đích</label>
+                  <select id="ai-syl-target-parent"></select>
+                </div>
               </div>
-              <div class="form-group">
-                <label for="ai-syl-subject">Môn học đích</label>
-                <select id="ai-syl-subject"></select>
-              </div>
-              <div class="form-group hidden" id="ai-syl-target-topic-wrap">
-                <label for="ai-syl-target-topic">Chuyên đề đích</label>
-                <select id="ai-syl-target-topic"></select>
+              <div class="ai-syl-depth-row">
+                <span class="ai-syl-depth-badge" id="ai-syl-depth-badge">Độ sâu cho phép: tối đa 4 tầng</span>
               </div>
             </div>
 
@@ -2709,7 +2804,7 @@
 
               <div class="ai-syl-text-col">
                 <label class="ai-section-lbl" for="ai-syl-text-input">Hoặc dán văn bản mục lục / đề cương</label>
-                <textarea id="ai-syl-text-input" class="smart-sched-textarea ai-syl-textarea" rows="4" placeholder="VD:&#10;Chương 1: Ứng dụng đạo hàm&#10;- Bài 1: Tính đơn điệu và cực trị&#10;- Bài 2: GTLN - GTNN..."></textarea>
+                <textarea id="ai-syl-text-input" class="smart-sched-textarea ai-syl-textarea" rows="4" placeholder="VD:&#10;Sách Chinh phục Toán 12&#10;  Chương 1: Ứng dụng đạo hàm&#10;    Dạng 1: Tính đơn điệu&#10;      Bài tập 1–10: Cơ bản"></textarea>
               </div>
             </div>
 
@@ -2725,13 +2820,13 @@
 
             <div class="exam-ai-panel hidden" id="ai-syl-fallback-box">
               <div class="ai-fallback-intro">
-                <strong>Chế độ 0đ:</strong> Copy Prompt → dán kèm ảnh/mục lục vào Gemini Web → dán JSON kết quả vào ô dưới để xem trước dạng cây.
+                <strong>Chế độ 0đ:</strong> Copy Prompt (tự khớp độ sâu vị trí đích) → dán kèm ảnh/mục lục vào Gemini Web → dán JSON kết quả vào ô dưới để xem trước dạng cây.
               </div>
               <div class="ai-fallback-toolbar">
                 <button type="button" class="btn-ghost btn-sm" id="btn-ai-syl-copy-prompt">📋 Copy Prompt tách mục lục</button>
                 <button type="button" class="btn-ghost btn-sm" id="btn-ai-syl-clear-json">Xóa ô JSON</button>
               </div>
-              <textarea id="ai-syl-json-input" class="ai-json-textarea" rows="4" placeholder='[{"topic":"Ứng dụng đạo hàm","subtopics":[{"name":"Dạng 1: Đơn điệu"},{"name":"Dạng 2: Cực trị"}]}]'></textarea>
+              <textarea id="ai-syl-json-input" class="ai-json-textarea" rows="4" placeholder='[{"name":"Sách Toán 12","subtopics":[{"name":"Chương 1: Đạo hàm","subtopics":[{"name":"Dạng 1: Đơn điệu","subtopics":[{"name":"Bài tập 1–10"}]}]}]}]'></textarea>
               <div class="ai-fallback-apply-row">
                 <button type="button" class="btn-primary btn-sm" id="btn-ai-syl-parse-json">✓ Xem trước cây từ JSON</button>
               </div>
@@ -2740,7 +2835,7 @@
             <div class="smart-sched-preview-head">
               <div class="smart-sched-preview-title">
                 <strong>Xem trước &amp; Chỉnh sửa cây mục lục</strong>
-                <span class="smart-sched-count-pill" id="ai-syl-count-pill">0 chuyên đề · 0 dạng</span>
+                <span class="smart-sched-count-pill" id="ai-syl-count-pill">0 mục</span>
               </div>
               <button type="button" class="btn-ghost btn-sm hidden" id="btn-ai-syl-toggle-all">Bỏ chọn tất cả</button>
             </div>
@@ -2748,7 +2843,7 @@
             <div id="ai-syl-tree-preview" class="ai-syl-tree-preview"></div>
 
             <div class="modal-footer smart-sched-footer">
-              <div class="smart-sched-footer-hint">Tự động gộp thông minh vào chuyên đề cùng tên, không tạo trùng dạng toán đã có.</div>
+              <div class="smart-sched-footer-hint">Tự động gộp thông minh các nhánh trùng tên &amp; đồng bộ tức thì sang Pomodoro Tasks.</div>
               <div class="modal-footer-right">
                 <button type="button" class="btn-ghost" data-close-modal="modal-ai-syllabus">Hủy</button>
                 <button type="button" class="btn-primary" id="btn-ai-syl-import" disabled>✓ Nhập vào Bản đồ chuyên đề</button>
@@ -2776,10 +2871,20 @@
     el.className = `ai-inline-status is-${type || 'info'}`;
   }
 
-  function populateAiSyllabusSelects(preferredSubId, preferredTopicId) {
+  function updateAiSyllabusDepthBadge() {
+    const badge = document.getElementById('ai-syl-depth-badge');
+    if (!badge) return;
+    const ctx = getAiSyllabusTargetContext();
+    const destHint = ctx.targetParentNode
+      ? `Vào nhánh cấp ${ctx.baseDepth - 1} · `
+      : 'Tại gốc môn học · ';
+    badge.textContent = `${destHint}Độ sâu cho phép: tối đa ${ctx.remainingDepth} tầng`;
+  }
+
+  function populateAiSyllabusSelects(preferredSubId, preferredParentId) {
     const subSel = document.getElementById('ai-syl-subject');
-    const topicSel = document.getElementById('ai-syl-target-topic');
-    if (!subSel || !topicSel || typeof state === 'undefined') return;
+    const parentSel = document.getElementById('ai-syl-target-parent');
+    if (!subSel || !parentSel || typeof state === 'undefined') return;
 
     const subjects = Array.isArray(state.mastery) ? state.mastery : [];
     subSel.innerHTML = subjects.map((s) => (
@@ -2790,72 +2895,126 @@
       subSel.value = preferredSubId;
     }
 
-    refreshAiSyllabusTopicSelect(preferredTopicId);
+    refreshAiSyllabusParentSelect(preferredParentId);
   }
 
-  function refreshAiSyllabusTopicSelect(preferredTopicId) {
+  function refreshAiSyllabusParentSelect(preferredParentId) {
     const subSel = document.getElementById('ai-syl-subject');
-    const topicSel = document.getElementById('ai-syl-target-topic');
-    const modeSel = document.getElementById('ai-syl-mode');
-    const topicWrap = document.getElementById('ai-syl-target-topic-wrap');
-    if (!subSel || !topicSel || typeof state === 'undefined') return;
+    const parentSel = document.getElementById('ai-syl-target-parent');
+    if (!subSel || !parentSel || typeof state === 'undefined') return;
 
+    const maxDepth = getAiSyllabusMaxDepth();
     const curSub = (state.mastery || []).find((s) => s.id === subSel.value) || (state.mastery || [])[0];
-    const topics = curSub && Array.isArray(curSub.topics) ? curSub.topics : [];
-    topicSel.innerHTML = topics.length
-      ? topics.map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)}</option>`).join('')
-      : '<option value="">(Môn này chưa có chuyên đề nào)</option>';
+    const opts = [`<option value="">(Gốc môn học — tách tối đa ${maxDepth} tầng)</option>`];
+    const validIds = new Set(['']);
 
-    if (preferredTopicId && topics.some((t) => t.id === preferredTopicId)) {
-      topicSel.value = preferredTopicId;
+    const walk = (nodes, depth) => {
+      if (!Array.isArray(nodes) || depth >= maxDepth) return;
+      nodes.forEach((nd) => {
+        if (!nd || !nd.id) return;
+        const remain = maxDepth - depth;
+        const prefix = depth === 1 ? '' : (depth === 2 ? '  └─ ' : '    └─ ');
+        opts.push(
+          `<option value="${escapeHtml(nd.id)}">${escapeHtml(prefix + (nd.name || '(Không tên)'))} (tối đa ${remain} tầng con)</option>`
+        );
+        validIds.add(nd.id);
+        if (Array.isArray(nd.subtopics) && nd.subtopics.length && depth + 1 < maxDepth) {
+          walk(nd.subtopics, depth + 1);
+        }
+      });
+    };
+
+    if (curSub && Array.isArray(curSub.topics)) {
+      walk(curSub.topics, 1);
     }
 
-    if (topicWrap && modeSel) {
-      topicWrap.classList.toggle('hidden', modeSel.value !== 'subtopics');
+    parentSel.innerHTML = opts.join('');
+    if (preferredParentId && validIds.has(preferredParentId)) {
+      parentSel.value = preferredParentId;
+    } else {
+      parentSel.value = '';
     }
+
+    updateAiSyllabusDepthBadge();
+  }
+
+  function getPreviewNodeByPath(pathStr) {
+    const parts = String(pathStr || '').split('.').map((n) => parseInt(n, 10));
+    if (!parts.length || parts.some((n) => isNaN(n) || n < 0)) return null;
+    let arr = aiSyllabusPreview;
+    let node = null;
+    const ancestors = [];
+    for (let i = 0; i < parts.length; i++) {
+      const idx = parts[i];
+      if (!Array.isArray(arr) || !arr[idx]) return null;
+      node = arr[idx];
+      if (i < parts.length - 1) {
+        ancestors.push(node);
+        arr = node.subtopics;
+      }
+    }
+    return { node, parentArr: arr, index: parts[parts.length - 1], ancestors };
+  }
+
+  function setSubtreeSelected(node, flag) {
+    if (!node) return;
+    node.selected = Boolean(flag);
+    if (Array.isArray(node.subtopics)) {
+      node.subtopics.forEach((c) => setSubtreeSelected(c, flag));
+    }
+  }
+
+  function countPreviewSelection(nodes, baseDepth) {
+    const countsByDepth = {};
+    let selectedTotal = 0;
+    let allTotal = 0;
+
+    function walk(list, relLevel, parentActive) {
+      if (!Array.isArray(list)) return;
+      for (let i = 0; i < list.length; i++) {
+        const nd = list[i];
+        allTotal++;
+        const isEffSelected = parentActive && Boolean(nd.selected);
+        if (isEffSelected) {
+          const actualDepth = baseDepth + relLevel - 1;
+          countsByDepth[actualDepth] = (countsByDepth[actualDepth] || 0) + 1;
+          selectedTotal++;
+        }
+        if (Array.isArray(nd.subtopics) && nd.subtopics.length) {
+          walk(nd.subtopics, relLevel + 1, isEffSelected);
+        }
+      }
+    }
+
+    walk(nodes, 1, true);
+    return { countsByDepth, selectedTotal, allTotal };
   }
 
   function updateAiSyllabusSummary() {
-    const mode = document.getElementById('ai-syl-mode')?.value || 'tree';
-    let selectedTopics = 0;
-    let selectedSubs = 0;
-
-    aiSyllabusPreview.forEach((tp) => {
-      if (mode === 'tree') {
-        if (tp.selected) {
-          selectedTopics++;
-          selectedSubs += (tp.subtopics || []).filter((st) => st.selected).length;
-        }
-      } else {
-        selectedSubs += (tp.subtopics || []).filter((st) => st.selected).length;
-      }
-    });
+    const ctx = getAiSyllabusTargetContext();
+    const { countsByDepth, selectedTotal, allTotal } = countPreviewSelection(aiSyllabusPreview, ctx.baseDepth);
 
     const pill = document.getElementById('ai-syl-count-pill');
     if (pill) {
-      pill.textContent = mode === 'tree'
-        ? `${selectedTopics} chuyên đề · ${selectedSubs} dạng`
-        : `${selectedSubs} dạng toán nhỏ`;
+      const parts = Object.keys(countsByDepth)
+        .map(Number)
+        .sort((a, b) => a - b)
+        .map((d) => `${countsByDepth[d]} cấp ${d}`);
+      pill.textContent = parts.length ? parts.join(' · ') : '0 mục';
     }
-
-    const totalSelectable = mode === 'tree'
-      ? aiSyllabusPreview.length
-      : aiSyllabusPreview.reduce((acc, tp) => acc + (tp.subtopics || []).length, 0);
-    const totalChecked = mode === 'tree' ? selectedTopics : selectedSubs;
 
     const toggleAllBtn = document.getElementById('btn-ai-syl-toggle-all');
     if (toggleAllBtn) {
-      toggleAllBtn.classList.toggle('hidden', totalSelectable === 0);
-      toggleAllBtn.textContent = totalChecked === totalSelectable ? 'Bỏ chọn tất cả' : 'Chọn tất cả';
+      toggleAllBtn.classList.toggle('hidden', allTotal === 0);
+      toggleAllBtn.textContent = (allTotal > 0 && selectedTotal === allTotal) ? 'Bỏ chọn tất cả' : 'Chọn tất cả';
     }
 
     const importBtn = document.getElementById('btn-ai-syl-import');
     if (importBtn) {
-      const canImport = mode === 'tree' ? (selectedTopics > 0) : (selectedSubs > 0);
-      importBtn.disabled = !canImport;
-      importBtn.textContent = mode === 'tree'
-        ? `✓ Nhập ${selectedTopics} chuyên đề (${selectedSubs} dạng)`
-        : `✓ Nhập ${selectedSubs} dạng vào chuyên đề`;
+      importBtn.disabled = selectedTotal === 0;
+      importBtn.textContent = selectedTotal > 0
+        ? `✓ Nhập ${selectedTotal} mục vào Bản đồ chuyên đề`
+        : '✓ Nhập vào Bản đồ chuyên đề';
     }
   }
 
@@ -2873,38 +3032,48 @@
       return;
     }
 
-    const mode = document.getElementById('ai-syl-mode')?.value || 'tree';
-    const subId = document.getElementById('ai-syl-subject')?.value;
-    const curSub = (state.mastery || []).find((s) => s.id === subId);
-    const existingTopicNorms = new Set((curSub?.topics || []).map((t) => normMasteryName(t.name)));
+    const ctx = getAiSyllabusTargetContext();
 
-    container.innerHTML = aiSyllabusPreview.map((tp, tIdx) => {
-      const isMerge = mode === 'tree' && existingTopicNorms.has(normMasteryName(tp.topic));
-      const subsHtml = (tp.subtopics || []).map((st, sIdx) => `
-        <div class="ai-syl-sub-row ${st.selected ? '' : 'is-unchecked'}">
-          <input type="checkbox" class="smart-sched-check ai-syl-sub-cb" data-tidx="${tIdx}" data-sidx="${sIdx}" ${st.selected ? 'checked' : ''} />
-          <input type="text" class="ai-syl-sub-name" data-tidx="${tIdx}" data-sidx="${sIdx}" value="${escapeHtml(st.name)}" placeholder="Tên dạng toán nhỏ..." />
-          <button type="button" class="btn-icon btn-xs btn-icon-danger ai-syl-sub-del" data-tidx="${tIdx}" data-sidx="${sIdx}" title="Xóa dạng này">✕</button>
-        </div>
-      `).join('');
+    function renderList(list, pathPrefix, relLevel, existingSiblings) {
+      if (!Array.isArray(list) || !list.length) return '';
+      const existingMap = new Map();
+      (existingSiblings || []).forEach((ex) => {
+        const k = normMasteryName(ex?.name);
+        if (k && !existingMap.has(k)) existingMap.set(k, ex);
+      });
 
-      return `
-        <div class="ai-syl-topic-card ${mode === 'tree' && !tp.selected ? 'is-unchecked' : ''}">
-          ${mode === 'tree' ? `
-            <div class="ai-syl-topic-head">
-              <input type="checkbox" class="smart-sched-check ai-syl-topic-cb" data-tidx="${tIdx}" ${tp.selected ? 'checked' : ''} />
-              <input type="text" class="ai-syl-topic-name" data-tidx="${tIdx}" value="${escapeHtml(tp.topic)}" placeholder="Tên chuyên đề..." />
-              <span class="ai-syl-badge ${isMerge ? 'is-merge' : 'is-new'}">${isMerge ? 'Gộp vào có sẵn' : 'Chuyên đề mới'}</span>
-              <button type="button" class="btn-icon btn-xs btn-icon-danger ai-syl-topic-del" data-tidx="${tIdx}" title="Xóa chuyên đề này">✕</button>
+      const actualDepth = Math.min(getAiSyllabusMaxDepth(), ctx.baseDepth + relLevel - 1);
+      const lvlCls = `lvl-${Math.min(4, relLevel)}`;
+
+      return list.map((nd, idx) => {
+        const path = pathPrefix ? `${pathPrefix}.${idx}` : String(idx);
+        const matchEx = existingMap.get(normMasteryName(nd.name));
+        const isMerge = Boolean(matchEx);
+        const hasChildren = Array.isArray(nd.subtopics) && nd.subtopics.length > 0;
+        const badgeHtml = isMerge
+          ? '<span class="ai-syl-badge is-merge">Gộp vào có sẵn</span>'
+          : '<span class="ai-syl-badge is-new">Tạo mới</span>';
+
+        const childrenHtml = hasChildren
+          ? `<div class="ai-syl-children">${renderList(nd.subtopics, path, relLevel + 1, matchEx ? matchEx.subtopics : [])}</div>`
+          : '';
+
+        return `
+          <div class="ai-syl-node ${lvlCls} ${nd.selected ? '' : 'is-unchecked'}" data-path="${path}">
+            <div class="ai-syl-node-row">
+              <input type="checkbox" class="smart-sched-check ai-syl-node-cb" data-path="${path}" ${nd.selected ? 'checked' : ''} />
+              <span class="ai-syl-depth-tag">C${actualDepth}</span>
+              <input type="text" class="ai-syl-node-name" data-path="${path}" value="${escapeHtml(nd.name)}" placeholder="Tên mục..." />
+              ${badgeHtml}
+              <button type="button" class="btn-icon btn-xs btn-icon-danger ai-syl-node-del" data-path="${path}" title="Xóa mục này">✕</button>
             </div>
-          ` : ''}
-          <div class="ai-syl-sub-list">
-            ${subsHtml || '<div class="ai-syl-empty-subs">Chưa có dạng toán con nào.</div>'}
+            ${childrenHtml}
           </div>
-        </div>
-      `;
-    }).join('');
+        `;
+      }).join('');
+    }
 
+    container.innerHTML = renderList(aiSyllabusPreview, '', 1, ctx.targetArr);
     updateAiSyllabusSummary();
   }
 
@@ -2942,21 +3111,16 @@
       return;
     }
 
-    const mode = document.getElementById('ai-syl-mode')?.value || 'tree';
-    const subId = document.getElementById('ai-syl-subject')?.value;
-    const targetTopicId = document.getElementById('ai-syl-target-topic')?.value;
-    const curSub = (state.mastery || []).find((s) => s.id === subId);
-    const curTopic = curSub?.topics?.find((t) => t.id === targetTopicId);
-
+    const ctx = getAiSyllabusTargetContext();
     const btn = document.getElementById('btn-ai-syl-run');
     if (btn) {
       btn.disabled = true;
       btn.textContent = 'Đang phân tích...';
     }
-    setAiSyllabusStatus('Đang gửi tới Gemini để tách cây Chuyên đề & Dạng toán...', 'info');
+    setAiSyllabusStatus(`Đang gửi tới Gemini để tách cây mục lục (tối đa ${ctx.remainingDepth} tầng)...`, 'info');
 
     try {
-      let prompt = buildSyllabusPrompt(mode, curSub?.name || '', curTopic?.name || '');
+      let prompt = buildSyllabusPrompt(ctx.curSub?.name || '', ctx.targetPathText, ctx.remainingDepth);
       if (textInput) {
         prompt += `\n\nNội dung mục lục / đề cương:\n${textInput}`;
       }
@@ -2965,11 +3129,11 @@
         imageBase64: aiSyllabusImage?.base64 || '',
         mimeType: aiSyllabusImage?.mimeType || 'image/jpeg'
       });
-      aiSyllabusPreview = normalizeSyllabusAiData(parsed, curTopic?.name || '');
+      aiSyllabusPreview = normalizeSyllabusAiData(parsed, ctx.remainingDepth);
       if (!aiSyllabusPreview.length) {
-        setAiSyllabusStatus('✕ Gemini không tách được chuyên đề/dạng toán nào từ nội dung trên.', 'error');
+        setAiSyllabusStatus('✕ Gemini không tách được mục nào từ nội dung trên.', 'error');
       } else {
-        setAiSyllabusStatus('✓ Đã tách xong! Bạn có thể sửa tên hoặc bỏ tick trước khi bấm Nhập.', 'success');
+        setAiSyllabusStatus('✓ Đã tách xong! Bạn có thể sửa tên, bỏ tick hoặc xóa nhánh trước khi bấm Nhập.', 'success');
       }
       renderAiSyllabusPreview();
     } catch (err) {
@@ -2985,147 +3149,70 @@
     }
   }
 
+  function extractSelectedSyllabusTree(nodes) {
+    const out = [];
+    if (!Array.isArray(nodes)) return out;
+    for (let i = 0; i < nodes.length; i++) {
+      const nd = nodes[i];
+      if (!nd || !nd.selected) continue;
+      const cleanName = String(nd.name || '').trim();
+      if (!cleanName) continue;
+      out.push({
+        name: cleanName,
+        note: String(nd.note || '').trim(),
+        subtopics: extractSelectedSyllabusTree(nd.subtopics || [])
+      });
+    }
+    return out;
+  }
+
   function applyAiSyllabusToMastery() {
     if (typeof state === 'undefined' || !Array.isArray(state.mastery)) return;
-    const mode = document.getElementById('ai-syl-mode')?.value || 'tree';
-    const subId = document.getElementById('ai-syl-subject')?.value;
-    const curSub = state.mastery.find((s) => s.id === subId);
-    if (!curSub) {
+    const M = window.StudyOSMastery;
+    if (!M || typeof M.mergeOutlineTree !== 'function') {
+      showToast('Module Mastery Store chưa sẵn sàng, hãy tải lại trang.');
+      return;
+    }
+
+    const ctx = getAiSyllabusTargetContext();
+    if (!ctx.curSub) {
       showToast('Không tìm thấy môn học đích.');
       return;
     }
-    if (!Array.isArray(curSub.topics)) curSub.topics = [];
 
-    let addedTopics = 0;
-    let mergedTopics = 0;
-    let addedSubs = 0;
-    let skippedDups = 0;
-    const touchedTopicIds = [];
-
-    if (mode === 'subtopics') {
-      const targetTopicId = document.getElementById('ai-syl-target-topic')?.value;
-      const targetTp = curSub.topics.find((t) => t.id === targetTopicId);
-      if (!targetTp) {
-        showToast('Hãy chọn 1 chuyên đề đích (hoặc chuyển sang chế độ tách nhiều Chuyên đề).');
-        return;
-      }
-      if (!Array.isArray(targetTp.subtopics)) targetTp.subtopics = [];
-      const existingSubNorms = new Set(targetTp.subtopics.map((st) => normMasteryName(st.name)));
-
-      aiSyllabusPreview.forEach((tp) => {
-        (tp.subtopics || []).forEach((st) => {
-          if (!st.selected) return;
-          const cleanName = String(st.name || '').trim();
-          const norm = normMasteryName(cleanName);
-          if (!cleanName || !norm) return;
-          if (existingSubNorms.has(norm)) {
-            skippedDups++;
-            return;
-          }
-          existingSubNorms.add(norm);
-          targetTp.subtopics.push({
-            id: 'st_' + uid(),
-            name: cleanName,
-            level: 0,
-            note: String(st.note || '').trim(),
-            link: ''
-          });
-          addedSubs++;
-        });
-      });
-      if (addedSubs > 0) touchedTopicIds.push(targetTp.id);
-    } else {
-      // Mode 'tree': gộp thông minh chuyên đề trùng tên, tạo mới nếu chưa có
-      aiSyllabusPreview.forEach((tp) => {
-        if (!tp.selected) return;
-        const cleanTopicName = String(tp.topic || '').trim();
-        const topicNorm = normMasteryName(cleanTopicName);
-        if (!cleanTopicName || !topicNorm) return;
-
-        let targetTp = curSub.topics.find((existing) => normMasteryName(existing.name) === topicNorm);
-        if (targetTp) {
-          if (!Array.isArray(targetTp.subtopics)) targetTp.subtopics = [];
-          const existingSubNorms = new Set(targetTp.subtopics.map((st) => normMasteryName(st.name)));
-          let addedHere = 0;
-          (tp.subtopics || []).forEach((st) => {
-            if (!st.selected) return;
-            const cleanSub = String(st.name || '').trim();
-            const subNorm = normMasteryName(cleanSub);
-            if (!cleanSub || !subNorm) return;
-            if (existingSubNorms.has(subNorm)) {
-              skippedDups++;
-              return;
-            }
-            existingSubNorms.add(subNorm);
-            targetTp.subtopics.push({
-              id: 'st_' + uid(),
-              name: cleanSub,
-              level: 0,
-              note: String(st.note || '').trim(),
-              link: ''
-            });
-            addedSubs++;
-            addedHere++;
-          });
-          if (addedHere > 0) {
-            mergedTopics++;
-            touchedTopicIds.push(targetTp.id);
-          } else {
-            skippedDups++;
-          }
-        } else {
-          const newSubs = [];
-          const seenSubNorms = new Set();
-          (tp.subtopics || []).forEach((st) => {
-            if (!st.selected) return;
-            const cleanSub = String(st.name || '').trim();
-            const subNorm = normMasteryName(cleanSub);
-            if (!cleanSub || !subNorm) return;
-            if (seenSubNorms.has(subNorm)) {
-              skippedDups++;
-              return;
-            }
-            seenSubNorms.add(subNorm);
-            newSubs.push({
-              id: 'st_' + uid(),
-              name: cleanSub,
-              level: 0,
-              note: String(st.note || '').trim(),
-              link: ''
-            });
-            addedSubs++;
-          });
-          const newTopic = {
-            id: 'tp_' + uid(),
-            name: cleanTopicName,
-            level: 0,
-            note: String(tp.note || '').trim(),
-            subtopics: newSubs
-          };
-          curSub.topics.push(newTopic);
-          addedTopics++;
-          touchedTopicIds.push(newTopic.id);
-        }
-      });
-    }
-
-    if (addedTopics === 0 && mergedTopics === 0 && addedSubs === 0) {
-      showToast('Tất cả chuyên đề & dạng toán đã tồn tại — không có mục mới nào được thêm.');
+    const selectedTree = extractSelectedSyllabusTree(aiSyllabusPreview);
+    if (!selectedTree.length) {
+      showToast('Chưa có mục nào được chọn để nhập.');
       return;
     }
 
-    saveState();
-    window.dispatchEvent(new CustomEvent('studyos:synced'));
-    if (typeof aiSyllabusOnImported === 'function') {
-      aiSyllabusOnImported({ subjectId: curSub.id, touchedTopicIds });
+    const res = M.mergeOutlineTree(ctx.subId, ctx.targetParentId || null, selectedTree, { source: 'ai-syllabus' });
+    if (!res.ok) {
+      showToast(res.reason === 'MAX_DEPTH'
+        ? `Vị trí đích đã đạt giới hạn tối đa ${getAiSyllabusMaxDepth()} cấp!`
+        : 'Không thể nhập cây mục lục.');
+      return;
     }
+
+    if (res.addedNodes === 0 && res.mergedBranches === 0) {
+      showToast('Tất cả mục đã tồn tại — không có mục mới nào được thêm.');
+      return;
+    }
+
     document.getElementById('modal-ai-syllabus')?.classList.add('hidden');
+    if (typeof aiSyllabusOnImported === 'function') {
+      aiSyllabusOnImported({
+        subjectId: ctx.subId,
+        targetParentId: ctx.targetParentId || null,
+        touchedIds: res.touchedIds || [],
+        touchedTopicIds: res.touchedIds || []
+      });
+    }
 
     const parts = [];
-    if (addedTopics > 0) parts.push(`${addedTopics} chuyên đề mới`);
-    if (mergedTopics > 0) parts.push(`gộp vào ${mergedTopics} chuyên đề có sẵn`);
-    if (addedSubs > 0) parts.push(`${addedSubs} dạng toán nhỏ`);
-    const dupText = skippedDups > 0 ? ` (bỏ qua ${skippedDups} mục trùng)` : '';
+    if (res.addedNodes > 0) parts.push(`${res.addedNodes} mục mới`);
+    if (res.mergedBranches > 0) parts.push(`gộp vào ${res.mergedBranches} nhánh có sẵn`);
+    const dupText = res.skippedDups > 0 ? ` (bỏ qua ${res.skippedDups} mục trùng)` : '';
     showToast(`✓ Đã nhập ${parts.join(', ')}${dupText}!`);
   }
 
@@ -3140,11 +3227,8 @@
     aiSyllabusPreview = [];
     clearAiSyllabusImage();
 
-    const modeSel = document.getElementById('ai-syl-mode');
-    if (modeSel) {
-      modeSel.value = options.targetTopicId ? 'subtopics' : 'tree';
-    }
-    populateAiSyllabusSelects(options.subjectId || '', options.targetTopicId || '');
+    const preferredParent = options.targetParentId || options.targetTopicId || '';
+    populateAiSyllabusSelects(options.subjectId || '', preferredParent);
 
     const textInp = document.getElementById('ai-syl-text-input');
     const jsonInp = document.getElementById('ai-syl-json-input');
@@ -3170,13 +3254,21 @@
 
     document.getElementById('btn-ai-syl-settings')?.addEventListener('click', openGeminiSettingsModal);
 
-    document.getElementById('ai-syl-mode')?.addEventListener('change', () => {
-      refreshAiSyllabusTopicSelect();
+    document.getElementById('ai-syl-subject')?.addEventListener('change', () => {
+      refreshAiSyllabusParentSelect('');
+      const ctx = getAiSyllabusTargetContext();
+      if (aiSyllabusPreview.length) {
+        aiSyllabusPreview = normalizeSyllabusAiData(aiSyllabusPreview, ctx.remainingDepth);
+      }
       renderAiSyllabusPreview();
     });
 
-    document.getElementById('ai-syl-subject')?.addEventListener('change', () => {
-      refreshAiSyllabusTopicSelect();
+    document.getElementById('ai-syl-target-parent')?.addEventListener('change', () => {
+      updateAiSyllabusDepthBadge();
+      const ctx = getAiSyllabusTargetContext();
+      if (aiSyllabusPreview.length) {
+        aiSyllabusPreview = normalizeSyllabusAiData(aiSyllabusPreview, ctx.remainingDepth);
+      }
       renderAiSyllabusPreview();
     });
 
@@ -3209,14 +3301,12 @@
     });
 
     document.getElementById('btn-ai-syl-copy-prompt')?.addEventListener('click', async () => {
-      const mode = document.getElementById('ai-syl-mode')?.value || 'tree';
-      const subId = document.getElementById('ai-syl-subject')?.value;
-      const targetTopicId = document.getElementById('ai-syl-target-topic')?.value;
-      const curSub = (state.mastery || []).find((s) => s.id === subId);
-      const curTopic = curSub?.topics?.find((t) => t.id === targetTopicId);
-      const prompt = buildSyllabusPrompt(mode, curSub?.name || '', curTopic?.name || '');
+      const ctx = getAiSyllabusTargetContext();
+      const prompt = buildSyllabusPrompt(ctx.curSub?.name || '', ctx.targetPathText, ctx.remainingDepth);
       const ok = await copyTextToClipboard(prompt);
-      showToast(ok ? 'Đã copy Prompt C2! Dán kèm ảnh/mục lục vào Gemini Web rồi dán JSON lại.' : 'Không copy được tự động.');
+      showToast(ok
+        ? `Đã copy Prompt tách tối đa ${ctx.remainingDepth} tầng! Dán kèm ảnh/mục lục vào Gemini Web rồi dán JSON lại.`
+        : 'Không copy được tự động.');
     });
 
     document.getElementById('btn-ai-syl-clear-json')?.addEventListener('click', () => {
@@ -3229,18 +3319,15 @@
 
     document.getElementById('btn-ai-syl-parse-json')?.addEventListener('click', () => {
       const raw = document.getElementById('ai-syl-json-input')?.value || '';
-      const subId = document.getElementById('ai-syl-subject')?.value;
-      const targetTopicId = document.getElementById('ai-syl-target-topic')?.value;
-      const curSub = (state.mastery || []).find((s) => s.id === subId);
-      const curTopic = curSub?.topics?.find((t) => t.id === targetTopicId);
+      const ctx = getAiSyllabusTargetContext();
 
       try {
         const parsed = extractJsonFromText(raw);
-        aiSyllabusPreview = normalizeSyllabusAiData(parsed, curTopic?.name || '');
+        aiSyllabusPreview = normalizeSyllabusAiData(parsed, ctx.remainingDepth);
         if (!aiSyllabusPreview.length) {
-          setAiSyllabusStatus('✕ JSON hợp lệ nhưng không có chuyên đề/dạng toán nào.', 'error');
+          setAiSyllabusStatus('✕ JSON hợp lệ nhưng không có mục nào.', 'error');
         } else {
-          setAiSyllabusStatus('✓ Đã đọc xong cây mục lục từ JSON! Kiểm tra rồi bấm Nhập.', 'success');
+          setAiSyllabusStatus(`✓ Đã đọc xong cây mục lục (tối đa ${ctx.remainingDepth} tầng) từ JSON! Kiểm tra rồi bấm Nhập.`, 'success');
         }
         renderAiSyllabusPreview();
       } catch (err) {
@@ -3249,18 +3336,10 @@
     });
 
     document.getElementById('btn-ai-syl-toggle-all')?.addEventListener('click', () => {
-      const mode = document.getElementById('ai-syl-mode')?.value || 'tree';
-      if (mode === 'tree') {
-        const allChecked = aiSyllabusPreview.length > 0 && aiSyllabusPreview.every((tp) => tp.selected);
-        aiSyllabusPreview.forEach((tp) => {
-          tp.selected = !allChecked;
-          (tp.subtopics || []).forEach((st) => { st.selected = !allChecked; });
-        });
-      } else {
-        const allSubs = aiSyllabusPreview.flatMap((tp) => tp.subtopics || []);
-        const allChecked = allSubs.length > 0 && allSubs.every((st) => st.selected);
-        allSubs.forEach((st) => { st.selected = !allChecked; });
-      }
+      const ctx = getAiSyllabusTargetContext();
+      const { selectedTotal, allTotal } = countPreviewSelection(aiSyllabusPreview, ctx.baseDepth);
+      const nextFlag = !(allTotal > 0 && selectedTotal === allTotal);
+      aiSyllabusPreview.forEach((nd) => setSubtreeSelected(nd, nextFlag));
       renderAiSyllabusPreview();
     });
 
@@ -3269,55 +3348,43 @@
     const previewEl = document.getElementById('ai-syl-tree-preview');
     if (previewEl) {
       previewEl.addEventListener('change', (e) => {
-        const tIdx = parseInt(e.target.dataset.tidx, 10);
-        if (isNaN(tIdx) || !aiSyllabusPreview[tIdx]) return;
-
-        if (e.target.classList.contains('ai-syl-topic-cb')) {
-          aiSyllabusPreview[tIdx].selected = e.target.checked;
-          e.target.closest('.ai-syl-topic-card')?.classList.toggle('is-unchecked', !e.target.checked);
-          updateAiSyllabusSummary();
-        } else if (e.target.classList.contains('ai-syl-sub-cb')) {
-          const sIdx = parseInt(e.target.dataset.sidx, 10);
-          const st = aiSyllabusPreview[tIdx].subtopics?.[sIdx];
-          if (st) {
-            st.selected = e.target.checked;
-            e.target.closest('.ai-syl-sub-row')?.classList.toggle('is-unchecked', !st.selected);
-            updateAiSyllabusSummary();
+        if (e.target.classList.contains('ai-syl-node-cb')) {
+          const hit = getPreviewNodeByPath(e.target.dataset.path);
+          if (!hit) return;
+          const checked = e.target.checked;
+          hit.node.selected = checked;
+          if (checked) {
+            // Nếu tick lại 1 mục con mà cha đang bỏ tick -> bật lại chuỗi tổ tiên
+            hit.ancestors.forEach((anc) => { anc.selected = true; });
+            // Nếu tick lại 1 nhánh cha mà toàn bộ con đang bỏ tick -> tick lại toàn bộ con
+            if (Array.isArray(hit.node.subtopics) && hit.node.subtopics.length && hit.node.subtopics.every((c) => !c.selected)) {
+              hit.node.subtopics.forEach((c) => setSubtreeSelected(c, true));
+            }
+          }
+          renderAiSyllabusPreview();
+        } else if (e.target.classList.contains('ai-syl-node-name')) {
+          const hit = getPreviewNodeByPath(e.target.dataset.path);
+          if (hit) {
+            hit.node.name = e.target.value;
+            renderAiSyllabusPreview();
           }
         }
       });
 
       previewEl.addEventListener('input', (e) => {
-        const tIdx = parseInt(e.target.dataset.tidx, 10);
-        if (isNaN(tIdx) || !aiSyllabusPreview[tIdx]) return;
-        if (e.target.classList.contains('ai-syl-topic-name')) {
-          aiSyllabusPreview[tIdx].topic = e.target.value;
-        } else if (e.target.classList.contains('ai-syl-sub-name')) {
-          const sIdx = parseInt(e.target.dataset.sidx, 10);
-          const st = aiSyllabusPreview[tIdx].subtopics?.[sIdx];
-          if (st) st.name = e.target.value;
+        if (e.target.classList.contains('ai-syl-node-name')) {
+          const hit = getPreviewNodeByPath(e.target.dataset.path);
+          if (hit) hit.node.name = e.target.value;
         }
       });
 
       previewEl.addEventListener('click', (e) => {
-        const delTopic = e.target.closest('.ai-syl-topic-del');
-        if (delTopic) {
-          const tIdx = parseInt(delTopic.dataset.tidx, 10);
-          if (!isNaN(tIdx) && aiSyllabusPreview[tIdx]) {
-            aiSyllabusPreview.splice(tIdx, 1);
-            renderAiSyllabusPreview();
-          }
-          return;
-        }
-        const delSub = e.target.closest('.ai-syl-sub-del');
-        if (delSub) {
-          const tIdx = parseInt(delSub.dataset.tidx, 10);
-          const sIdx = parseInt(delSub.dataset.sidx, 10);
-          if (!isNaN(tIdx) && !isNaN(sIdx) && aiSyllabusPreview[tIdx]?.subtopics?.[sIdx]) {
-            aiSyllabusPreview[tIdx].subtopics.splice(sIdx, 1);
-            renderAiSyllabusPreview();
-          }
-        }
+        const delBtn = e.target.closest('.ai-syl-node-del');
+        if (!delBtn) return;
+        const hit = getPreviewNodeByPath(delBtn.dataset.path);
+        if (!hit || !Array.isArray(hit.parentArr)) return;
+        hit.parentArr.splice(hit.index, 1);
+        renderAiSyllabusPreview();
       });
     }
   }

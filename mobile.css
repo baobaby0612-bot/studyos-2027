@@ -1000,4 +1000,33 @@
     width: 100%;
     box-sizing: border-box;
   }
+
+  /* Phase 4 (Sync): Multilevel Outline Paste & 4-Level AI Syllabus on 360px */
+  .mastery-subject-outline-box,
+  .mastery-subject-outline-box * {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .ai-syl-node.lvl-1 {
+    padding: 8px;
+  }
+  .ai-syl-node-row {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .ai-syl-node-name {
+    flex: 1 1 130px;
+    font-size: 12px;
+    padding: 4px 7px;
+  }
+  .ai-syl-badge {
+    font-size: 10px;
+    padding: 1px 6px;
+  }
+  .ai-syl-children {
+    padding-left: 10px;
+    margin-left: 4px;
+  }
 }
+
