@@ -1,0 +1,485 @@
+/* ============================================================================
+   StudyOS 2027 — Thông báo Lịch học PWA (reminders.css)
+   Dark Pastel đồng nhất style.css, tối ưu Desktop & Mobile 360px+
+   ============================================================================ */
+
+/* Header button status dot */
+#btn-open-reminder-settings {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rem-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #6f7588;
+  flex-shrink: 0;
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.rem-status-dot.on {
+  background: #81c995;
+  box-shadow: 0 0 0 3px rgba(129, 201, 149, 0.22);
+}
+
+.rem-status-dot.warn {
+  background: #fdd663;
+  box-shadow: 0 0 0 3px rgba(253, 214, 99, 0.2);
+}
+
+.rem-status-dot.off {
+  background: #6f7588;
+  box-shadow: none;
+}
+
+/* Floating Banner Stack */
+#reminder-banner-stack {
+  position: fixed;
+  bottom: 18px;
+  right: 18px;
+  z-index: 1200;
+  width: 370px;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.rem-banner {
+  pointer-events: auto;
+  background: rgba(24, 25, 34, 0.97);
+  border: 1px solid rgba(159, 133, 247, 0.55);
+  border-left: 4px solid var(--accent, #9f85f7);
+  border-radius: 14px;
+  padding: 12px 14px;
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+  backdrop-filter: blur(12px);
+  color: var(--text-main, #eef0f6);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  animation: remBannerSlideIn 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  box-sizing: border-box;
+}
+
+.rem-banner.kind-fixed {
+  border-left-color: #8ab4f8;
+}
+
+.rem-banner.kind-school {
+  border-left-color: #fdd663;
+}
+
+.rem-banner.is-test {
+  border-left-color: #81c995;
+}
+
+@keyframes remBannerSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.rem-banner-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rem-banner-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.rem-banner-kicker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-hover, #c4b5fd);
+  margin-bottom: 3px;
+}
+
+.rem-banner-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-main, #eef0f6);
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.rem-banner-meta {
+  font-size: 12px;
+  color: var(--text-muted, #9398a8);
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+.rem-banner-close {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid var(--border, #2a2d3a);
+  background: var(--bg-elevated, #252734);
+  color: var(--text-muted, #9398a8);
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rem-banner-close:hover {
+  color: var(--text-main, #eef0f6);
+  border-color: var(--border-light, #3a3e50);
+}
+
+.rem-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rem-banner-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid var(--border-light, #3a3e50);
+  background: var(--bg-elevated, #252734);
+  color: var(--text-main, #eef0f6);
+  transition: filter 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+}
+
+.rem-banner-btn:hover {
+  filter: brightness(1.12);
+}
+
+.rem-banner-btn.primary {
+  background: var(--accent, #9f85f7);
+  border-color: var(--accent, #9f85f7);
+  color: #101116;
+}
+
+/* Reminder Settings Modal */
+.rem-modal-box {
+  max-width: 600px;
+}
+
+.rem-perm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border, #2a2d3a);
+  background: var(--bg-sidebar, #16171d);
+}
+
+.rem-perm-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.rem-perm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.rem-perm-badge.granted { color: #81c995; }
+.rem-perm-badge.default { color: #fdd663; }
+.rem-perm-badge.denied { color: #f28b82; }
+.rem-perm-badge.unsupported { color: var(--text-muted, #9398a8); }
+
+.rem-pwa-tip {
+  font-size: 11.5px;
+  color: var(--text-muted, #9398a8);
+  line-height: 1.45;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border, #2a2d3a);
+}
+
+.rem-section-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border, #2a2d3a);
+  background: var(--bg-sidebar, #16171d);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rem-section-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-main, #eef0f6);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rem-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--text-main, #eef0f6);
+  cursor: pointer;
+}
+
+.rem-toggle-row small {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted, #9398a8);
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+.rem-toggle-row input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent, #9f85f7);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.rem-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rem-preset-chip {
+  padding: 5px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--border-light, #3a3e50);
+  background: var(--bg-root, #111216);
+  color: var(--text-muted, #9398a8);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.rem-preset-chip:hover {
+  border-color: var(--accent, #9f85f7);
+  color: var(--text-main, #eef0f6);
+}
+
+.rem-preset-chip.active {
+  background: rgba(159, 133, 247, 0.22);
+  border-color: var(--accent, #9f85f7);
+  color: var(--accent-hover, #c4b5fd);
+}
+
+.rem-custom-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-muted, #9398a8);
+}
+
+.rem-custom-inline input[type="number"] {
+  width: 68px;
+  padding: 5px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--border-light, #3a3e50);
+  background: var(--bg-root, #111216);
+  color: var(--text-main, #eef0f6);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.rem-slider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.rem-slider-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 170px;
+}
+
+.rem-slider-wrap input[type="range"] {
+  flex: 1;
+  accent-color: var(--accent, #9f85f7);
+  cursor: pointer;
+}
+
+.rem-slider-val {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  color: var(--text-muted, #9398a8);
+  min-width: 36px;
+  text-align: right;
+}
+
+/* Preview list: Lịch sắp nhắc hôm nay */
+.rem-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.rem-preview-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg-root, #111216);
+  border: 1px solid var(--border, #2a2d3a);
+  font-size: 12.5px;
+}
+
+.rem-preview-left {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rem-preview-title {
+  font-weight: 600;
+  color: var(--text-main, #eef0f6);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rem-preview-sub {
+  font-size: 11px;
+  color: var(--text-muted, #9398a8);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rem-preview-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.rem-preview-time {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent-hover, #c4b5fd);
+}
+
+.rem-preview-state {
+  font-size: 10.5px;
+  color: var(--text-dim, #6e7386);
+}
+
+.rem-preview-state.upcoming { color: #81c995; }
+.rem-preview-state.fired { color: #8ab4f8; }
+.rem-preview-state.passed { color: var(--text-dim, #6e7386); }
+
+.rem-src-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(159, 133, 247, 0.16);
+  color: var(--accent-hover, #c4b5fd);
+}
+.rem-src-tag.fixed { background: rgba(138, 180, 248, 0.16); color: #8ab4f8; }
+.rem-src-tag.school { background: rgba(253, 214, 99, 0.16); color: #fdd663; }
+
+.rem-empty-preview {
+  font-size: 12px;
+  color: var(--text-dim, #6e7386);
+  padding: 8px 2px;
+  line-height: 1.45;
+}
+
+/* Shared picker classes (used in Phase 4) */
+.rem-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rem-custom-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-muted, #9398a8);
+}
+
+/* Mobile 360px+ adjustments */
+@media (max-width: 960px) {
+  #reminder-banner-stack {
+    bottom: 10px;
+    left: 10px;
+    right: 10px;
+    width: auto;
+    max-width: none;
+  }
+
+  .rem-banner {
+    padding: 10px 12px;
+  }
+
+  .rem-modal-box {
+    max-width: 100%;
+  }
+
+  .rem-preview-item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+  }
+
+  .rem-preview-right {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+  }
+}

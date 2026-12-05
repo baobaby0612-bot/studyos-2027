@@ -157,7 +157,16 @@ function defaultState() {
       thptDate: '2027-06-11',
       showFixedTkb: true,
       showSchoolTkb: true,
-      migrated12A2: true
+      migrated12A2: true,
+      reminders: {
+        enabled: true,
+        defaultLeadMinutes: 15,
+        soundEnabled: true,
+        soundVolume: 65,
+        schoolDefaultEnabled: false,
+        notifyTasks: true,
+        notifyFixedTkb: true
+      }
     },
     fixedTkb: [],
     schoolSchedule: getDefault12A2Schedule(),
@@ -189,7 +198,14 @@ function loadState() {
     const merged = {
       ...def,
       ...parsed,
-      settings: { ...def.settings, ...(parsed.settings || {}) },
+      settings: {
+        ...def.settings,
+        ...(parsed.settings || {}),
+        reminders: {
+          ...def.settings.reminders,
+          ...(parsed.settings?.reminders || {})
+        }
+      },
       schoolSchedule: parsed.schoolSchedule || {},
       schoolDayTasks: parsed.schoolDayTasks || {},
       examCategories: (Array.isArray(parsed.examCategories) && parsed.examCategories.length)
@@ -4002,7 +4018,15 @@ function bindEvents() {
           state = {
             ...def,
             ...imported,
-            settings: { ...def.settings, ...(imported.settings || {}), migrated12A2: true },
+            settings: {
+              ...def.settings,
+              ...(imported.settings || {}),
+              reminders: {
+                ...def.settings.reminders,
+                ...(imported.settings?.reminders || {})
+              },
+              migrated12A2: true
+            },
             schoolSchedule: imported.schoolSchedule || getDefault12A2Schedule(),
             schoolDayTasks: imported.schoolDayTasks || {},
             examCategories: cats,
