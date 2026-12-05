@@ -1869,4 +1869,11 @@
     justify-content: center;
     text-align: center;
   }
+  #btn-mn-apply-cat-to-exams {
+    white-space: normal;
+    text-align: center;
+    line-height: 1.35;
+    height: auto;
+    width: 100%;
+  }
 }
