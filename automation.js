@@ -2283,17 +2283,22 @@
     if (sub === 'hsg') {
       return [
         'Bạn là trợ lý OCR đọc bảng điểm đề thi Học sinh giỏi Toán TP.HCM (thang 20 điểm, thường 6 câu tự luận: 4-4-3-3-3-3).',
-        'Hãy đọc ảnh chụp bảng điểm/phiếu chấm đính kèm và CHỈ trả về DUY NHẤT 1 JSON object hợp lệ (không giải thích thêm) theo schema:',
+        'Hãy đọc kỹ ảnh chụp bảng điểm/phiếu chấm đính kèm, bao gồm CẢ số điểm từng câu LẪN mọi chữ viết tay hoặc gõ máy ghi chú lỗi sai, lưu ý câu làm nhầm, hay nhận xét tổng quan ghi bên cạnh / ở lề / bên dưới bảng điểm.',
+        'CHỈ trả về DUY NHẤT 1 JSON object hợp lệ (không giải thích thêm) theo schema:',
         '{',
         '  "examName": "Tên đề nếu nhìn thấy, hoặc chuỗi rỗng",',
         '  "subject": "hsg",',
         '  "duration": 120,',
         '  "hsgQuestions": [',
-        '    { "num": 1, "max": 4, "score": 3.5, "note": "Ghi chú ngắn nếu có" }',
+        '    { "num": 1, "max": 4, "score": 3.5, "note": "Ghi chú ngắn của riêng câu này nếu có, hoặc chuỗi rỗng" }',
         '  ],',
-        '  "notes": "Nhận xét ngắn về câu mất điểm nếu ảnh có"',
+        '  "mistakes": "Tổng hợp các lỗi sai cụ thể, câu mất điểm, kiến thức quên/nhầm hoặc lưu ý cần tránh rút ra từ ghi chú bên cạnh/dưới bảng điểm (ngăn cách mỗi ý bằng \\n; trả \\"\\" nếu ảnh không có ghi chú lỗi)",',
+        '  "comment": "Nhận xét chung về đề (độ khó, thời gian, tâm lý, đánh giá tổng quan) nếu ảnh có ghi (trả \\"\\" nếu không có)"',
         '}',
-        'Quy tắc: score phải nằm trong [0, max]. Không bịa câu không có trong ảnh.'
+        'Quy tắc bắt buộc:',
+        '- score phải nằm trong [0, max]. Không bịa câu không có trong ảnh.',
+        '- Tách bạch rõ ràng: lỗi sai từng câu / kiến thức quên / lưu ý cần tránh đưa vào "mistakes"; nhận xét tổng quan về đề / thời gian / tâm lý làm bài đưa vào "comment".',
+        '- Quy tắc chống bịa: nếu ảnh chỉ có điểm số thuần túy mà KHÔNG có chữ ghi chú lỗi hay nhận xét nào bên cạnh/dưới bảng điểm, bắt buộc trả "" cho "mistakes" và "comment" (tuyệt đối không tự suy diễn thêm).'
       ].join('\n');
     }
 
@@ -2303,21 +2308,25 @@
     return [
       `Bạn là trợ lý OCR đọc ảnh chụp kết quả thi trắc nghiệm TN THPT 2025+ (TenSchool / Mapstudy / Azota / Shub) môn ${subName}.`,
       `Cấu trúc môn ${subName}: Phần I có ${cfg.p1Count} câu (${cfg.p1Point}đ/câu, tối đa ${cfg.p1Max}đ), Phần II có ${cfg.p2Count} câu Đúng/Sai (mỗi câu 4 ý a/b/c/d), Phần III có ${cfg.p3Count} câu trả lời ngắn (${cfg.p3Point}đ/câu, tối đa ${cfg.p3Max}đ).`,
-      'Hãy đọc ảnh và CHỈ trả về DUY NHẤT 1 JSON object hợp lệ theo schema sau:',
+      'Hãy đọc kỹ ảnh chụp đính kèm, bao gồm CẢ bảng điểm/câu sai LẪN mọi chữ viết tay hoặc gõ máy ghi chú lỗi sai, lưu ý câu làm nhầm, hay nhận xét tổng quan ghi bên cạnh / ở lề / bên dưới bảng điểm.',
+      'CHỈ trả về DUY NHẤT 1 JSON object hợp lệ (không giải thích thêm) theo schema sau:',
       '{',
       '  "examName": "Tên đề nếu nhìn thấy, hoặc chuỗi rỗng",',
       `  "subject": "${sub}",`,
       `  "duration": ${defaultTime},`,
-      `  "p1WrongNums": [9, 12],`,
+      '  "p1WrongNums": [9, 12],',
       '  "p2CorrectCounts": { "1": 4, "2": 3, "3": 2, "4": 4 },',
-      `  "p3WrongNums": [6],`,
+      '  "p3WrongNums": [6],',
       '  "partScoresFallback": { "p1": null, "p2": null, "p3": null },',
-      '  "notes": "Ghi chú ngắn nếu ảnh có nhận xét câu sai"',
+      '  "mistakes": "Tổng hợp các lỗi sai cụ thể, câu mất điểm, kiến thức quên/nhầm hoặc lưu ý cần tránh rút ra từ ghi chú bên cạnh/dưới bảng điểm (ngăn cách mỗi ý bằng \\n; trả \\"\\" nếu ảnh không có ghi chú lỗi)",',
+      '  "comment": "Nhận xét chung về đề (độ khó, thời gian, tâm lý, đánh giá tổng quan) nếu ảnh có ghi (trả \\"\\" nếu không có)"',
       '}',
       'Quy tắc bắt buộc:',
       `- p1WrongNums: mảng số thứ tự các câu làm SAI hoặc BỎ TRỐNG ở Phần I (trong khoảng 1..${cfg.p1Count}). Nếu đúng hết tất cả câu Phần I thì trả về []. Nếu ảnh KHÔNG hiện từng câu mà chỉ hiện điểm tổng Phần I thì đặt p1WrongNums = null và điền điểm vào partScoresFallback.p1.`,
       `- p2CorrectCounts: object map số câu "1".."${cfg.p2Count}" tới số ý đúng (0..4). Nếu ảnh không hiện chi tiết từng câu Phần II thì đặt null và điền partScoresFallback.p2.`,
-      `- p3WrongNums: mảng số thứ tự các câu SAI/BỎ TRỐNG ở Phần III (1..${cfg.p3Count}). Nếu đúng hết trả về []. Nếu ảnh không hiện từng câu thì đặt null và điền partScoresFallback.p3.`
+      `- p3WrongNums: mảng số thứ tự các câu SAI/BỎ TRỐNG ở Phần III (1..${cfg.p3Count}). Nếu đúng hết trả về []. Nếu ảnh không hiện từng câu thì đặt null và điền partScoresFallback.p3.`,
+      '- Tách bạch rõ ràng: phần liệt kê lỗi sai từng câu, bẫy quên/nhầm, kiến thức hổng đưa vào "mistakes"; phần đánh giá tổng quan đề, độ khó, thời gian, tâm lý làm bài đưa vào "comment".',
+      '- Quy tắc chống bịa: nếu ảnh chỉ có điểm số thuần túy mà KHÔNG có chữ ghi chú lỗi hay nhận xét nào bên cạnh/dưới bảng điểm, bắt buộc trả "" cho "mistakes" và "comment" (tuyệt đối không tự suy diễn thêm).'
     ].join('\n');
   }
 
@@ -2346,7 +2355,7 @@
             <div class="ai-drop-text">
               <strong>Nhấn Ctrl+V để dán ảnh chụp bảng điểm</strong> hoặc <span class="dropzone-pick-link">chọn file ảnh</span>
             </div>
-            <div class="ai-drop-hint">Hỗ trợ ảnh chụp TenSchool, Mapstudy, Azota, phiếu chấm HSG... Tự nén gọn trước khi gửi AI.</div>
+            <div class="ai-drop-hint">Hỗ trợ ảnh chụp TenSchool, Mapstudy, Azota, phiếu chấm HSG... Tự đọc điểm, câu sai lẫn ghi chú lỗi sai &amp; nhận xét viết cạnh bảng điểm.</div>
             <input type="file" id="exam-ai-file-input" accept="image/*" hidden />
           </div>
           <div class="ai-img-preview-row hidden" id="exam-ai-preview-wrap">
@@ -2364,13 +2373,13 @@
 
         <div class="exam-ai-panel hidden" id="exam-ai-fallback-panel">
           <div class="ai-fallback-intro">
-            <strong>Chế độ 0đ (không cần API Key):</strong> (1) Nhấn <em>Copy Prompt</em> → gửi kèm ảnh lên Gemini Web / ChatGPT → (2) Dán JSON kết quả vào ô dưới để điền điểm tự động.
+            <strong>Chế độ 0đ (không cần API Key):</strong> (1) Nhấn <em>Copy Prompt</em> → gửi kèm ảnh lên Gemini Web / ChatGPT → (2) Dán JSON kết quả vào ô dưới để tự điền điểm, lỗi sai &amp; nhận xét.
           </div>
           <div class="ai-fallback-toolbar">
             <button type="button" class="btn-ghost btn-sm" id="btn-exam-ai-copy-prompt">📋 Copy Prompt chuẩn (theo môn đang chọn)</button>
             <button type="button" class="btn-ghost btn-sm" id="btn-exam-ai-clear-json">Xóa ô JSON</button>
           </div>
-          <textarea id="exam-ai-json-input" class="ai-json-textarea" rows="4" placeholder='Dán JSON từ Gemini vào đây, VD: { "examName": "Đề thử AI", "subject": "toan", "p1WrongNums": [9, 12], "p2CorrectCounts": {"1":4,"2":3,"3":2,"4":4}, "p3WrongNums": [6] }'></textarea>
+          <textarea id="exam-ai-json-input" class="ai-json-textarea" rows="4" placeholder='Dán JSON từ Gemini vào đây, VD: { "examName": "Đề thử AI", "subject": "toan", "p1WrongNums": [9, 12], "p2CorrectCounts": {"1":4,"2":3,"3":2,"4":4}, "p3WrongNums": [6], "mistakes": "Câu 12: quên ĐKXĐ", "comment": "Đề vừa sức" }'></textarea>
           <div class="ai-fallback-apply-row">
             <button type="button" class="btn-primary btn-sm" id="btn-exam-ai-apply-json">✓ Áp dụng JSON vào form điểm</button>
           </div>
@@ -2443,7 +2452,7 @@
       btn.disabled = true;
       btn.textContent = 'Đang quét ảnh...';
     }
-    setExamScanStatus('Đang gửi ảnh tới Gemini để đọc điểm & câu sai...', 'info');
+    setExamScanStatus('Đang gửi ảnh tới Gemini để đọc điểm, câu sai & ghi chú...', 'info');
     try {
       const prompt = buildExamScanPrompt(subject);
       const parsed = await callGeminiJson({
@@ -2454,8 +2463,8 @@
       if (typeof window.applyScannedExamToModal === 'function') {
         const ok = window.applyScannedExamToModal(parsed);
         if (ok) {
-          setExamScanStatus('✓ Đã tự động điền điểm & câu sai! Hãy kiểm tra lại bằng mắt rồi bấm Lưu.', 'success');
-          showToast('Đã quét bảng điểm thành công! Hãy kiểm tra lại trước khi lưu.');
+          setExamScanStatus('✓ Đã tự động điền điểm, câu sai & ghi chú! Hãy kiểm tra lại bằng mắt rồi bấm Lưu.', 'success');
+          showToast('Đã quét bảng điểm & ghi chú thành công! Hãy kiểm tra lại trước khi lưu.');
         } else {
           setExamScanStatus('✕ Không thể áp dụng dữ liệu AI trả về.', 'error');
         }
@@ -2518,7 +2527,7 @@
       const sub = document.getElementById('exam-subject')?.value || 'toan';
       const prompt = buildExamScanPrompt(sub);
       const ok = await copyTextToClipboard(prompt);
-      showToast(ok ? 'Đã copy Prompt C1! Dán kèm ảnh bảng điểm vào Gemini Web rồi copy JSON dán lại.' : 'Không copy được tự động.');
+      showToast(ok ? 'Đã copy Prompt C1 (đọc điểm & ghi chú)! Dán kèm ảnh bảng điểm vào Gemini Web rồi copy JSON dán lại.' : 'Không copy được tự động.');
     });
 
     document.getElementById('btn-exam-ai-clear-json')?.addEventListener('click', () => {
@@ -2537,7 +2546,7 @@
         if (typeof window.applyScannedExamToModal === 'function') {
           const ok = window.applyScannedExamToModal(parsed);
           if (ok) {
-            showToast('✓ Đã điền điểm & câu sai từ JSON! Hãy kiểm tra lại bằng mắt.');
+            showToast('✓ Đã điền điểm, câu sai & ghi chú từ JSON! Hãy kiểm tra lại bằng mắt.');
           } else {
             showToast('Dữ liệu JSON không đúng định dạng bảng điểm.');
           }

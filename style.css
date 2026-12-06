@@ -3353,3 +3353,120 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   font-size: 12px !important;
   text-align: center;
 }
+
+/* ===================== PHASE 4 (UX POLISH): MANAGE ERROR REASONS ===================== */
+.reason-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.reason-label-row label {
+  margin-bottom: 0;
+}
+#btn-open-error-reasons {
+  padding: 4px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.err-reason-edit-actions .btn-sm {
+  padding: 5px 10px;
+  white-space: nowrap;
+}
+.reason-chip-btn.is-legacy-reason {
+  border-style: dashed;
+  border-color: rgba(253, 214, 99, 0.48);
+}
+.reason-chip-btn .legacy-reason-tag {
+  font-size: 10.5px;
+  opacity: 0.78;
+}
+.err-reasons-hint {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+.err-reason-add-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.err-reason-add-form input {
+  flex: 1;
+  min-width: 0;
+}
+.err-reasons-manage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 330px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.err-reason-manage-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--bg-root);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.err-reason-manage-row.is-editing {
+  border-color: var(--accent);
+  background: rgba(159, 133, 247, 0.08);
+}
+.err-reason-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+.err-reason-count {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.err-reason-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.err-reason-move-btn:disabled {
+  opacity: 0.28;
+  cursor: not-allowed;
+}
+.err-reason-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.err-reason-edit-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 9px !important;
+  font-size: 13px !important;
+}
+.err-reason-edit-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.err-reasons-footer {
+  padding-top: 12px;
+  margin-top: 4px;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+

@@ -168,6 +168,7 @@ function buildCalendarPayload() {
 function buildExamsPayload() {
   return {
     examCategories: state.examCategories || [],
+    errorReasons: Array.isArray(state.errorReasons) ? state.errorReasons : null,
     exams: state.exams || [],
     updatedAt: Date.now(),
     clientId: CLIENT_ID
@@ -351,6 +352,11 @@ function applyRemoteCalendar(data) {
 function applyRemoteExams(data) {
   if (Array.isArray(data.examCategories) && data.examCategories.length) {
     state.examCategories = data.examCategories;
+  }
+  if (Array.isArray(data.errorReasons) && data.errorReasons.length) {
+    state.errorReasons = typeof window.normalizeErrorReasonsList === 'function'
+      ? window.normalizeErrorReasonsList(data.errorReasons)
+      : data.errorReasons.map(r => String(r || '').normalize('NFC').trim()).filter(Boolean);
   }
   if (Array.isArray(data.exams)) state.exams = data.exams;
 }

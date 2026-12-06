@@ -1336,4 +1336,32 @@
     transform: none;
     max-width: calc(100% - 16px);
   }
+
+  /* Phase 4 (UX Polish): Manage Error Reasons modal on 360px */
+  .err-reason-add-form {
+    flex-wrap: wrap;
+  }
+  .err-reason-add-form input {
+    flex: 1 1 180px;
+  }
+  .err-reason-manage-row {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 9px;
+  }
+  .err-reason-edit-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+  }
+  .err-reason-edit-actions {
+    justify-content: flex-end;
+  }
+  .err-reasons-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .err-reasons-footer .modal-footer-right {
+    justify-content: flex-end;
+  }
 }

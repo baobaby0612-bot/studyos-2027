@@ -2958,7 +2958,11 @@
 
     const reasonSel = document.getElementById('mh-reason-filter');
     if (reasonSel) {
-      const reasons = typeof ALL_ERROR_REASONS !== 'undefined' ? ALL_ERROR_REASONS : [];
+      const reasons = typeof window.getAllKnownErrorReasons === 'function'
+        ? window.getAllKnownErrorReasons()
+        : (typeof window.getErrorReasons === 'function'
+            ? window.getErrorReasons()
+            : (typeof ALL_ERROR_REASONS !== 'undefined' ? ALL_ERROR_REASONS : []));
       reasonSel.innerHTML = `<option value="all">Tất cả nguyên nhân mất điểm</option>` +
         reasons.map(r => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('');
       reasonSel.value = reasons.includes(mhReasonFilter) ? mhReasonFilter : 'all';
@@ -5691,8 +5695,19 @@
     window.addEventListener('studyos:synced', () => {
       ensureMasteryState();
       syncPendingPillBadge();
+      syncHistoryFilterControls();
       if (document.getElementById('view-today')?.classList.contains('active')) renderTodayDashboard();
       if (isViewMasteryActive()) renderActiveMasterySubView();
+    });
+
+    window.addEventListener('studyos:error-reasons-changed', (e) => {
+      if (e.detail?.renamed && e.detail.renamed.from === mhReasonFilter) {
+        mhReasonFilter = e.detail.renamed.to;
+      }
+      syncHistoryFilterControls();
+      if (isViewMasteryActive()) {
+        renderActiveMasterySubView();
+      }
     });
 
     window.addEventListener('studyos:hsg-synced', () => {

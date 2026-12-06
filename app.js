@@ -119,9 +119,42 @@ const LEVELS = [
   { key: 'VDC', label: 'VDC', full: 'Vận dụng cao' }
 ];
 
-const ERROR_REASONS_HSG = ['Tính nhầm', 'Đọc sót đề', 'Hiểu sai đề', 'Hổng kiến thức', 'Mất điểm trình bày', 'Thiếu thời gian'];
-const ERROR_REASONS_TN  = ['Tính nhầm', 'Đọc sót đề', 'Hiểu sai đề', 'Thiếu thời gian', 'Hổng kiến thức', 'Bẫy lý thuyết'];
-const ALL_ERROR_REASONS = ['Tính nhầm', 'Đọc sót đề', 'Hiểu sai đề', 'Hổng kiến thức', 'Mất điểm trình bày', 'Thiếu thời gian', 'Bẫy lý thuyết'];
+const DEFAULT_ERROR_REASONS = [
+  'Tính nhầm',
+  'Đọc sót đề',
+  'Hiểu sai đề',
+  'Thiếu thời gian',
+  'Hổng kiến thức',
+  'Bẫy lý thuyết',
+  'Mất điểm trình bày'
+];
+const ALL_ERROR_REASONS = DEFAULT_ERROR_REASONS;
+const ERROR_REASONS_HSG = DEFAULT_ERROR_REASONS;
+const ERROR_REASONS_TN  = DEFAULT_ERROR_REASONS;
+const ERROR_REASON_CHART_COLORS = [
+  '#9f85f7', '#8ab4f8', '#f28b82', '#fdd663',
+  '#81c995', '#f6aea9', '#78d9ec', '#c58af9'
+];
+
+function normalizeErrorReasonLabel(raw) {
+  return String(raw || '').normalize('NFC').replace(/\s+/g, ' ').trim();
+}
+
+function normalizeErrorReasonsList(rawList) {
+  if (!Array.isArray(rawList) || !rawList.length) return [...DEFAULT_ERROR_REASONS];
+  const seen = new Set();
+  const out = [];
+  rawList.forEach(item => {
+    const clean = normalizeErrorReasonLabel(item);
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  });
+  return out.length ? out : [...DEFAULT_ERROR_REASONS];
+}
+window.normalizeErrorReasonsList = normalizeErrorReasonsList;
 
 const DURATION_PRESETS = [15, 30, 45, 50, 60, 75, 90, 120, 150, 180];
 const STATUS_ORDER = ['backlog', 'todo', 'in_progress', 'done', 'canceled'];
@@ -174,6 +207,7 @@ function defaultState() {
     schoolSchedule: getDefault12A2Schedule(),
     schoolDayTasks: {},
     examCategories: getDefaultExamCategories(),
+    errorReasons: [...DEFAULT_ERROR_REASONS],
     tasks: [],
     goals: {},
     exams: []
@@ -212,7 +246,8 @@ function loadState() {
       schoolDayTasks: parsed.schoolDayTasks || {},
       examCategories: (Array.isArray(parsed.examCategories) && parsed.examCategories.length)
         ? parsed.examCategories
-        : getDefaultExamCategories()
+        : getDefaultExamCategories(),
+      errorReasons: normalizeErrorReasonsList(parsed.errorReasons)
     };
 
     if (!parsed.settings?.migrated12A2) {
@@ -231,7 +266,7 @@ function loadState() {
         changed = true;
       }
     });
-    if (changed || !parsed.examCategories) {
+    if (changed || !parsed.examCategories || !Array.isArray(parsed.errorReasons) || !parsed.errorReasons.length) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
     }
 
@@ -426,6 +461,7 @@ const StudyOSModalStack = (() => {
 
     const explicitCloseMap = {
       'modal-exam-cats': '#btn-close-exam-cats',
+      'modal-error-reasons': '#btn-close-error-reasons',
       'modal-exam-detail': '#btn-close-exam-detail',
       'modal-pomo-labels': '#btn-close-pomo-labels',
       'modal-pomo-move-to-mastery': '#btn-close-pomo-move',
@@ -695,6 +731,53 @@ function injectDynamicControls() {
         </div>
       </div>`;
     document.body.appendChild(wrap.firstElementChild);
+  }
+
+  // 3A. Nút Quản lý Nguyên nhân mất điểm & Modal #modal-error-reasons
+  const reasonsContainer = document.getElementById('exam-reasons-container');
+  const reasonsGroup = reasonsContainer?.closest('.form-group');
+  if (reasonsGroup && !document.getElementById('btn-open-error-reasons')) {
+    const lbl = reasonsGroup.querySelector('label');
+    if (lbl && !lbl.closest('.reason-label-row')) {
+      const row = document.createElement('div');
+      row.className = 'reason-label-row';
+      lbl.parentNode.insertBefore(row, lbl);
+      row.appendChild(lbl);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-ghost btn-sm';
+      btn.id = 'btn-open-error-reasons';
+      btn.textContent = '⚙ Quản lý';
+      row.appendChild(btn);
+    }
+  }
+
+  if (!document.getElementById('modal-error-reasons')) {
+    const erWrap = document.createElement('div');
+    erWrap.innerHTML = `
+      <div class="modal-backdrop hidden" id="modal-error-reasons">
+        <div class="modal-box">
+          <div class="modal-header">
+            <h2>Quản lý Nguyên nhân mất điểm</h2>
+            <button type="button" class="btn-icon" id="btn-close-error-reasons" title="Đóng">✕</button>
+          </div>
+          <div class="modal-body">
+            <p class="err-reasons-hint">Dùng chung cho tất cả các môn. Đổi tên sẽ cập nhật đồng bộ sang mọi đề cũ; Xóa vẫn giữ nguyên dữ liệu lịch sử trên các đề cũ.</p>
+            <form id="form-add-error-reason" class="err-reason-add-form">
+              <input type="text" id="input-new-error-reason" placeholder="VD: Quên điều kiện, Bấm nhầm máy tính..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+              <button type="submit" class="btn-primary btn-sm">+ Thêm</button>
+            </form>
+            <div id="error-reasons-manage-list" class="err-reasons-manage-list"></div>
+            <div class="modal-footer err-reasons-footer">
+              <button type="button" class="btn-ghost btn-sm" id="btn-reset-error-reasons">↺ Khôi phục mặc định</button>
+              <div class="modal-footer-right">
+                <button type="button" class="btn-primary btn-sm" id="btn-done-error-reasons">Xong</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    document.body.appendChild(erWrap.firstElementChild);
   }
 
   // 3B. Modal Chi tiết Đề thi & Lỗi sai (#modal-exam-detail)
@@ -1029,6 +1112,242 @@ function openManageExamCatsModal() {
   document.getElementById('modal-exam-cats').classList.remove('hidden');
 }
 window.openManageExamCatsModal = openManageExamCatsModal;
+
+// ================= QUẢN LÝ NGUYÊN NHÂN MẤT ĐIỂM (CHUNG MỌI MÔN) =================
+let editingErrorReasonIdx = null;
+
+function getErrorReasons() {
+  if (!state || typeof state !== 'object') return [...DEFAULT_ERROR_REASONS];
+  if (!Array.isArray(state.errorReasons) || !state.errorReasons.length) {
+    state.errorReasons = [...DEFAULT_ERROR_REASONS];
+  }
+  return [...state.errorReasons];
+}
+window.getErrorReasons = getErrorReasons;
+
+function getAllKnownErrorReasons() {
+  const list = getErrorReasons();
+  const seen = new Set(list);
+  (state?.exams || []).forEach(ex => {
+    (ex?.reasons || []).forEach(r => {
+      const clean = normalizeErrorReasonLabel(r);
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        list.push(clean);
+      }
+    });
+  });
+  return list;
+}
+window.getAllKnownErrorReasons = getAllKnownErrorReasons;
+
+function getActiveExamModalReasons(renamedMap = null) {
+  const wrap = document.getElementById('exam-reasons-container');
+  if (!wrap) return [];
+  const out = [];
+  const seen = new Set();
+  wrap.querySelectorAll('.reason-chip-btn.active').forEach(btn => {
+    let val = normalizeErrorReasonLabel(btn.dataset.reason);
+    if (renamedMap && val === renamedMap.from) val = renamedMap.to;
+    if (val && !seen.has(val)) {
+      seen.add(val);
+      out.push(val);
+    }
+  });
+  return out;
+}
+
+function syncAfterErrorReasonsChange(detail = {}) {
+  const renamedMap = detail?.renamed || null;
+  const activeReasons = getActiveExamModalReasons(renamedMap);
+  const sub = document.getElementById('exam-subject')?.value || 'hsg';
+  renderReasonChips(sub, activeReasons);
+  renderManageErrorReasonsList();
+  renderAnalytics();
+  renderExamsTable();
+  window.dispatchEvent(new CustomEvent('studyos:error-reasons-changed', { detail }));
+}
+
+function addErrorReason(rawName) {
+  const name = normalizeErrorReasonLabel(rawName);
+  if (!name) return { ok: false, reason: 'EMPTY' };
+  const list = getErrorReasons();
+  if (list.some(r => r.toLowerCase() === name.toLowerCase())) {
+    return { ok: false, reason: 'DUPLICATE' };
+  }
+  list.push(name);
+  state.errorReasons = list;
+  editingErrorReasonIdx = null;
+  saveState();
+  syncAfterErrorReasonsChange({ action: 'add', name });
+  return { ok: true, name, errorReasons: [...list] };
+}
+
+function renameErrorReason(index, rawNewName) {
+  const list = getErrorReasons();
+  if (!Number.isInteger(index) || index < 0 || index >= list.length) {
+    return { ok: false, reason: 'NOT_FOUND' };
+  }
+  const oldName = list[index];
+  const newName = normalizeErrorReasonLabel(rawNewName);
+  if (!newName) return { ok: false, reason: 'EMPTY' };
+  if (oldName === newName) {
+    editingErrorReasonIdx = null;
+    renderManageErrorReasonsList();
+    return { ok: true, unchanged: true, oldName, newName };
+  }
+  if (list.some((r, i) => i !== index && r.toLowerCase() === newName.toLowerCase())) {
+    return { ok: false, reason: 'DUPLICATE' };
+  }
+  list[index] = newName;
+  state.errorReasons = list;
+
+  let updatedExams = 0;
+  (state.exams || []).forEach(ex => {
+    if (!Array.isArray(ex.reasons) || !ex.reasons.includes(oldName)) return;
+    const nextReasons = [];
+    const seen = new Set();
+    ex.reasons.forEach(r => {
+      const mapped = r === oldName ? newName : r;
+      if (mapped && !seen.has(mapped)) {
+        seen.add(mapped);
+        nextReasons.push(mapped);
+      }
+    });
+    ex.reasons = nextReasons;
+    updatedExams++;
+  });
+
+  editingErrorReasonIdx = null;
+  saveState();
+  syncAfterErrorReasonsChange({
+    action: 'rename',
+    renamed: { from: oldName, to: newName },
+    updatedExams
+  });
+  return { ok: true, oldName, newName, updatedExams };
+}
+
+function moveErrorReason(index, direction) {
+  const list = getErrorReasons();
+  const delta = (direction === 'up' || direction === -1) ? -1 : 1;
+  const targetIdx = index + delta;
+  if (!Number.isInteger(index) || index < 0 || index >= list.length || targetIdx < 0 || targetIdx >= list.length) {
+    return { ok: false, reason: 'OUT_OF_RANGE' };
+  }
+  const tmp = list[index];
+  list[index] = list[targetIdx];
+  list[targetIdx] = tmp;
+  state.errorReasons = list;
+  editingErrorReasonIdx = null;
+  saveState();
+  syncAfterErrorReasonsChange({ action: 'move', from: index, to: targetIdx });
+  return { ok: true, errorReasons: [...list] };
+}
+
+function deleteErrorReason(index) {
+  const list = getErrorReasons();
+  if (!Number.isInteger(index) || index < 0 || index >= list.length) {
+    return { ok: false, reason: 'NOT_FOUND' };
+  }
+  if (list.length <= 1) {
+    return { ok: false, reason: 'LAST_ITEM' };
+  }
+  const removed = list[index];
+  list.splice(index, 1);
+  state.errorReasons = list;
+  editingErrorReasonIdx = null;
+  saveState();
+  syncAfterErrorReasonsChange({ action: 'delete', name: removed });
+  return { ok: true, removed, errorReasons: [...list] };
+}
+
+function resetErrorReasonsToDefault() {
+  state.errorReasons = [...DEFAULT_ERROR_REASONS];
+  editingErrorReasonIdx = null;
+  saveState();
+  syncAfterErrorReasonsChange({ action: 'reset' });
+  return { ok: true, errorReasons: [...state.errorReasons] };
+}
+
+function renderManageErrorReasonsList() {
+  const wrap = document.getElementById('error-reasons-manage-list');
+  if (!wrap) return;
+  const list = getErrorReasons();
+  if (!list.length) {
+    wrap.innerHTML = `<div style="padding:14px;text-align:center;color:var(--text-dim);">Chưa có nguyên nhân mất điểm nào.</div>`;
+    return;
+  }
+  const counts = {};
+  (state.exams || []).forEach(ex => {
+    (ex.reasons || []).forEach(r => {
+      counts[r] = (counts[r] || 0) + 1;
+    });
+  });
+
+  wrap.innerHTML = list.map((r, idx) => {
+    const count = counts[r] || 0;
+    const isEditing = editingErrorReasonIdx === idx;
+    if (isEditing) {
+      return `
+        <div class="err-reason-manage-row is-editing">
+          <div class="err-reason-edit-row">
+            <input type="text" class="err-reason-edit-input" data-edit-err-input="${idx}" value="${escapeHtml(r)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+            <div class="err-reason-edit-actions">
+              <button type="button" class="btn-primary btn-sm" data-save-err-reason="${idx}">✓ Lưu</button>
+              <button type="button" class="btn-ghost btn-sm" data-cancel-err-reason="${idx}">Hủy</button>
+            </div>
+          </div>
+        </div>`;
+    }
+    return `
+      <div class="err-reason-manage-row">
+        <span class="err-reason-name">${escapeHtml(r)}</span>
+        <span class="err-reason-count">${count} đề</span>
+        <div class="err-reason-actions">
+          <button type="button" class="btn-icon err-reason-move-btn" data-move-err-reason="${idx}|up" title="Đưa lên" ${idx === 0 ? 'disabled' : ''}>▲</button>
+          <button type="button" class="btn-icon err-reason-move-btn" data-move-err-reason="${idx}|down" title="Đưa xuống" ${idx === list.length - 1 ? 'disabled' : ''}>▼</button>
+          <button type="button" class="btn-icon" data-edit-err-reason="${idx}" title="Đổi tên (đồng bộ các đề cũ)">✎</button>
+          ${list.length > 1 ? `<button type="button" class="btn-icon danger-icon" data-del-err-reason="${idx}" title="Xóa khỏi danh sách chọn nhanh (giữ lịch sử đề cũ)">✕</button>` : ''}
+        </div>
+      </div>`;
+  }).join('');
+
+  hardenVietnameseTextInputs(wrap);
+  if (editingErrorReasonIdx !== null) {
+    const inp = wrap.querySelector(`[data-edit-err-input="${editingErrorReasonIdx}"]`);
+    if (inp) {
+      inp.focus();
+      const len = inp.value.length;
+      inp.setSelectionRange?.(len, len);
+    }
+  }
+}
+
+function openManageErrorReasonsModal() {
+  editingErrorReasonIdx = null;
+  renderManageErrorReasonsList();
+  const modal = document.getElementById('modal-error-reasons');
+  if (modal) {
+    modal.classList.remove('hidden');
+    hardenVietnameseTextInputs(modal);
+  }
+}
+window.openManageErrorReasonsModal = openManageErrorReasonsModal;
+
+window.StudyOSErrorReasons = {
+  DEFAULT_ERROR_REASONS: [...DEFAULT_ERROR_REASONS],
+  normalizeErrorReasonLabel,
+  normalizeErrorReasonsList,
+  getErrorReasons,
+  getAllKnownErrorReasons,
+  addErrorReason,
+  renameErrorReason,
+  moveErrorReason,
+  deleteErrorReason,
+  resetErrorReasonsToDefault,
+  openManageErrorReasonsModal
+};
 
 // ================= CUSTOM CONFIRM DIALOG =================
 let confirmResolver = null;
@@ -2469,9 +2788,18 @@ function renderScoringEditor() {
 
 function renderReasonChips(subject, selectedReasons = []) {
   const wrap = document.getElementById('exam-reasons-container');
-  const pool = subject === 'hsg' ? ERROR_REASONS_HSG : ERROR_REASONS_TN;
-  wrap.innerHTML = pool.map(r => `
-    <button type="button" class="reason-chip-btn ${selectedReasons.includes(r) ? 'active' : ''}" data-reason="${r}">${r}</button>
+  if (!wrap) return;
+  const managed = getErrorReasons();
+  const selectedClean = Array.isArray(selectedReasons)
+    ? selectedReasons.map(r => normalizeErrorReasonLabel(r)).filter(Boolean)
+    : [];
+  const legacyExtras = selectedClean.filter(r => !managed.includes(r));
+  const chips = [
+    ...managed.map(r => ({ label: r, legacy: false })),
+    ...legacyExtras.map(r => ({ label: r, legacy: true }))
+  ];
+  wrap.innerHTML = chips.map(c => `
+    <button type="button" class="reason-chip-btn ${selectedClean.includes(c.label) ? 'active' : ''} ${c.legacy ? 'is-legacy-reason' : ''}" data-reason="${escapeHtml(c.label)}"${c.legacy ? ' title="Nguyên nhân cũ đã xóa khỏi danh sách chọn nhanh (bỏ chọn nếu không muốn giữ trên đề này)"' : ''}>${escapeHtml(c.label)}${c.legacy ? ' <span class="legacy-reason-tag">(cũ)</span>' : ''}</button>
   `).join('');
 }
 
@@ -2672,14 +3000,41 @@ function applyScannedExamToModal(parsed) {
     }
   }
 
-  if (typeof parsed.notes === 'string' && parsed.notes.trim()) {
-    const noteText = parsed.notes.trim();
-    const mistakesEl = document.getElementById('exam-mistakes');
-    const commentEl = document.getElementById('exam-comment');
-    if (mistakesEl && !mistakesEl.value.trim()) {
-      mistakesEl.value = noteText;
-    } else if (commentEl && !commentEl.value.trim()) {
-      commentEl.value = noteText;
+  const normalizeScanNoteField = (val) => {
+    if (typeof val === 'string') return val.trim();
+    if (Array.isArray(val)) return val.map(x => String(x || '').trim()).filter(Boolean).join('\n');
+    return '';
+  };
+
+  const appendScanText = (el, text) => {
+    const clean = normalizeScanNoteField(text);
+    if (!el || !clean) return;
+    const cur = (el.value || '').trim();
+    if (!cur) {
+      el.value = clean;
+    } else if (!cur.includes(clean)) {
+      el.value = cur + '\n' + clean;
+    }
+  };
+
+  const mistakesEl = document.getElementById('exam-mistakes');
+  const commentEl = document.getElementById('exam-comment');
+  const mistakesText = normalizeScanNoteField(parsed.mistakes);
+  const commentText = normalizeScanNoteField(parsed.comment);
+
+  if (mistakesText || commentText) {
+    appendScanText(mistakesEl, mistakesText);
+    appendScanText(commentEl, commentText);
+  } else {
+    const legacyNotesText = normalizeScanNoteField(parsed.notes);
+    if (legacyNotesText) {
+      if (mistakesEl && !mistakesEl.value.trim()) {
+        mistakesEl.value = legacyNotesText;
+      } else if (commentEl && !commentEl.value.trim()) {
+        commentEl.value = legacyNotesText;
+      } else {
+        appendScanText(commentEl, legacyNotesText);
+      }
     }
   }
 
@@ -2688,6 +3043,7 @@ function applyScannedExamToModal(parsed) {
   syncExamPendingUI();
   return true;
 }
+window.applyScannedExamToModal = applyScannedExamToModal;
 
 function extractWrongItemsFromExam(exam) {
   const list = [];
@@ -3445,24 +3801,42 @@ function renderAnalytics() {
   if (analyticsErrSubject !== 'all') errExams = errExams.filter(e => e.subject === analyticsErrSubject);
   if (analyticsErrCategory !== 'all') errExams = errExams.filter(e => e.categoryId === analyticsErrCategory);
 
+  const managedReasons = getErrorReasons();
   const reasonCounts = {};
-  ALL_ERROR_REASONS.forEach(r => { reasonCounts[r] = 0; });
+  managedReasons.forEach(r => { reasonCounts[r] = 0; });
   errExams.forEach(e => (e.reasons || []).forEach(r => {
-    if (reasonCounts[r] !== undefined) reasonCounts[r]++;
+    const clean = normalizeErrorReasonLabel(r);
+    if (!clean) return;
+    reasonCounts[clean] = (reasonCounts[clean] || 0) + 1;
   }));
 
+  const legacyReasonsWithData = Object.keys(reasonCounts).filter(
+    r => !managedReasons.includes(r) && reasonCounts[r] > 0
+  );
+  const reasonLabels = [...managedReasons, ...legacyReasonsWithData];
+  const reasonDisplayLabels = reasonLabels.map(
+    r => managedReasons.includes(r) ? r : `${r} (cũ)`
+  );
+  const reasonBgColors = reasonLabels.map((_, idx) => ERROR_REASON_CHART_COLORS[idx % ERROR_REASON_CHART_COLORS.length] + 'aa');
+  const reasonBorderColors = reasonLabels.map((_, idx) => ERROR_REASON_CHART_COLORS[idx % ERROR_REASON_CHART_COLORS.length]);
+
   const ctxReasons = document.getElementById('chart-error-reasons');
+  if (ctxReasons?.parentElement) {
+    ctxReasons.parentElement.style.height = reasonLabels.length > 8
+      ? `${Math.max(260, reasonLabels.length * 32)}px`
+      : '';
+  }
   if (chartReasons) chartReasons.destroy();
 
   chartReasons = new Chart(ctxReasons, {
     type: 'bar',
     data: {
-      labels: ALL_ERROR_REASONS,
+      labels: reasonDisplayLabels,
       datasets: [{
         label: 'Số lần mắc phải',
-        data: ALL_ERROR_REASONS.map(r => reasonCounts[r]),
-        backgroundColor: '#9f85f799',
-        borderColor: '#9f85f7',
+        data: reasonLabels.map(r => reasonCounts[r] || 0),
+        backgroundColor: reasonBgColors,
+        borderColor: reasonBorderColors,
         borderWidth: 1,
         borderRadius: 6
       }]
@@ -3727,6 +4101,135 @@ function bindEvents() {
     renderManageExamCatsList();
     renderExamsTable();
     renderAnalytics();
+  });
+
+  // Manage Error Reasons Modal (#modal-error-reasons)
+  const closeErrorReasonsModal = () => {
+    editingErrorReasonIdx = null;
+    document.getElementById('modal-error-reasons')?.classList.add('hidden');
+  };
+  document.getElementById('btn-open-error-reasons')?.addEventListener('click', openManageErrorReasonsModal);
+  document.getElementById('btn-close-error-reasons')?.addEventListener('click', closeErrorReasonsModal);
+  document.getElementById('btn-done-error-reasons')?.addEventListener('click', closeErrorReasonsModal);
+
+  document.getElementById('form-add-error-reason')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const inp = document.getElementById('input-new-error-reason');
+    const raw = inp?.value || '';
+    const res = addErrorReason(raw);
+    if (!res.ok) {
+      if (res.reason === 'DUPLICATE') {
+        showToast('Nguyên nhân mất điểm này đã có trong danh sách!');
+      } else {
+        showToast('Hãy nhập tên nguyên nhân mất điểm.');
+      }
+      inp?.focus();
+      return;
+    }
+    if (inp) inp.value = '';
+    showToast(`Đã thêm "${res.name}" vào danh sách.`);
+  });
+
+  const erManageList = document.getElementById('error-reasons-manage-list');
+  erManageList?.addEventListener('click', async (e) => {
+    const moveBtn = e.target.closest('[data-move-err-reason]');
+    if (moveBtn) {
+      const [idxStr, dir] = moveBtn.dataset.moveErrReason.split('|');
+      moveErrorReason(Number(idxStr), dir);
+      return;
+    }
+
+    const editBtn = e.target.closest('[data-edit-err-reason]');
+    if (editBtn) {
+      editingErrorReasonIdx = Number(editBtn.dataset.editErrReason);
+      renderManageErrorReasonsList();
+      return;
+    }
+
+    const cancelBtn = e.target.closest('[data-cancel-err-reason]');
+    if (cancelBtn) {
+      editingErrorReasonIdx = null;
+      renderManageErrorReasonsList();
+      return;
+    }
+
+    const saveBtn = e.target.closest('[data-save-err-reason]');
+    if (saveBtn) {
+      const idx = Number(saveBtn.dataset.saveErrReason);
+      const inp = erManageList.querySelector(`[data-edit-err-input="${idx}"]`);
+      const res = renameErrorReason(idx, inp?.value || '');
+      if (!res.ok) {
+        showToast(res.reason === 'DUPLICATE' ? 'Tên này đã trùng với một mục khác!' : 'Tên không được để trống.');
+        inp?.focus();
+        return;
+      }
+      if (!res.unchanged) {
+        const extra = res.updatedExams ? ` (đã cập nhật ${res.updatedExams} đề cũ)` : '';
+        showToast(`Đã đổi tên thành "${res.newName}"${extra}.`);
+      }
+      return;
+    }
+
+    const delBtn = e.target.closest('[data-del-err-reason]');
+    if (delBtn) {
+      const idx = Number(delBtn.dataset.delErrReason);
+      const list = getErrorReasons();
+      const targetName = list[idx];
+      if (!targetName) return;
+      if (list.length <= 1) {
+        showToast('Cần giữ lại ít nhất 1 nguyên nhân mất điểm.');
+        return;
+      }
+      const count = (state.exams || []).filter(ex => Array.isArray(ex.reasons) && ex.reasons.includes(targetName)).length;
+      if (count > 0) {
+        const ok = await askConfirm({
+          title: `Xóa "${targetName}" khỏi danh sách chọn nhanh?`,
+          message: `Hiện có ${count} đề cũ đang gắn nguyên nhân này. Sau khi xóa, dữ liệu lịch sử trên các đề cũ vẫn được giữ nguyên.`,
+          confirmText: 'Xóa khỏi danh sách',
+          danger: true
+        });
+        if (!ok) return;
+      }
+      const res = deleteErrorReason(idx);
+      if (res.ok) {
+        showToast(`Đã xóa "${res.removed}" khỏi danh sách chọn nhanh.`);
+      }
+    }
+  });
+
+  erManageList?.addEventListener('keydown', (e) => {
+    const inp = e.target.closest('[data-edit-err-input]');
+    if (!inp) return;
+    const idx = Number(inp.dataset.editErrInput);
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const res = renameErrorReason(idx, inp.value || '');
+      if (!res.ok) {
+        showToast(res.reason === 'DUPLICATE' ? 'Tên này đã trùng với một mục khác!' : 'Tên không được để trống.');
+        inp.focus();
+        return;
+      }
+      if (!res.unchanged) {
+        const extra = res.updatedExams ? ` (đã cập nhật ${res.updatedExams} đề cũ)` : '';
+        showToast(`Đã đổi tên thành "${res.newName}"${extra}.`);
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      editingErrorReasonIdx = null;
+      renderManageErrorReasonsList();
+    }
+  });
+
+  document.getElementById('btn-reset-error-reasons')?.addEventListener('click', async () => {
+    const ok = await askConfirm({
+      title: 'Khôi phục 7 nguyên nhân mặc định?',
+      message: 'Danh sách chọn nhanh sẽ quay về 7 loại gốc. Dữ liệu nguyên nhân đã lưu trên các đề cũ vẫn được giữ nguyên.',
+      confirmText: 'Khôi phục mặc định'
+    });
+    if (!ok) return;
+    resetErrorReasonsToDefault();
+    showToast('Đã khôi phục danh sách nguyên nhân mặc định.');
   });
 
   // Calendar controls
@@ -4336,7 +4839,7 @@ function bindEvents() {
       catSel.value = getDefaultCategoryIdForSubject(sub);
     }
     draftScoring = createEmptyScoring(sub);
-    renderReasonChips(sub, []);
+    renderReasonChips(sub, getActiveExamModalReasons());
     renderScoringEditor();
     syncExamPendingUI();
   });
@@ -4676,6 +5179,7 @@ function bindEvents() {
             schoolSchedule: imported.schoolSchedule || getDefault12A2Schedule(),
             schoolDayTasks: imported.schoolDayTasks || {},
             examCategories: cats,
+            errorReasons: normalizeErrorReasonsList(imported.errorReasons),
             resources: Array.isArray(imported.resources) ? imported.resources : state.resources
           };
           state.exams.forEach(ex => {
@@ -4689,6 +5193,7 @@ function bindEvents() {
           renderMistakes();
           renderAnalytics();
           window.dispatchEvent(new CustomEvent('studyos:synced'));
+          window.dispatchEvent(new CustomEvent('studyos:error-reasons-changed', { detail: { action: 'import' } }));
           showToast('Khôi phục dữ liệu thành công!');
         }
       } catch {
