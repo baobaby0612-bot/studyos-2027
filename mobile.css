@@ -1322,4 +1322,18 @@
     justify-content: flex-end;
     gap: 5px;
   }
+
+  /* Phase 3 (UX Polish): Drag handle touch target on 360px */
+  .mastery-drag-handle {
+    min-width: 26px;
+    min-height: 34px;
+    padding: 4px 6px;
+    font-size: 15px;
+  }
+  .mastery-drop-inside-badge {
+    top: 6px;
+    right: 8px;
+    transform: none;
+    max-width: calc(100% - 16px);
+  }
 }

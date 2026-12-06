@@ -2212,10 +2212,7 @@
 
     const bodyHtml = `
       <div class="mastery-node-main">
-        <div class="mastery-order-btns">
-          <button type="button" class="m-ord-btn" data-mn-move="${node.id}|-1" ${idx === 0 ? 'disabled' : ''} title="Lên">▲</button>
-          <button type="button" class="m-ord-btn" data-mn-move="${node.id}|1" ${idx === siblingCount - 1 ? 'disabled' : ''} title="Xuống">▼</button>
-        </div>
+        <button type="button" class="mastery-drag-handle" data-mn-drag-handle="${node.id}" title="Kéo thả để sắp xếp hoặc đổi nhánh (phím ↑/↓)" aria-label="Kéo thả sắp xếp">⋮⋮</button>
         <span class="mastery-leaf-spacer" aria-hidden="true"></span>
         ${statusDotHtml}
         <div class="mastery-sub-info" data-mn-exam-detail="${node.id}" title="Nhấn để xem chi tiết đề & lỗi sai">
@@ -2514,10 +2511,7 @@
         <div class="mastery-topic-card lvl-${lvl.key} ${isExpanded ? 'is-expanded' : ''} ${isExamSet ? 'is-exam-set' : ''} ${m.isHybrid ? 'is-hybrid' : ''} ${highlightCls}" data-node-id="${node.id}" data-depth="1" data-kind="${escapeHtml(node.nodeKind || 'topic')}">
           <div class="mastery-topic-row">
             <div class="mastery-node-main">
-              <div class="mastery-order-btns">
-                <button type="button" class="m-ord-btn" data-mn-move="${node.id}|-1" ${idx === 0 ? 'disabled' : ''} title="Lên">▲</button>
-                <button type="button" class="m-ord-btn" data-mn-move="${node.id}|1" ${idx === siblingCount - 1 ? 'disabled' : ''} title="Xuống">▼</button>
-              </div>
+              <button type="button" class="mastery-drag-handle" data-mn-drag-handle="${node.id}" title="Kéo thả để sắp xếp hoặc đổi nhánh (phím ↑/↓)" aria-label="Kéo thả sắp xếp">⋮⋮</button>
               ${expandBtnHtml}
               ${statusDotHtml}
               <div class="mastery-topic-info" data-mn-toggle="${node.id}" title="Chạm để mở/thu gọn các mục con">
@@ -2548,10 +2542,7 @@
       <div class="mastery-node-branch depth-${depth} ${isExpanded ? 'is-expanded' : ''} ${isExamSet ? 'is-exam-set' : ''}" data-node-id="${node.id}" data-depth="${depth}" data-kind="${escapeHtml(node.nodeKind || 'topic')}">
         <div class="mastery-sub-row lvl-${lvl.key} ${highlightCls}">
           <div class="mastery-node-main">
-            <div class="mastery-order-btns">
-              <button type="button" class="m-ord-btn" data-mn-move="${node.id}|-1" ${idx === 0 ? 'disabled' : ''} title="Lên">▲</button>
-              <button type="button" class="m-ord-btn" data-mn-move="${node.id}|1" ${idx === siblingCount - 1 ? 'disabled' : ''} title="Xuống">▼</button>
-            </div>
+            <button type="button" class="mastery-drag-handle" data-mn-drag-handle="${node.id}" title="Kéo thả để sắp xếp hoặc đổi nhánh (phím ↑/↓)" aria-label="Kéo thả sắp xếp">⋮⋮</button>
             ${expandBtnHtml}
             ${statusDotHtml}
             <div class="mastery-sub-info" ${infoClickAttr}>
@@ -4585,7 +4576,435 @@
     };
     window.deleteMasteryNodeWithConfirm = deleteMasteryNodeWithConfirm;
 
+    let suppressNextDragClick = false;
+
+    function initMasteryDragDrop(listEl) {
+      if (!listEl || listEl.dataset.dragInit === '1') return;
+      listEl.dataset.dragInit = '1';
+
+      let drag = null;
+      let autoScrollRaf = null;
+
+      const escapeCssId = (id) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+        ? CSS.escape(id)
+        : String(id).replace(/"/g, '\\"');
+
+      function clearDropIndicators() {
+        listEl.querySelectorAll('.is-drop-before, .is-drop-after, .is-drop-inside, .is-drop-invalid').forEach(el => {
+          el.classList.remove('is-drop-before', 'is-drop-after', 'is-drop-inside', 'is-drop-invalid');
+        });
+        listEl.querySelectorAll('.mastery-drop-inside-badge').forEach(el => el.remove());
+      }
+
+      function resetHoverExpand() {
+        if (drag && drag.hoverExpandTimer) {
+          clearTimeout(drag.hoverExpandTimer);
+          drag.hoverExpandTimer = null;
+        }
+        if (drag) drag.hoverExpandId = null;
+      }
+
+      function scheduleHoverExpand(targetNodeId) {
+        if (!drag || drag.hoverExpandId === targetNodeId) return;
+        resetHoverExpand();
+        drag.hoverExpandId = targetNodeId;
+        drag.hoverExpandTimer = setTimeout(() => {
+          if (!drag || !drag.isDragging || drag.hoverExpandId !== targetNodeId) return;
+          drag.hoverExpandTimer = null;
+          expandedNodeIds.add(targetNodeId);
+          renderMastery();
+          const srcEl = listEl.querySelector(`[data-node-id="${escapeCssId(drag.nodeId)}"]`);
+          if (srcEl) srcEl.classList.add('is-drag-source');
+          evaluateDropTarget(drag.lastClientX, drag.lastClientY);
+        }, 650);
+      }
+
+      function getKindIcon(node) {
+        if (!node) return '📚';
+        if (node.nodeKind === 'exam') return '📝';
+        if (node.nodeKind === 'exam_set') return '🗂';
+        return '📚';
+      }
+
+      function createGhostEl(node, subtreeCount) {
+        const ghost = document.createElement('div');
+        ghost.className = 'mastery-drag-ghost';
+        const extraCnt = Math.max(0, subtreeCount - 1);
+        ghost.innerHTML = `
+          <span class="mastery-drag-ghost-ico">${getKindIcon(node)}</span>
+          <span class="mastery-drag-ghost-name">${escapeHtml(node.name || 'Mục')}</span>
+          ${extraCnt > 0 ? `<span class="mastery-drag-ghost-count">+${extraCnt} mục</span>` : ''}
+        `;
+        document.body.appendChild(ghost);
+        return ghost;
+      }
+
+      function positionGhost(clientX, clientY) {
+        if (!drag || !drag.ghostEl) return;
+        const g = drag.ghostEl;
+        const w = g.offsetWidth || 220;
+        const h = g.offsetHeight || 38;
+        const x = Math.max(8, Math.min(window.innerWidth - w - 8, clientX + 12));
+        const y = Math.max(8, Math.min(window.innerHeight - h - 8, clientY + 12));
+        g.style.left = x + 'px';
+        g.style.top = y + 'px';
+      }
+
+      function findRowElementAtPoint(clientX, clientY) {
+        if (typeof document.elementsFromPoint === 'function') {
+          const els = document.elementsFromPoint(clientX, clientY);
+          for (let i = 0; i < els.length; i++) {
+            const el = els[i];
+            if (!el || el.closest('.mastery-drag-ghost') || el.closest('.mastery-drop-inside-badge')) continue;
+            const row = el.closest('.mastery-topic-row, .mastery-sub-row');
+            if (row && listEl.contains(row)) return row;
+          }
+        }
+        const listRect = listEl.getBoundingClientRect();
+        if (clientX < listRect.left || clientX > listRect.right || clientY < listRect.top - 12 || clientY > listRect.bottom + 12) {
+          return null;
+        }
+        const rows = listEl.querySelectorAll('.mastery-topic-row, .mastery-sub-row');
+        let bestRow = null;
+        let bestDist = 13;
+        for (let i = 0; i < rows.length; i++) {
+          const r = rows[i];
+          const wrap = r.closest('[data-node-id]');
+          const nid = wrap?.dataset?.nodeId;
+          if (!nid || drag.subtreeIds.has(nid)) continue;
+          const rect = r.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) continue;
+          if (clientX < rect.left - 8 || clientX > rect.right + 8) continue;
+          const dist = clientY < rect.top ? (rect.top - clientY) : (clientY > rect.bottom ? (clientY - rect.bottom) : 0);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestRow = r;
+          }
+        }
+        return bestRow;
+      }
+
+      function evaluateDropTarget(clientX, clientY) {
+        clearDropIndicators();
+        if (!drag || !drag.isDragging) return;
+        const M = window.StudyOSMastery;
+        if (!M) return;
+        const maxDepth = getMaxDepth();
+
+        const rowEl = findRowElementAtPoint(clientX, clientY);
+        if (!rowEl) {
+          drag.dropPlan = null;
+          resetHoverExpand();
+          return;
+        }
+
+        const nodeWrap = rowEl.closest('[data-node-id]');
+        const targetNodeId = nodeWrap?.dataset?.nodeId;
+        if (!targetNodeId || drag.subtreeIds.has(targetNodeId)) {
+          drag.dropPlan = null;
+          resetHoverExpand();
+          return;
+        }
+
+        const targetFound = M.findNode(targetNodeId, drag.subId);
+        if (!targetFound || !targetFound.node) {
+          drag.dropPlan = null;
+          resetHoverExpand();
+          return;
+        }
+
+        const rect = rowEl.getBoundingClientRect();
+        const ratio = (clientY - rect.top) / Math.max(1, rect.height);
+        let mode = ratio < 0.28 ? 'before' : (ratio > 0.72 ? 'after' : 'inside');
+        if (mode === 'inside' && targetFound.node.nodeKind === 'exam') {
+          mode = ratio < 0.5 ? 'before' : 'after';
+        }
+
+        let parentId = null;
+        let index = 0;
+        let targetDepth = 1;
+        if (mode === 'before') {
+          parentId = targetFound.parent ? targetFound.parent.id : null;
+          index = targetFound.index;
+          targetDepth = targetFound.depth;
+        } else if (mode === 'after') {
+          parentId = targetFound.parent ? targetFound.parent.id : null;
+          index = targetFound.index + 1;
+          targetDepth = targetFound.depth;
+        } else {
+          parentId = targetFound.node.id;
+          index = Array.isArray(targetFound.node.subtopics) ? targetFound.node.subtopics.length : 0;
+          targetDepth = targetFound.depth + 1;
+        }
+
+        const validDepth = (targetDepth + drag.subtreeHeight - 1) <= maxDepth;
+        if (!validDepth) {
+          rowEl.classList.add('is-drop-invalid');
+          const badge = document.createElement('span');
+          badge.className = 'mastery-drop-inside-badge is-invalid';
+          badge.textContent = '⚠ Vượt quá 4 cấp';
+          rowEl.appendChild(badge);
+          drag.dropPlan = {
+            valid: false,
+            invalidReason: 'DEPTH_EXCEEDED',
+            targetName: targetFound.node.name || ''
+          };
+          resetHoverExpand();
+          return;
+        }
+
+        if (mode === 'before') {
+          rowEl.classList.add('is-drop-before');
+          resetHoverExpand();
+        } else if (mode === 'after') {
+          rowEl.classList.add('is-drop-after');
+          resetHoverExpand();
+        } else {
+          rowEl.classList.add('is-drop-inside');
+          const badge = document.createElement('span');
+          badge.className = 'mastery-drop-inside-badge';
+          const shortName = String(targetFound.node.name || '').trim();
+          const displayShort = shortName.length > 26 ? shortName.slice(0, 25) + '…' : shortName;
+          badge.textContent = `↳ Thả vào trong "${displayShort}"`;
+          rowEl.appendChild(badge);
+
+          const canExpand =
+            targetFound.depth < maxDepth &&
+            Array.isArray(targetFound.node.subtopics) &&
+            targetFound.node.subtopics.length > 0 &&
+            !expandedNodeIds.has(targetFound.node.id);
+          if (canExpand) {
+            scheduleHoverExpand(targetFound.node.id);
+          } else {
+            resetHoverExpand();
+          }
+        }
+
+        const parentName = parentId ? (M.findNode(parentId, drag.subId)?.node?.name || '') : '';
+        drag.dropPlan = {
+          valid: true,
+          mode,
+          parentId,
+          index,
+          targetNodeId: targetFound.node.id,
+          targetName: targetFound.node.name || '',
+          parentName
+        };
+      }
+
+      function getActiveScrollTarget() {
+        const scrollWrap = listEl.closest('.mastery-scroll-wrap');
+        if (scrollWrap && scrollWrap.scrollHeight > scrollWrap.clientHeight + 2) {
+          return { type: 'el', el: scrollWrap, rect: scrollWrap.getBoundingClientRect() };
+        }
+        const viewEl = document.getElementById('view-mastery');
+        if (viewEl && viewEl.scrollHeight > viewEl.clientHeight + 2) {
+          return { type: 'el', el: viewEl, rect: viewEl.getBoundingClientRect() };
+        }
+        if (document.documentElement.scrollHeight > window.innerHeight + 2) {
+          return { type: 'win', rect: { top: 0, bottom: window.innerHeight } };
+        }
+        return null;
+      }
+
+      function startAutoScroll() {
+        if (autoScrollRaf) return;
+        const step = () => {
+          if (!drag || !drag.isDragging) {
+            autoScrollRaf = null;
+            return;
+          }
+          const sc = getActiveScrollTarget();
+          if (sc) {
+            const edge = 56;
+            let delta = 0;
+            if (drag.lastClientY < sc.rect.top + edge) {
+              const r = Math.min(1, (sc.rect.top + edge - drag.lastClientY) / edge);
+              delta = -Math.ceil(4 + r * 10);
+            } else if (drag.lastClientY > sc.rect.bottom - edge) {
+              const r = Math.min(1, (drag.lastClientY - (sc.rect.bottom - edge)) / edge);
+              delta = Math.ceil(4 + r * 10);
+            }
+            if (delta !== 0) {
+              if (sc.type === 'el') {
+                const prev = sc.el.scrollTop;
+                sc.el.scrollTop += delta;
+                if (sc.el.scrollTop !== prev) evaluateDropTarget(drag.lastClientX, drag.lastClientY);
+              } else {
+                const prev = window.scrollY;
+                window.scrollBy(0, delta);
+                if (window.scrollY !== prev) evaluateDropTarget(drag.lastClientX, drag.lastClientY);
+              }
+            }
+          }
+          autoScrollRaf = requestAnimationFrame(step);
+        };
+        autoScrollRaf = requestAnimationFrame(step);
+      }
+
+      function cleanupDrag() {
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerCancel);
+        if (autoScrollRaf) {
+          cancelAnimationFrame(autoScrollRaf);
+          autoScrollRaf = null;
+        }
+        resetHoverExpand();
+        clearDropIndicators();
+        document.body.classList.remove('mastery-is-dragging');
+        listEl.querySelectorAll('.is-drag-source').forEach(el => el.classList.remove('is-drag-source'));
+        if (drag && drag.ghostEl) {
+          drag.ghostEl.remove();
+          drag.ghostEl = null;
+        }
+        if (drag) {
+          try {
+            if (listEl.hasPointerCapture && listEl.hasPointerCapture(drag.pointerId)) {
+              listEl.releasePointerCapture(drag.pointerId);
+            }
+          } catch {}
+        }
+        drag = null;
+      }
+
+      function onPointerMove(e) {
+        if (!drag || e.pointerId !== drag.pointerId) return;
+        drag.lastClientX = e.clientX;
+        drag.lastClientY = e.clientY;
+
+        if (!drag.isDragging) {
+          const dist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
+          if (dist < 6) return;
+          drag.isDragging = true;
+          try {
+            if (listEl.setPointerCapture) listEl.setPointerCapture(drag.pointerId);
+          } catch {}
+          document.body.classList.add('mastery-is-dragging');
+          const srcEl = listEl.querySelector(`[data-node-id="${escapeCssId(drag.nodeId)}"]`);
+          if (srcEl) srcEl.classList.add('is-drag-source');
+          drag.ghostEl = createGhostEl(drag.node, drag.subtreeIds.size);
+          startAutoScroll();
+        }
+
+        if (e.cancelable) e.preventDefault();
+        positionGhost(e.clientX, e.clientY);
+        evaluateDropTarget(e.clientX, e.clientY);
+      }
+
+      function finishDrag(e, canceled) {
+        if (!drag || e.pointerId !== drag.pointerId) return;
+        const wasDragging = drag.isDragging;
+        const plan = drag.dropPlan;
+        const subId = drag.subId;
+        const nodeId = drag.nodeId;
+        const nodeName = drag.nodeName;
+        cleanupDrag();
+
+        if (!wasDragging) return;
+        suppressNextDragClick = true;
+        setTimeout(() => { suppressNextDragClick = false; }, 0);
+        if (canceled) return;
+
+        const M = window.StudyOSMastery;
+        if (!M || typeof M.moveNodeToPosition !== 'function') return;
+
+        if (plan && plan.valid) {
+          const res = M.moveNodeToPosition(subId, nodeId, plan.parentId, plan.index, { source: 'mastery-drag' });
+          if (res.ok && !res.unchanged) {
+            if (plan.parentId) expandedNodeIds.add(plan.parentId);
+            renderMastery();
+            if (res.action === 'reparent') {
+              showToast(plan.parentId
+                ? `Đã chuyển "${nodeName}" vào "${plan.parentName}"`
+                : `Đã đưa "${nodeName}" lên cấp cao nhất`);
+            }
+          } else if (!res.ok) {
+            if (res.reason === 'DEPTH_EXCEEDED') showToast('Không thể thả vào đây vì sẽ vượt quá 4 cấp!');
+            else if (res.reason === 'CONTAINS_SELF') showToast('Không thể thả vào chính nó hoặc mục con của nó!');
+            else if (res.reason === 'INVALID_TARGET_KIND') showToast('Không thể thả vào bên trong một đề thi!');
+          }
+        } else if (plan && !plan.valid && plan.invalidReason === 'DEPTH_EXCEEDED') {
+          showToast('Không thể thả vào đây vì sẽ vượt quá 4 cấp!');
+        }
+      }
+
+      function onPointerUp(e) {
+        finishDrag(e, false);
+      }
+
+      function onPointerCancel(e) {
+        finishDrag(e, true);
+      }
+
+      listEl.addEventListener('pointerdown', (e) => {
+        suppressNextDragClick = false;
+        const handle = e.target.closest('[data-mn-drag-handle]');
+        if (!handle) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+        const nid = handle.dataset.mnDragHandle;
+        const curSub = state.mastery?.find(s => s.id === activeMasterySubId);
+        const M = window.StudyOSMastery;
+        if (!nid || !curSub || !M) return;
+
+        const found = M.findNode(nid, curSub.id);
+        if (!found || !found.node) return;
+
+        if (e.pointerType === 'mouse') e.preventDefault();
+
+        drag = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          lastClientX: e.clientX,
+          lastClientY: e.clientY,
+          isDragging: false,
+          subId: found.subject.id,
+          nodeId: found.node.id,
+          nodeName: found.node.name || 'Mục',
+          node: found.node,
+          subtreeIds: M.collectSubtreeIds(found.node),
+          subtreeHeight: M.getSubtreeHeight(found.node),
+          ghostEl: null,
+          dropPlan: null,
+          hoverExpandId: null,
+          hoverExpandTimer: null
+        };
+
+        window.addEventListener('pointermove', onPointerMove, { passive: false });
+        window.addEventListener('pointerup', onPointerUp);
+        window.addEventListener('pointercancel', onPointerCancel);
+      });
+
+      listEl.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        const handle = e.target.closest('[data-mn-drag-handle]');
+        if (!handle) return;
+        const nid = handle.dataset.mnDragHandle;
+        const curSub = state.mastery?.find(s => s.id === activeMasterySubId);
+        const M = window.StudyOSMastery;
+        if (!nid || !curSub || !M) return;
+
+        e.preventDefault();
+        const dir = e.key === 'ArrowUp' ? -1 : 1;
+        const res = M.moveNodeOrder(curSub.id, nid, dir, { source: 'mastery-ui' });
+        if (res.ok) {
+          renderMastery();
+          listEl.querySelector(`[data-mn-drag-handle="${escapeCssId(nid)}"]`)?.focus();
+        }
+      });
+    }
+
+    initMasteryDragDrop(topicListEl);
+
     topicListEl?.addEventListener('click', async (e) => {
+      if (suppressNextDragClick) {
+        suppressNextDragClick = false;
+        return;
+      }
+      if (e.target.closest('[data-mn-drag-handle]')) return;
+
       const errBadge = e.target.closest('.mastery-err-badge');
       if (errBadge && errBadge.dataset.errTip) {
         e.stopPropagation();
@@ -4758,16 +5177,6 @@
         else expandedNodeIds.add(nid);
         renderMastery();
         showToast('Mức độ đang tự tính từ các mục con bên trong.');
-        return;
-      }
-
-      // Đổi thứ tự ▲ / ▼
-      const moveBtn = e.target.closest('[data-mn-move]');
-      if (moveBtn && M) {
-        e.stopPropagation();
-        const [nid, dirStr] = moveBtn.dataset.mnMove.split('|');
-        const res = M.moveNodeOrder(curSub.id, nid, Number(dirStr), { source: 'mastery-ui' });
-        if (res.ok) renderMastery();
         return;
       }
 
@@ -5297,7 +5706,7 @@
 
     window.addEventListener('studyos:mastery-changed', (e) => {
       const src = e.detail?.source;
-      if (src === 'mastery-render' || src === 'mastery-ui') return;
+      if (src === 'mastery-render' || src === 'mastery-ui' || src === 'mastery-drag') return;
       syncPendingPillBadge();
       if (isViewMasteryActive()) {
         renderActiveMasterySubView();

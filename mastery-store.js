@@ -941,6 +941,115 @@
     return { ok: true, index: targetIdx };
   }
 
+  function syncMovedExamRefs(subjectId, movedNode, targetDepth, parentPath) {
+    const st = getGlobalState();
+    const exams = Array.isArray(st?.exams) ? st.exams : [];
+    if (!exams.length || !movedNode) return;
+
+    const examsById = new Map();
+    const examsByNodeId = new Map();
+    exams.forEach(ex => {
+      if (!ex) return;
+      if (ex.id) examsById.set(ex.id, ex);
+      if (ex.masteryRef && ex.masteryRef.nodeId) {
+        examsByNodeId.set(ex.masteryRef.nodeId, ex);
+      }
+    });
+
+    const baseAncestors = Array.isArray(parentPath) ? parentPath : [];
+    const baseParent = baseAncestors.length ? baseAncestors[baseAncestors.length - 1] : null;
+
+    walkNode(movedNode, targetDepth, baseParent, (examNode, _d, _p, subPath) => {
+      if (!examNode || examNode.nodeKind !== 'exam') return;
+      const ex = (examNode.examId && examsById.get(examNode.examId)) || examsByNodeId.get(examNode.id);
+      if (!ex) return;
+      const ancestors = subPath.slice(0, -1);
+      let resolvedSetId = '';
+      for (let i = ancestors.length - 1; i >= 0; i--) {
+        if (ancestors[i] && ancestors[i].nodeKind === 'exam_set') {
+          resolvedSetId = ancestors[i].id;
+          break;
+        }
+      }
+      ex.masteryRef = {
+        subjectId,
+        nodeId: examNode.id,
+        setNodeId: resolvedSetId
+      };
+    }, baseAncestors);
+  }
+
+  function moveNodeToPosition(subId, nodeId, targetParentId, targetIndex, opts) {
+    ensureState();
+    const src = findNode(nodeId, subId);
+    if (!src) return { ok: false, reason: 'NOT_FOUND' };
+
+    const normParentId = (typeof targetParentId === 'string' && targetParentId.trim()) ? targetParentId.trim() : null;
+    let targetArr = src.subject.topics;
+    let targetDepth = 1;
+    let dst = null;
+
+    if (normParentId) {
+      const subtreeIds = collectSubtreeIds(src.node);
+      if (subtreeIds.has(normParentId)) {
+        return { ok: false, reason: 'CONTAINS_SELF' };
+      }
+      dst = findNode(normParentId, src.subject.id);
+      if (!dst || dst.subject.id !== src.subject.id) {
+        return { ok: false, reason: 'TARGET_PARENT_NOT_FOUND' };
+      }
+      if (dst.node.nodeKind === 'exam') {
+        return { ok: false, reason: 'INVALID_TARGET_KIND' };
+      }
+      targetDepth = dst.depth + 1;
+      if (!Array.isArray(dst.node.subtopics)) dst.node.subtopics = [];
+      targetArr = dst.node.subtopics;
+    }
+
+    const subtreeHeight = getSubtreeHeight(src.node);
+    if (targetDepth + subtreeHeight - 1 > MAX_DEPTH) {
+      return { ok: false, reason: 'DEPTH_EXCEEDED' };
+    }
+
+    const sameParent = targetArr === src.siblings;
+    let insertIdx = Number.isInteger(targetIndex) ? targetIndex : targetArr.length;
+    insertIdx = Math.max(0, Math.min(targetArr.length, insertIdx));
+    if (sameParent && src.index < insertIdx) {
+      insertIdx -= 1;
+    }
+    if (sameParent && insertIdx === src.index) {
+      return {
+        ok: true,
+        unchanged: true,
+        action: 'reorder',
+        node: src.node,
+        depth: targetDepth,
+        index: insertIdx
+      };
+    }
+
+    const [moved] = src.siblings.splice(src.index, 1);
+    targetArr.splice(insertIdx, 0, moved);
+
+    syncMovedExamRefs(src.subject.id, moved, targetDepth, dst ? dst.path : []);
+
+    const action = sameParent ? 'reorder' : 'reparent';
+    commitMutation({
+      action,
+      subjectId: src.subject.id,
+      nodeId: moved.id,
+      parentId: normParentId
+    }, opts);
+
+    return {
+      ok: true,
+      action,
+      node: moved,
+      depth: targetDepth,
+      index: insertIdx
+    };
+  }
+
   function reparentNode(fromSubId, nodeId, toSubId, toParentId, opts) {
     ensureState();
     const src = findNode(nodeId, fromSubId);
@@ -951,15 +1060,19 @@
 
     let targetArr = targetSub.topics;
     let targetDepth = 1;
+    let dst = null;
 
     if (toParentId) {
       const subtreeIds = collectSubtreeIds(src.node);
       if (subtreeIds.has(toParentId)) {
         return { ok: false, reason: 'CONTAINS_SELF' };
       }
-      const dst = findNode(toParentId, targetSub.id);
+      dst = findNode(toParentId, targetSub.id);
       if (!dst || dst.subject.id !== targetSub.id) {
         return { ok: false, reason: 'TARGET_PARENT_NOT_FOUND' };
+      }
+      if (dst.node.nodeKind === 'exam') {
+        return { ok: false, reason: 'INVALID_TARGET_KIND' };
       }
       targetDepth = dst.depth + 1;
       if (!Array.isArray(dst.node.subtopics)) dst.node.subtopics = [];
@@ -980,6 +1093,8 @@
 
     const [moved] = src.siblings.splice(src.index, 1);
     targetArr.push(moved);
+
+    syncMovedExamRefs(targetSub.id, moved, targetDepth, dst ? dst.path : []);
 
     commitMutation({
       action: 'reparent',
@@ -2107,6 +2222,7 @@
     updateNode,
     deleteNode,
     moveNodeOrder,
+    moveNodeToPosition,
     reparentNode,
     setNodeStatus,
     setNodeLevel,
