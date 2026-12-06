@@ -904,11 +904,11 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 100;
+  z-index: 500;
   padding: 16px;
 }
 
-.modal-backdrop.confirm-backdrop { z-index: 400; }
+.modal-backdrop.confirm-backdrop { z-index: 950; }
 
 .modal-box {
   width: 100%;
@@ -1006,7 +1006,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   border-radius: var(--radius-md);
   font-size: 13px;
   font-weight: 500;
-  z-index: 450;
+  z-index: 1000;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
 }
 

@@ -1516,12 +1516,16 @@
 
     const textarea = document.getElementById('smart-schedule-input');
     if (textarea) {
-      textarea.addEventListener('input', (e) => {
-        if (!e.isComposing) runParseAndRender();
-      });
-      textarea.addEventListener('compositionend', () => {
-        runParseAndRender();
-      });
+      if (typeof window.bindImeSafeInput === 'function') {
+        window.bindImeSafeInput(textarea, runParseAndRender, 180);
+      } else {
+        textarea.addEventListener('input', (e) => {
+          if (!e.isComposing) runParseAndRender();
+        });
+        textarea.addEventListener('compositionend', () => {
+          runParseAndRender();
+        });
+      }
       textarea.addEventListener('paste', (e) => {
         const items = e.clipboardData?.items || [];
         let imageFile = null;
@@ -1773,14 +1777,19 @@
         }
       });
 
-      preview.addEventListener('input', (e) => {
+      const handleSchedTitleInput = (e) => {
         if (e.target.classList.contains('smart-sched-title-input')) {
           const idx = parseInt(e.target.dataset.idx, 10);
           if (!isNaN(idx) && parsedItems[idx]) {
             parsedItems[idx].title = e.target.value;
           }
         }
-      });
+      };
+      if (typeof window.bindImeSafeInput === 'function') {
+        window.bindImeSafeInput(preview, handleSchedTitleInput, 180);
+      } else {
+        preview.addEventListener('input', handleSchedTitleInput);
+      }
 
       preview.addEventListener('click', (e) => {
         const delBtn = e.target.closest('.smart-sched-del');
@@ -3535,12 +3544,17 @@
         }
       });
 
-      previewEl.addEventListener('input', (e) => {
+      const handleAiSylNameInput = (e) => {
         if (e.target.classList.contains('ai-syl-node-name')) {
           const hit = getPreviewNodeByPath(e.target.dataset.path);
           if (hit) hit.node.name = e.target.value;
         }
-      });
+      };
+      if (typeof window.bindImeSafeInput === 'function') {
+        window.bindImeSafeInput(previewEl, handleAiSylNameInput, 180);
+      } else {
+        previewEl.addEventListener('input', handleAiSylNameInput);
+      }
 
       previewEl.addEventListener('click', (e) => {
         const kindBtn = e.target.closest('[data-ai-syl-kind-path]');

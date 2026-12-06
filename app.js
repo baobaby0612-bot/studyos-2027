@@ -255,6 +255,309 @@ function getExamCategoryObj(catId) {
   return { id: 'uncat', name: 'Chưa phân loại', color: '#9aa0a6' };
 }
 
+// ================= VIETNAMESE IME HARDENING (CHỐNG LỖI GÕ VNI "DĐề") =================
+const VNI_TEXT_INPUT_SELECTOR = 'input:not([type="password"]):not([type="date"]):not([type="number"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not([type="range"]):not([type="color"]), textarea';
+
+function applyVniInputAttrs(el) {
+  if (!el || el.nodeType !== 1) return;
+  if (!el.hasAttribute('autocomplete')) el.setAttribute('autocomplete', 'off');
+  if (!el.hasAttribute('autocorrect')) el.setAttribute('autocorrect', 'off');
+  if (!el.hasAttribute('autocapitalize')) el.setAttribute('autocapitalize', 'off');
+  if (!el.hasAttribute('spellcheck')) el.setAttribute('spellcheck', 'false');
+}
+
+function hardenVietnameseTextInputs(root = document) {
+  if (!root) return;
+  if (root === document || root === document.documentElement) {
+    document.querySelectorAll('form').forEach(f => {
+      if (!f.hasAttribute('autocomplete')) f.setAttribute('autocomplete', 'off');
+    });
+    document.querySelectorAll(VNI_TEXT_INPUT_SELECTOR).forEach(applyVniInputAttrs);
+    return;
+  }
+  if (root.nodeType !== 1) return;
+  if (root.matches) {
+    if (root.matches('form') && !root.hasAttribute('autocomplete')) {
+      root.setAttribute('autocomplete', 'off');
+    } else if (root.matches(VNI_TEXT_INPUT_SELECTOR)) {
+      applyVniInputAttrs(root);
+    }
+  }
+  if (root.querySelectorAll) {
+    root.querySelectorAll('form').forEach(f => {
+      if (!f.hasAttribute('autocomplete')) f.setAttribute('autocomplete', 'off');
+    });
+    root.querySelectorAll(VNI_TEXT_INPUT_SELECTOR).forEach(applyVniInputAttrs);
+  }
+}
+window.hardenVietnameseTextInputs = hardenVietnameseTextInputs;
+
+function bindImeSafeInput(el, handler, debounceMs = 180) {
+  if (!el || typeof handler !== 'function') return;
+  hardenVietnameseTextInputs(el);
+  let composing = false;
+  const timers = new WeakMap();
+
+  const clearTargetTimer = (target) => {
+    const key = target || el;
+    const t = timers.get(key);
+    if (t) {
+      clearTimeout(t);
+      timers.delete(key);
+    }
+  };
+
+  el.addEventListener('compositionstart', (e) => {
+    composing = true;
+    clearTargetTimer(e.target);
+  });
+
+  el.addEventListener('compositionend', (e) => {
+    composing = false;
+    const target = e.target || el;
+    clearTargetTimer(target);
+    setTimeout(() => handler(e), 0);
+  });
+
+  el.addEventListener('focusout', () => {
+    composing = false;
+  });
+
+  el.addEventListener('input', (e) => {
+    if (composing || e.isComposing) return;
+    const target = e.target || el;
+    if (debounceMs > 0) {
+      clearTargetTimer(target);
+      const t = setTimeout(() => {
+        timers.delete(target);
+        handler(e);
+      }, debounceMs);
+      timers.set(target, t);
+    } else {
+      clearTargetTimer(target);
+      handler(e);
+    }
+  });
+}
+window.bindImeSafeInput = bindImeSafeInput;
+
+// ================= DYNAMIC MODAL STACK MANAGER (Z-INDEX 500+) =================
+const StudyOSModalStack = (() => {
+  const BASE_Z = 500;
+  const STEP = 2;
+  let openStack = [];
+  let observer = null;
+  let initialized = false;
+
+  function isStackModal(el) {
+    return Boolean(
+      el &&
+      el.nodeType === 1 &&
+      el.classList &&
+      el.classList.contains('modal-backdrop') &&
+      !el.classList.contains('confirm-backdrop')
+    );
+  }
+
+  function isOpenModal(el) {
+    return isStackModal(el) && el.isConnected && !el.classList.contains('hidden');
+  }
+
+  function applyStackZIndices() {
+    openStack.forEach((el, idx) => {
+      const z = String(BASE_Z + idx * STEP);
+      if (el.style.zIndex !== z) {
+        el.style.zIndex = z;
+      }
+    });
+  }
+
+  function bringToFront(modalEl) {
+    if (!isOpenModal(modalEl)) return;
+    openStack = openStack.filter(el => el !== modalEl && isOpenModal(el));
+    openStack.push(modalEl);
+    applyStackZIndices();
+    document.body?.classList?.remove('mobile-menu-open');
+  }
+
+  function syncModalStack() {
+    const nextStack = [];
+    let changed = false;
+
+    for (let i = 0; i < openStack.length; i++) {
+      const el = openStack[i];
+      if (isOpenModal(el)) {
+        if (!nextStack.includes(el)) nextStack.push(el);
+      } else {
+        if (el && el.style && el.style.zIndex) el.style.zIndex = '';
+        changed = true;
+      }
+    }
+
+    document.querySelectorAll('.modal-backdrop:not(.confirm-backdrop)').forEach(el => {
+      if (isOpenModal(el)) {
+        if (!nextStack.includes(el)) {
+          nextStack.push(el);
+          changed = true;
+          document.body?.classList?.remove('mobile-menu-open');
+        }
+      } else if (el.style && el.style.zIndex) {
+        el.style.zIndex = '';
+      }
+    });
+
+    openStack = nextStack;
+    applyStackZIndices();
+    return changed;
+  }
+
+  function getTopModal() {
+    syncModalStack();
+    return openStack.length ? openStack[openStack.length - 1] : null;
+  }
+
+  function closeModalElement(modalEl) {
+    if (!modalEl) return false;
+    const id = modalEl.id || '';
+    if (id === 'modal-exam-detail' && typeof closeExamDetailModal === 'function') {
+      closeExamDetailModal();
+      return true;
+    }
+
+    const explicitCloseMap = {
+      'modal-exam-cats': '#btn-close-exam-cats',
+      'modal-exam-detail': '#btn-close-exam-detail',
+      'modal-pomo-labels': '#btn-close-pomo-labels',
+      'modal-pomo-move-to-mastery': '#btn-close-pomo-move',
+      'modal-mastery-subject': '#btn-close-mastery-subject',
+      'modal-mastery-node-edit': '#btn-close-mn-edit',
+      'modal-mastery-batch-exams': '#btn-close-batch-exams',
+      'modal-exam-submit-bridge': '#btn-close-exam-bridge',
+      'modal-auto-review': '#btn-close-auto-review',
+      'modal-resources': '#btn-close-res-modal',
+      'modal-quick-clip': '#btn-close-clip-modal',
+      'modal-reminder-settings': '#btn-close-reminder-settings'
+    };
+
+    if (id) {
+      const dataCloseBtn = modalEl.querySelector(`[data-close-modal="${id}"]`);
+      if (dataCloseBtn) {
+        dataCloseBtn.click();
+        if (!modalEl.classList.contains('hidden')) {
+          modalEl.classList.add('hidden');
+        }
+        return true;
+      }
+      if (explicitCloseMap[id]) {
+        const closeBtn = modalEl.querySelector(explicitCloseMap[id]);
+        if (closeBtn) {
+          closeBtn.click();
+          if (!modalEl.classList.contains('hidden')) {
+            modalEl.classList.add('hidden');
+          }
+          return true;
+        }
+      }
+    }
+
+    modalEl.classList.add('hidden');
+    if (id === 'modal-exam') {
+      activeExamMasteryRef = null;
+      activeExamPresetCategoryId = '';
+    }
+    return true;
+  }
+
+  function init() {
+    if (initialized) {
+      syncModalStack();
+      return;
+    }
+    initialized = true;
+    syncModalStack();
+
+    if (typeof MutationObserver === 'function' && document.body) {
+      observer = new MutationObserver((mutations) => {
+        let needsSync = false;
+        const newlyOpened = [];
+
+        for (let i = 0; i < mutations.length; i++) {
+          const m = mutations[i];
+          if (m.type === 'attributes' && m.attributeName === 'class') {
+            const target = m.target;
+            if (isStackModal(target)) {
+              if (!target.classList.contains('hidden')) {
+                if (!openStack.includes(target)) newlyOpened.push(target);
+              } else {
+                needsSync = true;
+              }
+            }
+          } else if (m.type === 'childList') {
+            m.addedNodes.forEach(node => {
+              if (node.nodeType !== 1) return;
+              if (isStackModal(node) && !node.classList.contains('hidden')) {
+                newlyOpened.push(node);
+              } else if (node.querySelectorAll) {
+                node.querySelectorAll('.modal-backdrop:not(.confirm-backdrop):not(.hidden)').forEach(el => {
+                  newlyOpened.push(el);
+                });
+              }
+              hardenVietnameseTextInputs(node);
+            });
+            if (m.removedNodes.length) needsSync = true;
+          }
+        }
+
+        if (needsSync) syncModalStack();
+        for (let j = 0; j < newlyOpened.length; j++) {
+          bringToFront(newlyOpened[j]);
+        }
+      });
+
+      observer.observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['class']
+      });
+    }
+
+    // Fallback backdrop click-outside cho các modal tiêm động chưa tự gắn click ngoài
+    document.addEventListener('click', (e) => {
+      const target = e.target;
+      if (isOpenModal(target)) {
+        closeModalElement(target);
+      }
+    });
+
+    // Chuẩn hóa phím Escape: chỉ đóng duy nhất modal trên cùng
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      const confirmModal = document.getElementById('modal-confirm');
+      if (confirmModal && !confirmModal.classList.contains('hidden')) {
+        e.preventDefault();
+        closeConfirm(false);
+        return;
+      }
+      const topModal = getTopModal();
+      if (topModal) {
+        e.preventDefault();
+        closeModalElement(topModal);
+      }
+    });
+  }
+
+  return {
+    init,
+    bringToFront,
+    syncModalStack,
+    getTopModal,
+    closeModalElement,
+    getOpenStack: () => [...openStack]
+  };
+})();
+window.StudyOSModalStack = StudyOSModalStack;
+
 // ================= AUTO-INJECT UI (PENDING + EXAM CATEGORIES + MULTI-CHARTS) =================
 function injectDynamicControls() {
   if (!document.getElementById('exam-sync-phase1-styles')) {
@@ -926,7 +1229,10 @@ function initTimeCombos() {
           dropdown.classList.add('hidden');
         }
       } else if (e.key === 'Escape') {
-        dropdown.classList.add('hidden');
+        if (!dropdown.classList.contains('hidden')) {
+          dropdown.classList.add('hidden');
+          e.stopPropagation();
+        }
       }
     });
     input.addEventListener('blur', () => {
@@ -1004,8 +1310,7 @@ function initSchoolSubjectPicker() {
 
   input.addEventListener('focus', () => renderDropdown(''));
   input.addEventListener('click', () => renderDropdown(''));
-  input.addEventListener('input', (e) => { if (!e.isComposing) renderDropdown(input.value); });
-  input.addEventListener('compositionend', () => renderDropdown(input.value));
+  bindImeSafeInput(input, () => renderDropdown(input.value), 120);
   input.addEventListener('blur', () => setTimeout(() => dropdown.classList.add('hidden'), 140));
 
   dropdown.addEventListener('mousedown', (e) => {
@@ -2912,14 +3217,6 @@ function bindExamDetailModalEvents() {
     }
   });
 
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !modal.classList.contains('hidden')) {
-      const confirmModal = document.getElementById('modal-confirm');
-      if (confirmModal && !confirmModal.classList.contains('hidden')) return;
-      closeExamDetailModal();
-    }
-  });
-
   window.addEventListener('studyos:exam-deleted', (e) => {
     const delId = e.detail?.exam?.id;
     if (delId && activeExamDetailContext?.examId === delId) {
@@ -4376,6 +4673,8 @@ function bindEvents() {
 // ================= INIT =================
 function init() {
   injectDynamicControls();
+  hardenVietnameseTextInputs(document);
+  StudyOSModalStack.init();
   initTimeCombos();
   initSchoolSubjectPicker();
   initCalendarDragToCreate();

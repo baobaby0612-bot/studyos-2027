@@ -699,9 +699,9 @@
             <div class="filter-bar" id="mastery-subject-tabs"></div>
             <div class="mastery-summary-card" id="mastery-summary-card"></div>
             <div id="mastery-hsg-sync-panel"></div>
-            <form class="mastery-add-form" id="form-mastery-add-topic">
-              <input type="text" id="input-mastery-topic-name" placeholder="Nhập tên chuyên đề / sách / khóa học mới..." required />
-              <input type="text" id="input-mastery-topic-note" placeholder="Ghi chú ngắn (tùy chọn)..." />
+            <form class="mastery-add-form" id="form-mastery-add-topic" autocomplete="off">
+              <input type="text" id="input-mastery-topic-name" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Nhập tên chuyên đề / sách / khóa học mới..." required />
+              <input type="text" id="input-mastery-topic-note" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Ghi chú ngắn (tùy chọn)..." />
               <div class="mastery-add-form-btns">
                 <button type="submit" class="btn-primary btn-sm">+ Thêm mục</button>
                 <button type="button" class="btn-ghost btn-sm" id="btn-mastery-subject-outline" title="Dán mục lục thụt lề nhiều tầng (tối đa 4 cấp)">📋 Dán mục lục</button>
@@ -715,7 +715,7 @@
                 </div>
                 <button type="button" class="btn-ghost btn-sm" id="btn-mastery-outline-sample">Dán mẫu thử</button>
               </div>
-              <textarea id="input-mastery-subject-outline" class="ms-bulk-textarea ms-outline-textarea" rows="6" placeholder="Sách Chinh phục Toán 12&#10;  Chương 1: Ứng dụng đạo hàm&#10;    Dạng 1: Tính đơn điệu&#10;      Bài tập 1–10: Cơ bản&#10;      Bài tập 11–20: Chứa tham số m&#10;    Dạng 2: Cực trị hàm số"></textarea>
+              <textarea id="input-mastery-subject-outline" class="ms-bulk-textarea ms-outline-textarea" rows="6" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Sách Chinh phục Toán 12&#10;  Chương 1: Ứng dụng đạo hàm&#10;    Dạng 1: Tính đơn điệu&#10;      Bài tập 1–10: Cơ bản&#10;      Bài tập 11–20: Chứa tham số m&#10;    Dạng 2: Cực trị hàm số"></textarea>
               <div class="mastery-outline-footer">
                 <div class="mastery-outline-preview-col">
                   <div class="outline-live-preview" id="mastery-subject-outline-preview">Nhập hoặc dán mục lục để xem trước số mục theo cấp.</div>
@@ -747,7 +747,7 @@
               </div>
               <div class="mastery-search-tools">
                 <div class="mastery-search-box">
-                  <input type="text" class="input-search" id="input-mastery-search" placeholder="🔍 Tìm sách, chương, đề thi..." autocomplete="off" />
+                  <input type="text" class="input-search" id="input-mastery-search" placeholder="🔍 Tìm sách, chương, đề thi..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
                   <button type="button" class="mastery-search-clear hidden" id="btn-mastery-search-clear" title="Xóa tìm kiếm">✕</button>
                 </div>
                 <button type="button" class="btn-ghost btn-sm" id="btn-mastery-toggle-all" title="Mở rộng hoặc thu gọn tất cả nhánh">Mở rộng hết</button>
@@ -783,7 +783,7 @@
               </div>
               <div class="mh-search-mode-row">
                 <div class="mastery-search-box mh-search-box">
-                  <input type="text" class="input-search" id="mh-search-input" placeholder="🔍 Tìm tên đề, chuyên đề, lỗi sai, nhận xét..." autocomplete="off" />
+                  <input type="text" class="input-search" id="mh-search-input" placeholder="🔍 Tìm tên đề, chuyên đề, lỗi sai, nhận xét..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
                   <button type="button" class="mastery-search-clear hidden" id="btn-mh-search-clear" title="Xóa tìm kiếm">✕</button>
                 </div>
                 <div class="mastery-view-switcher mh-mode-switch" id="mh-group-mode-switch">
@@ -996,12 +996,12 @@
               </div>
               <div class="form-group" id="batch-ex-set-name-group">
                 <label for="batch-ex-set-name">Tên Bộ đề / Sách luyện đề *</label>
-                <input type="text" id="batch-ex-set-name" placeholder="VD: Thực chiến luyện đề hóa, Bộ 18 đề cuối kì..." />
+                <input type="text" id="batch-ex-set-name" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="VD: Thực chiến luyện đề hóa, Bộ 18 đề cuối kì..." />
               </div>
               <div class="form-row-2">
                 <div class="form-group">
                   <label for="batch-ex-prefix">Tiền tố tên đề</label>
-                  <input type="text" id="batch-ex-prefix" value="Đề số" placeholder="VD: Đề số, Đề minh họa" required />
+                  <input type="text" id="batch-ex-prefix" value="Đề số" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="VD: Đề số, Đề minh họa" required />
                 </div>
                 <div class="form-group">
                   <label for="batch-ex-pad">Độ rộng số (đệm 0)</label>
@@ -3223,6 +3223,10 @@
     renderMasteryHsgPanel(curSub);
     updateMasteryToggleAllButton(curSub);
 
+    const searchInpEl = document.getElementById('input-mastery-search');
+    if (searchInpEl && document.activeElement !== searchInpEl && searchInpEl.value !== masterySearchQuery) {
+      searchInpEl.value = masterySearchQuery;
+    }
     const clearSearchBtn = document.getElementById('btn-mastery-search-clear');
     if (clearSearchBtn) clearSearchBtn.classList.toggle('hidden', !masterySearchQuery.trim());
 
@@ -3962,10 +3966,14 @@
         mhSearchQuery = mhSearchInp.value || '';
         renderExamHistoryView();
       };
-      mhSearchInp.addEventListener('input', (e) => {
-        if (!e.isComposing) applyMhSearch();
-      });
-      mhSearchInp.addEventListener('compositionend', applyMhSearch);
+      if (typeof window.bindImeSafeInput === 'function') {
+        window.bindImeSafeInput(mhSearchInp, applyMhSearch, 180);
+      } else {
+        mhSearchInp.addEventListener('input', (e) => {
+          if (!e.isComposing) applyMhSearch();
+        });
+        mhSearchInp.addEventListener('compositionend', applyMhSearch);
+      }
     }
 
     document.getElementById('btn-mh-search-clear')?.addEventListener('click', () => {
@@ -4166,9 +4174,13 @@
     ['batch-ex-prefix', 'batch-ex-start', 'batch-ex-count', 'batch-ex-pad'].forEach(id => {
       const el = document.getElementById(id);
       if (!el) return;
-      el.addEventListener('input', (e) => {
-        if (!e.isComposing) updateBatchExamsPreview();
-      });
+      if (id === 'batch-ex-prefix' && typeof window.bindImeSafeInput === 'function') {
+        window.bindImeSafeInput(el, updateBatchExamsPreview, 120);
+      } else {
+        el.addEventListener('input', (e) => {
+          if (!e.isComposing) updateBatchExamsPreview();
+        });
+      }
       el.addEventListener('change', updateBatchExamsPreview);
     });
 
@@ -4228,10 +4240,14 @@
         masterySearchQuery = searchInp.value || '';
         renderMastery();
       };
-      searchInp.addEventListener('input', (e) => {
-        if (!e.isComposing) applySearch();
-      });
-      searchInp.addEventListener('compositionend', applySearch);
+      if (typeof window.bindImeSafeInput === 'function') {
+        window.bindImeSafeInput(searchInp, applySearch, 180);
+      } else {
+        searchInp.addEventListener('input', (e) => {
+          if (!e.isComposing) applySearch();
+        });
+        searchInp.addEventListener('compositionend', applySearch);
+      }
     }
 
     document.getElementById('btn-mastery-search-clear')?.addEventListener('click', () => {
@@ -4479,10 +4495,14 @@
 
     if (subjectOutlineTa) {
       subjectOutlineTa.addEventListener('keydown', handleTabIndentKeydown);
-      subjectOutlineTa.addEventListener('input', (e) => {
-        if (!e.isComposing) updateSubjectOutlinePreview();
-      });
-      subjectOutlineTa.addEventListener('compositionend', updateSubjectOutlinePreview);
+      if (typeof window.bindImeSafeInput === 'function') {
+        window.bindImeSafeInput(subjectOutlineTa, updateSubjectOutlinePreview, 180);
+      } else {
+        subjectOutlineTa.addEventListener('input', (e) => {
+          if (!e.isComposing) updateSubjectOutlinePreview();
+        });
+        subjectOutlineTa.addEventListener('compositionend', updateSubjectOutlinePreview);
+      }
     }
 
     document.getElementById('btn-mastery-outline-sample')?.addEventListener('click', () => {
@@ -4563,15 +4583,22 @@
       };
 
       topicListEl.addEventListener('keydown', handleTabIndentKeydown);
-      topicListEl.addEventListener('input', (e) => {
-        if (e.isComposing) return;
-        const ta = e.target.closest('[data-mn-bulk-text]');
-        if (ta) updateBranchOutlinePreview(ta);
-      });
-      topicListEl.addEventListener('compositionend', (e) => {
-        const ta = e.target.closest('[data-mn-bulk-text]');
-        if (ta) updateBranchOutlinePreview(ta);
-      });
+      if (typeof window.bindImeSafeInput === 'function') {
+        window.bindImeSafeInput(topicListEl, (e) => {
+          const ta = e.target?.closest?.('[data-mn-bulk-text]');
+          if (ta) updateBranchOutlinePreview(ta);
+        }, 180);
+      } else {
+        topicListEl.addEventListener('input', (e) => {
+          if (e.isComposing) return;
+          const ta = e.target.closest('[data-mn-bulk-text]');
+          if (ta) updateBranchOutlinePreview(ta);
+        });
+        topicListEl.addEventListener('compositionend', (e) => {
+          const ta = e.target.closest('[data-mn-bulk-text]');
+          if (ta) updateBranchOutlinePreview(ta);
+        });
+      }
       topicListEl.addEventListener('change', (e) => {
         const cb = e.target.closest('[data-mn-bulk-detect]');
         if (cb) {
@@ -5219,10 +5246,17 @@
     }
 
     document.getElementById('exam-subject')?.addEventListener('change', renderExamTopicSuggestions);
-    document.getElementById('exam-topics')?.addEventListener('input', (e) => {
-      if (!e.isComposing) renderExamTopicSuggestions();
-    });
-    document.getElementById('exam-topics')?.addEventListener('compositionend', renderExamTopicSuggestions);
+    const examTopicsInp = document.getElementById('exam-topics');
+    if (examTopicsInp) {
+      if (typeof window.bindImeSafeInput === 'function') {
+        window.bindImeSafeInput(examTopicsInp, renderExamTopicSuggestions, 180);
+      } else {
+        examTopicsInp.addEventListener('input', (e) => {
+          if (!e.isComposing) renderExamTopicSuggestions();
+        });
+        examTopicsInp.addEventListener('compositionend', renderExamTopicSuggestions);
+      }
+    }
     document.getElementById('exam-mastery-chips')?.addEventListener('click', (e) => {
       const chip = e.target.closest('[data-pick-topic]');
       if (!chip) return;

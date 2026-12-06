@@ -11,8 +11,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="style.css?v=19" />
-  <link rel="stylesheet" href="pomodoro.css?v=13" />
+  <link rel="stylesheet" href="style.css?v=20" />
+  <link rel="stylesheet" href="pomodoro.css?v=14" />
   <link rel="stylesheet" href="mobile.css?v=21" />
   <link rel="stylesheet" href="mastery.css?v=18" />
   <link rel="stylesheet" href="reminders.css?v=1" />
@@ -286,11 +286,11 @@
         <h2 id="modal-task-title">Thêm nhiệm vụ học tập</h2>
         <button class="btn-icon" data-close-modal="modal-task">✕</button>
       </div>
-      <form id="form-task" class="modal-body">
+      <form id="form-task" class="modal-body" autocomplete="off">
         <input type="hidden" id="task-id" />
         <div class="form-group">
           <label>Tên việc cần làm *</label>
-          <input type="text" id="task-title" required placeholder="VD: Làm đề Toán Sở lần 2, Ôn Hình Oxyz..." />
+          <input type="text" id="task-title" required autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="VD: Làm đề Toán Sở lần 2, Ôn Hình Oxyz..." />
         </div>
         <div class="form-row-3">
           <div class="form-group">
@@ -398,7 +398,7 @@
           <div class="form-row-2">
             <div class="form-group">
               <label>Tên khung giờ cố định *</label>
-              <input type="text" id="tkb-title" required placeholder="VD: Học thêm Lý, Luyện đề HSG tối..." />
+              <input type="text" id="tkb-title" required autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="VD: Học thêm Lý, Luyện đề HSG tối..." />
             </div>
             <div class="form-group">
               <label>Màu / Phân loại</label>
@@ -552,7 +552,7 @@
         <h2 id="modal-exam-title">Thêm kết quả đề thi thử</h2>
         <button class="btn-icon" data-close-modal="modal-exam">✕</button>
       </div>
-      <form id="form-exam" class="modal-body">
+      <form id="form-exam" class="modal-body" autocomplete="off">
         <input type="hidden" id="exam-id" />
 
         <div class="exam-top-grid">
@@ -567,7 +567,7 @@
           </div>
           <div class="form-group">
             <label>Tên đề thi *</label>
-            <input type="text" id="exam-name" required placeholder="VD: Đề thi thử Sở GD lần 1, Đề chọn đội tuyển..." />
+            <input type="text" id="exam-name" required autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="VD: Đề thi thử Sở GD lần 1, Đề chọn đội tuyển..." />
           </div>
           <div class="form-group">
             <label>Ngày làm</label>
@@ -598,7 +598,7 @@
         <div class="reflection-section">
           <div class="form-group">
             <label>Chuyên đề liên quan (ngăn cách bằng dấu phẩy)</label>
-            <input type="text" id="exam-topics" placeholder="VD: Hình Oxyz, Bất đẳng thức, Tích phân, Este - Lipit..." />
+            <input type="text" id="exam-topics" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="VD: Hình Oxyz, Bất đẳng thức, Tích phân, Este - Lipit..." />
           </div>
 
           <div class="form-group">
@@ -609,11 +609,11 @@
           <div class="form-row-2">
             <div class="form-group">
               <label>Những lỗi sai cần lưu ý (hiển thị trong Chi tiết đề)</label>
-              <textarea id="exam-mistakes" rows="3" placeholder="VD: Quên kiểm tra điều kiện xác định của logarit, bấm nhầm Rad/Deg..."></textarea>
+              <textarea id="exam-mistakes" rows="3" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="VD: Quên kiểm tra điều kiện xác định của logarit, bấm nhầm Rad/Deg..."></textarea>
             </div>
             <div class="form-group">
               <label>Nhận xét chung về đề & Ghi chú</label>
-              <textarea id="exam-comment" rows="3" placeholder="VD: Đề phân hóa tốt ở Phần III, cần tăng tốc Phần I trong 20 phút..."></textarea>
+              <textarea id="exam-comment" rows="3" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="VD: Đề phân hóa tốt ở Phần III, cần tăng tốc Phần I trong 20 phút..."></textarea>
             </div>
           </div>
         </div>
@@ -651,13 +651,13 @@
   <!-- TOAST -->
   <div class="toast hidden" id="toast"></div>
 
-  <script src="app.js?v=20"></script>
+  <script src="app.js?v=21"></script>
   <script src="mastery-store.js?v=5"></script>
   <script src="resources.js?v=3"></script>
-  <script src="automation.js?v=7"></script>
-  <script src="pomodoro.js?v=13"></script>
+  <script src="automation.js?v=8"></script>
+  <script src="pomodoro.js?v=14"></script>
   <script src="music.js?v=12"></script>
-  <script src="mastery.js?v=21"></script>
+  <script src="mastery.js?v=22"></script>
   <script src="reminders.js?v=2"></script>
   <script type="module" src="sync.js?v=10"></script>
 </body>

@@ -411,8 +411,9 @@
 
   function shouldSkipPanelFullRerender() {
     if (document.querySelector('.pt-popover')) return true;
-    const panel = document.getElementById('pomo-tasks-panel');
     const act = document.activeElement;
+    if (act && (act.id === 'pomo-exam-name' || act.id === 'pomo-exam-custom-mins')) return true;
+    const panel = document.getElementById('pomo-tasks-panel');
     if (panel && act && panel.contains(act)) {
       const tag = (act.tagName || '').toUpperCase();
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
@@ -2162,7 +2163,7 @@
     };
 
     const html = `
-      <input type="text" class="pt-lbl-search" placeholder="Search labels..." style="margin-bottom:4px;padding:6px 9px;font-size:12.5px;" />
+      <input type="text" class="pt-lbl-search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search labels..." style="margin-bottom:4px;padding:6px 9px;font-size:12.5px;" />
       <div class="pt-pop-header-lbl">LABELS</div>
       <div class="pt-lbl-items">${renderItems('')}</div>
       <div style="border-top:1px solid var(--border);margin-top:5px;padding-top:5px;">
@@ -2187,10 +2188,15 @@
 
     const searchInp = document.querySelector('.pt-popover .pt-lbl-search');
     if (searchInp) {
-      searchInp.addEventListener('input', () => {
+      const applyLblSearch = () => {
         const pop = searchInp.closest('.pt-popover');
-        pop.querySelector('.pt-lbl-items').innerHTML = renderItems(searchInp.value);
-      });
+        if (pop) pop.querySelector('.pt-lbl-items').innerHTML = renderItems(searchInp.value);
+      };
+      if (typeof window.bindImeSafeInput === 'function') {
+        window.bindImeSafeInput(searchInp, applyLblSearch, 180);
+      } else {
+        searchInp.addEventListener('input', applyLblSearch);
+      }
       searchInp.focus();
     }
   }
@@ -2294,7 +2300,7 @@
     if (document.getElementById('modal-pomo-move-to-mastery')) return;
     const div = document.createElement('div');
     div.innerHTML = `
-      <div class="modal-backdrop hidden" id="modal-pomo-move-to-mastery" style="z-index:340;">
+      <div class="modal-backdrop hidden" id="modal-pomo-move-to-mastery">
         <div class="modal-box" style="max-width:440px;">
           <div class="modal-header">
             <h2>↗ Chuyển vào Chuyên đề</h2>
@@ -2563,7 +2569,7 @@
                 <span class="pomo-exam-link-text" id="pomo-exam-link-text"></span>
                 <button type="button" class="pomo-exam-link-clear" id="btn-pomo-clear-exam-ref" title="Gỡ liên kết bộ đề">✕</button>
               </div>
-              <input type="text" id="pomo-exam-name" class="pomo-exam-name-input" placeholder="Nhập tên đề đang làm (tùy chọn)..." />
+              <input type="text" id="pomo-exam-name" class="pomo-exam-name-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Nhập tên đề đang làm (tùy chọn)..." />
               <div class="pomo-exam-custom-wrap hidden" id="pomo-exam-custom-wrap">
                 <input type="number" id="pomo-exam-custom-mins" class="pomo-exam-custom-input" min="1" max="360" value="60" />
                 <span>phút</span>
@@ -3432,15 +3438,21 @@
     });
 
     // Exam meta bar inputs
-    document.getElementById('pomo-exam-name').addEventListener('input', (e) => {
-      if (e.isComposing) return;
-      pomoRuntime.examName = e.target.value;
-      updatePomoTimerUI();
-    });
-    document.getElementById('pomo-exam-name').addEventListener('compositionend', (e) => {
-      pomoRuntime.examName = e.target.value;
-      updatePomoTimerUI();
-    });
+    const examNameInp = document.getElementById('pomo-exam-name');
+    if (examNameInp) {
+      const syncExamName = (e) => {
+        pomoRuntime.examName = e.target.value;
+        updatePomoTimerUI();
+      };
+      if (typeof window.bindImeSafeInput === 'function') {
+        window.bindImeSafeInput(examNameInp, syncExamName, 180);
+      } else {
+        examNameInp.addEventListener('input', (e) => {
+          if (!e.isComposing) syncExamName(e);
+        });
+        examNameInp.addEventListener('compositionend', syncExamName);
+      }
+    }
     document.getElementById('pomo-exam-custom-mins').addEventListener('change', async (e) => {
       const val = Math.max(1, Math.min(360, parseInt(e.target.value, 10) || 60));
       e.target.value = val;
@@ -3554,15 +3566,18 @@
 
     const searchInp = document.getElementById('pt-search-input');
     if (searchInp) {
-      searchInp.addEventListener('input', (e) => {
-        if (e.isComposing) return;
+      const applyPtSearch = (e) => {
         pomoRuntime.searchQuery = e.target.value;
         renderPomoPanelBodyOnly();
-      });
-      searchInp.addEventListener('compositionend', (e) => {
-        pomoRuntime.searchQuery = e.target.value;
-        renderPomoPanelBodyOnly();
-      });
+      };
+      if (typeof window.bindImeSafeInput === 'function') {
+        window.bindImeSafeInput(searchInp, applyPtSearch, 180);
+      } else {
+        searchInp.addEventListener('input', (e) => {
+          if (!e.isComposing) applyPtSearch(e);
+        });
+        searchInp.addEventListener('compositionend', applyPtSearch);
+      }
     }
     document.getElementById('pt-filter-label')?.addEventListener('change', (e) => {
       pomoRuntime.filterLabel = e.target.value;
@@ -3597,9 +3612,18 @@
       pomoRuntime.masteryComposerDraft = { title: '', priority: 'none', dueDate: '', level: 0 };
       renderPomoTasksPanel();
     });
-    document.getElementById('pt-m-new-title')?.addEventListener('input', (e) => {
-      pomoRuntime.masteryComposerDraft.title = e.target.value;
-    });
+    const mNewTitleInp = document.getElementById('pt-m-new-title');
+    if (mNewTitleInp) {
+      const syncMNewTitle = (e) => { pomoRuntime.masteryComposerDraft.title = e.target.value; };
+      if (typeof window.bindImeSafeInput === 'function') {
+        window.bindImeSafeInput(mNewTitleInp, syncMNewTitle, 180);
+      } else {
+        mNewTitleInp.addEventListener('input', (e) => {
+          if (!e.isComposing) syncMNewTitle(e);
+        });
+        mNewTitleInp.addEventListener('compositionend', syncMNewTitle);
+      }
+    }
     document.getElementById('pt-m-comp-level')?.addEventListener('click', (e) => {
       e.stopPropagation();
       openMasteryLevelPopover(e.currentTarget, pomoRuntime.masteryComposerDraft.level || 0, false, (lvl) => {
@@ -3619,7 +3643,8 @@
     });
 
     const submitNewMasteryRoot = () => {
-      const name = (pomoRuntime.masteryComposerDraft.title || '').trim();
+      const liveVal = document.getElementById('pt-m-new-title')?.value;
+      const name = (liveVal !== undefined ? liveVal : (pomoRuntime.masteryComposerDraft.title || '')).trim();
       if (!name) return;
       const d = pomoRuntime.masteryComposerDraft;
       const lvl = Number(d.level) || 0;
@@ -3637,7 +3662,7 @@
     };
     document.getElementById('pt-m-comp-submit')?.addEventListener('click', submitNewMasteryRoot);
     document.getElementById('pt-m-new-title')?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); submitNewMasteryRoot(); }
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submitNewMasteryRoot(); }
     });
 
     document.getElementById('pt-m-toggle-closed')?.addEventListener('click', () => {
@@ -3764,11 +3789,15 @@
           if (crumbCur) crumbCur.textContent = val;
           updatePomoTimerUI();
         };
-        titleInp.addEventListener('input', (e) => {
-          if (e.isComposing) return;
-          syncTitle(e.target.value);
-        });
-        titleInp.addEventListener('compositionend', (e) => syncTitle(e.target.value));
+        if (typeof window.bindImeSafeInput === 'function') {
+          window.bindImeSafeInput(titleInp, (e) => syncTitle(e.target.value), 180);
+        } else {
+          titleInp.addEventListener('input', (e) => {
+            if (e.isComposing) return;
+            syncTitle(e.target.value);
+          });
+          titleInp.addEventListener('compositionend', (e) => syncTitle(e.target.value));
+        }
       }
 
       document.getElementById('pt-m-btn-exam-timer')?.addEventListener('click', () => {
@@ -3859,11 +3888,15 @@
         const syncNote = (val) => {
           M.updateNode(curSub.id, node.id, { note: val }, { source: 'pomo-note-input' });
         };
-        notesEl.addEventListener('input', (e) => {
-          if (e.isComposing) return;
-          syncNote(e.target.value);
-        });
-        notesEl.addEventListener('compositionend', (e) => syncNote(e.target.value));
+        if (typeof window.bindImeSafeInput === 'function') {
+          window.bindImeSafeInput(notesEl, (e) => syncNote(e.target.value), 180);
+        } else {
+          notesEl.addEventListener('input', (e) => {
+            if (e.isComposing) return;
+            syncNote(e.target.value);
+          });
+          notesEl.addEventListener('compositionend', (e) => syncNote(e.target.value));
+        }
       }
 
       document.getElementById('pt-m-detail-delete')?.addEventListener('click', async () => {
@@ -3910,7 +3943,18 @@
       renderPomoTasksPanel();
     });
 
-    document.getElementById('pt-new-title')?.addEventListener('input', (e) => { pomoRuntime.composerDraft.title = e.target.value; });
+    const newTitleInp = document.getElementById('pt-new-title');
+    if (newTitleInp) {
+      const syncNewTitle = (e) => { pomoRuntime.composerDraft.title = e.target.value; };
+      if (typeof window.bindImeSafeInput === 'function') {
+        window.bindImeSafeInput(newTitleInp, syncNewTitle, 180);
+      } else {
+        newTitleInp.addEventListener('input', (e) => {
+          if (!e.isComposing) syncNewTitle(e);
+        });
+        newTitleInp.addEventListener('compositionend', syncNewTitle);
+      }
+    }
     document.getElementById('pt-comp-addmore')?.addEventListener('change', (e) => { pomoRuntime.composerDraft.addMore = e.target.checked; });
 
     document.getElementById('pt-comp-status')?.addEventListener('click', (e) => {
@@ -3940,7 +3984,8 @@
     });
 
     const submitNewTask = () => {
-      const title = (pomoRuntime.composerDraft.title || '').trim();
+      const liveVal = document.getElementById('pt-new-title')?.value;
+      const title = (liveVal !== undefined ? liveVal : (pomoRuntime.composerDraft.title || '')).trim();
       if (!title) return;
       const addMore = Boolean(pomoRuntime.composerDraft.addMore);
       p.tasks.push({
@@ -3966,7 +4011,7 @@
 
     document.getElementById('pt-comp-submit')?.addEventListener('click', submitNewTask);
     document.getElementById('pt-new-title')?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); submitNewTask(); }
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submitNewTask(); }
     });
 
     document.getElementById('pt-toggle-closed')?.addEventListener('click', () => {
@@ -4007,9 +4052,18 @@
         renderPomoTasksPanel();
       });
 
-      document.getElementById('pt-detail-title')?.addEventListener('input', (e) => {
-        if (item) { item.title = e.target.value; saveState(); updatePomoTimerUI(); }
-      });
+      const detTitleInp = document.getElementById('pt-detail-title');
+      if (detTitleInp) {
+        const syncDetTitle = (e) => {
+          if (item) { item.title = e.target.value; saveState(); updatePomoTimerUI(); }
+        };
+        if (typeof window.bindImeSafeInput === 'function') {
+          window.bindImeSafeInput(detTitleInp, syncDetTitle, 180);
+        } else {
+          detTitleInp.addEventListener('input', (e) => { if (!e.isComposing) syncDetTitle(e); });
+          detTitleInp.addEventListener('compositionend', syncDetTitle);
+        }
+      }
 
       document.getElementById('pt-btn-focus-this')?.addEventListener('click', () => {
         flushUnsavedSeconds();
@@ -4056,7 +4110,16 @@
         });
       });
 
-      document.getElementById('pt-detail-notes')?.addEventListener('input', (e) => { item.notes = e.target.value; saveState(); });
+      const detNotesInp = document.getElementById('pt-detail-notes');
+      if (detNotesInp) {
+        const syncDetNotes = (e) => { if (item) { item.notes = e.target.value; saveState(); } };
+        if (typeof window.bindImeSafeInput === 'function') {
+          window.bindImeSafeInput(detNotesInp, syncDetNotes, 180);
+        } else {
+          detNotesInp.addEventListener('input', (e) => { if (!e.isComposing) syncDetNotes(e); });
+          detNotesInp.addEventListener('compositionend', syncDetNotes);
+        }
+      }
 
       document.getElementById('pt-detail-delete')?.addEventListener('click', async () => {
         const ok = await askConfirm({
@@ -4238,6 +4301,6 @@
 
   window.addEventListener('studyos:synced', () => {
     updatePomoTimerUI();
-    renderPomoTasksPanel();
+    if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
   });
 })();
