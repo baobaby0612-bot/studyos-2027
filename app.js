@@ -780,13 +780,23 @@ function updateExamMasteryLinkBanner() {
     if (firstGrid) formExam.insertBefore(banner, firstGrid);
     else formExam.insertBefore(banner, formExam.firstChild);
   }
-  if (!activeExamMasteryRef || !activeExamMasteryRef.nodeId) {
+  if (!activeExamMasteryRef || (!activeExamMasteryRef.nodeId && !(activeExamMasteryRef.createInSet && activeExamMasteryRef.setNodeId))) {
     banner.classList.add('hidden');
     banner.innerHTML = '';
     return;
   }
-  let detailLabel = '';
   const M = window.StudyOSMastery;
+  if (activeExamMasteryRef.createInSet && activeExamMasteryRef.setNodeId) {
+    let setLabel = activeExamMasteryRef.setName || '';
+    if (M && typeof M.findNode === 'function') {
+      const setHit = M.findNode(activeExamMasteryRef.setNodeId, activeExamMasteryRef.subjectId);
+      if (setHit?.node?.name) setLabel = setHit.node.name;
+    }
+    banner.innerHTML = `<span>📘 Sẽ tự động thêm vào Bộ đề: <strong>${escapeHtml(setLabel || 'Bộ đề đã chọn')}</strong></span>`;
+    banner.classList.remove('hidden');
+    return;
+  }
+  let detailLabel = '';
   if (M && typeof M.findNode === 'function') {
     const hit = M.findNode(activeExamMasteryRef.nodeId, activeExamMasteryRef.subjectId);
     const setHit = activeExamMasteryRef.setNodeId
@@ -4510,7 +4520,29 @@ function bindEvents() {
     const refToKeep = existingExam?.masteryRef
       ? { ...existingExam.masteryRef }
       : (activeExamMasteryRef ? { ...activeExamMasteryRef } : null);
-    if (refToKeep) {
+    if (!id && refToKeep && refToKeep.createInSet && refToKeep.setNodeId) {
+      const M = window.StudyOSMastery;
+      if (M && typeof M.addNode === 'function') {
+        const addRes = M.addNode(
+          refToKeep.subjectId,
+          refToKeep.setNodeId,
+          {
+            name: payload.name || 'Đề thi mới',
+            nodeKind: 'exam',
+            examDuration: duration,
+            examSubject: subject
+          },
+          { skipSave: true, source: 'exam-modal-quick-add' }
+        );
+        if (addRes && addRes.ok && addRes.node) {
+          payload.masteryRef = {
+            subjectId: refToKeep.subjectId,
+            nodeId: addRes.node.id,
+            setNodeId: refToKeep.setNodeId
+          };
+        }
+      }
+    } else if (refToKeep) {
       payload.masteryRef = refToKeep;
     }
 

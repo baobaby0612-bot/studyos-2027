@@ -1997,6 +1997,75 @@
     return { ok: true, clearedCount };
   }
 
+  function suggestNextExamNameInSet(subId, setNodeId) {
+    ensureState();
+    const found = findNode(setNodeId, subId);
+    if (!found || !found.node) return 'Đề số 01';
+
+    const setNode = found.node;
+    const examNodes = [];
+    const directChildren = Array.isArray(setNode.subtopics) ? setNode.subtopics : [];
+    directChildren.forEach(c => {
+      if (c && c.nodeKind === 'exam') examNodes.push(c);
+    });
+    if (examNodes.length === 0) {
+      walkNode(setNode, found.depth, found.parent, (n) => {
+        if (n && n !== setNode && n.nodeKind === 'exam') examNodes.push(n);
+      }, []);
+    }
+
+    if (examNodes.length === 0) return 'Đề số 01';
+
+    const existingNames = new Set(
+      examNodes.map(n => normOutlineName(n.name)).filter(Boolean)
+    );
+
+    let bestMatch = null;
+    for (let i = 0; i < examNodes.length; i++) {
+      const rawName = String(examNodes[i].name || '').trim();
+      const m = rawName.match(/^(.*?)(\d+)$/);
+      if (!m) continue;
+      const prefix = m[1];
+      const numStr = m[2];
+      const num = parseInt(numStr, 10);
+      if (!Number.isFinite(num)) continue;
+      const padLen = numStr.length;
+      if (
+        !bestMatch ||
+        num > bestMatch.num ||
+        (num === bestMatch.num && padLen > bestMatch.padLen)
+      ) {
+        bestMatch = {
+          prefix: prefix || 'Đề số ',
+          num,
+          padLen
+        };
+      }
+    }
+
+    if (bestMatch && bestMatch.padLen === 1) {
+      for (let i = 0; i < examNodes.length; i++) {
+        const m = String(examNodes[i].name || '').trim().match(/^(.*?)(\d+)$/);
+        if (m && m[2].length > 1 && m[2].startsWith('0')) {
+          bestMatch.padLen = Math.max(bestMatch.padLen, m[2].length);
+        }
+      }
+    }
+
+    const prefix = bestMatch ? bestMatch.prefix : 'Đề số ';
+    const padLen = bestMatch ? bestMatch.padLen : 2;
+    let nextNum = bestMatch ? (bestMatch.num + 1) : 1;
+
+    let candidate = `${prefix}${padLen > 1 ? String(nextNum).padStart(padLen, '0') : String(nextNum)}`;
+    let guard = 0;
+    while (existingNames.has(normOutlineName(candidate)) && guard < 500) {
+      nextNum++;
+      candidate = `${prefix}${padLen > 1 ? String(nextNum).padStart(padLen, '0') : String(nextNum)}`;
+      guard++;
+    }
+    return candidate;
+  }
+
   const api = {
     MAX_DEPTH,
     SUBJECT_COLORS,
@@ -2024,6 +2093,7 @@
     getNodeMetrics,
     getSubjectMetrics,
     suggestLevelFromScore,
+    suggestNextExamNameInSet,
     resolveExamSubject,
     resolveExamContext,
     ensureExamCategoryForNode,

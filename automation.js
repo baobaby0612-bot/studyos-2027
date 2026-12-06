@@ -2553,6 +2553,7 @@
   let aiSyllabusImage = null;
   let aiSyllabusPreview = []; // Recursive: [{ id, selected, name, note, subtopics: [...] }]
   let aiSyllabusOnImported = null;
+  let activeImportOutlineTab = 'paste';
 
   function normMasteryName(raw) {
     if (window.StudyOSMastery && typeof window.StudyOSMastery.normOutlineName === 'function') {
@@ -2884,6 +2885,24 @@
     return roots;
   }
 
+  function setImportOutlineTab(tab) {
+    activeImportOutlineTab = tab === 'ai' ? 'ai' : 'paste';
+    const pasteBtn = document.getElementById('btn-imp-tab-paste');
+    const aiBtn = document.getElementById('btn-imp-tab-ai');
+    const pastePane = document.getElementById('imp-pane-paste');
+    const aiPane = document.getElementById('imp-pane-ai');
+    if (pasteBtn) {
+      pasteBtn.classList.toggle('active', activeImportOutlineTab === 'paste');
+      pasteBtn.setAttribute('aria-selected', activeImportOutlineTab === 'paste' ? 'true' : 'false');
+    }
+    if (aiBtn) {
+      aiBtn.classList.toggle('active', activeImportOutlineTab === 'ai');
+      aiBtn.setAttribute('aria-selected', activeImportOutlineTab === 'ai' ? 'true' : 'false');
+    }
+    if (pastePane) pastePane.classList.toggle('hidden', activeImportOutlineTab !== 'paste');
+    if (aiPane) aiPane.classList.toggle('hidden', activeImportOutlineTab !== 'ai');
+  }
+
   function injectAiSyllabusModal() {
     if (document.getElementById('modal-ai-syllabus')) return;
 
@@ -2892,8 +2911,8 @@
         <div class="modal-box modal-xl">
           <div class="modal-header">
             <div>
-              <h2>✨ AI Tách mục lục cây 4 tầng</h2>
-              <div class="smart-sched-subtitle">Dán ảnh chụp mục lục sách/khóa học hoặc đề cương văn bản — AI tách cây tối đa 4 cấp &amp; gộp thông minh không trùng lặp.</div>
+              <h2>📥 Nhập mục lục (Dán nhanh &amp; AI)</h2>
+              <div class="smart-sched-subtitle">Dán mục lục thụt lề 0đ hoặc dùng AI tách từ ảnh chụp / văn bản — tự gộp thông minh không trùng lặp.</div>
             </div>
             <div class="ai-modal-head-right">
               <button type="button" class="btn-ghost btn-sm" id="btn-ai-syl-settings">⚙ API Key</button>
@@ -2917,68 +2936,104 @@
               </div>
             </div>
 
-            <div class="ai-syl-input-grid">
-              <div class="ai-syl-img-col">
-                <label class="ai-section-lbl">Ảnh chụp mục lục (tùy chọn)</label>
-                <div class="ai-image-dropzone compact" id="ai-syl-dropzone">
-                  <div class="ai-drop-text"><strong>Ctrl+V dán ảnh</strong> hoặc <span class="dropzone-pick-link">chọn file</span></div>
-                  <div class="ai-drop-hint">Ảnh mục lục sách, khóa học, PDF...</div>
-                  <input type="file" id="ai-syl-file-input" accept="image/*" hidden />
+            <div class="ms-import-tabs" role="tablist">
+              <button type="button" class="ms-import-tab-btn active" id="btn-imp-tab-paste" data-imp-tab="paste" role="tab" aria-selected="true">📋 Dán mục lục nhanh (Thụt lề)</button>
+              <button type="button" class="ms-import-tab-btn" id="btn-imp-tab-ai" data-imp-tab="ai" role="tab" aria-selected="false">✨ AI tách từ ảnh / văn bản</button>
+            </div>
+
+            <!-- TAB 1: DÁN MỤC LỤC NHANH (THỤT LỀ) -->
+            <div class="ms-import-pane" id="imp-pane-paste">
+              <div class="mastery-outline-head">
+                <div class="mastery-bulk-hint" id="imp-paste-hint">
+                  Thụt đầu dòng bằng phím <code>Tab</code> hoặc dấu cách (2 hoặc 4 khoảng trắng) để tạo cây tới <strong>4 tầng</strong>. Tự bỏ dấu <code>-</code>, <code>•</code>, <code>*</code> và gộp không trùng.
                 </div>
-                <div class="ai-img-preview-row hidden" id="ai-syl-preview-wrap">
-                  <img id="ai-syl-preview-img" class="ai-img-thumb" alt="Ảnh mục lục" />
-                  <div class="ai-img-preview-meta">
-                    <div class="ai-img-preview-name" id="ai-syl-preview-name">Ảnh mục lục</div>
-                    <button type="button" class="btn-ghost btn-sm" id="btn-ai-syl-clear-img">✕ Xóa ảnh</button>
+                <button type="button" class="btn-ghost btn-sm" id="btn-imp-paste-sample">Dán mẫu thử</button>
+              </div>
+              <textarea id="imp-paste-textarea" class="ms-bulk-textarea ms-outline-textarea" rows="8" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Sách tư duy giải đề toán&#10;  Chương 1: Ứng dụng đạo hàm&#10;    Vấn đề 1: Tính đơn điệu hàm số&#10;    Vấn đề 2: Cực trị hàm số&#10;  Phần II: Bộ đề tinh túy&#10;    Đề số 01&#10;    Đề số 02"></textarea>
+              <div class="imp-paste-meta-row">
+                <div class="mastery-outline-preview-col">
+                  <div class="outline-live-preview" id="imp-paste-preview">Nhập hoặc dán mục lục thụt lề để xem trước số mục theo cấp.</div>
+                  <label class="mastery-outline-detect-chk">
+                    <input type="checkbox" id="chk-imp-paste-detect" checked />
+                    <span>Tự nhận diện Bộ đề &amp; Đề thi</span>
+                  </label>
+                </div>
+                <button type="button" class="btn-ghost btn-sm accent-outline" id="btn-imp-paste-to-ai" title="Chuyển nội dung sang Tab AI để tách tự động nếu văn bản lộn xộn">✨ Văn bản lộn xộn? Chuyển sang AI tách</button>
+              </div>
+              <div class="modal-footer smart-sched-footer">
+                <div class="smart-sched-footer-hint">Hỗ trợ phím <code>Tab</code> / <code>Shift+Tab</code> để thụt lề · Ctrl+V ảnh sẽ tự chuyển sang Tab AI.</div>
+                <div class="modal-footer-right">
+                  <button type="button" class="btn-ghost" data-close-modal="modal-ai-syllabus">Hủy</button>
+                  <button type="button" class="btn-primary" id="btn-imp-paste-import">✓ Nhập ngay vào Bản đồ</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 2: AI TÁCH TỪ ẢNH / VĂN BẢN -->
+            <div class="ms-import-pane hidden" id="imp-pane-ai">
+              <div class="ai-syl-input-grid">
+                <div class="ai-syl-img-col">
+                  <label class="ai-section-lbl">Ảnh chụp mục lục (tùy chọn)</label>
+                  <div class="ai-image-dropzone compact" id="ai-syl-dropzone">
+                    <div class="ai-drop-text"><strong>Ctrl+V dán ảnh</strong> hoặc <span class="dropzone-pick-link">chọn file</span></div>
+                    <div class="ai-drop-hint">Ảnh mục lục sách, khóa học, PDF...</div>
+                    <input type="file" id="ai-syl-file-input" accept="image/*" hidden />
+                  </div>
+                  <div class="ai-img-preview-row hidden" id="ai-syl-preview-wrap">
+                    <img id="ai-syl-preview-img" class="ai-img-thumb" alt="Ảnh mục lục" />
+                    <div class="ai-img-preview-meta">
+                      <div class="ai-img-preview-name" id="ai-syl-preview-name">Ảnh mục lục</div>
+                      <button type="button" class="btn-ghost btn-sm" id="btn-ai-syl-clear-img">✕ Xóa ảnh</button>
+                    </div>
                   </div>
                 </div>
+
+                <div class="ai-syl-text-col">
+                  <label class="ai-section-lbl" for="ai-syl-text-input">Hoặc dán văn bản mục lục / đề cương</label>
+                  <textarea id="ai-syl-text-input" class="smart-sched-textarea ai-syl-textarea" rows="4" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="VD:&#10;Sách Chinh phục Toán 12&#10;  Chương 1: Ứng dụng đạo hàm&#10;    Dạng 1: Tính đơn điệu&#10;      Bài tập 1–10: Cơ bản"></textarea>
+                </div>
               </div>
 
-              <div class="ai-syl-text-col">
-                <label class="ai-section-lbl" for="ai-syl-text-input">Hoặc dán văn bản mục lục / đề cương</label>
-                <textarea id="ai-syl-text-input" class="smart-sched-textarea ai-syl-textarea" rows="4" placeholder="VD:&#10;Sách Chinh phục Toán 12&#10;  Chương 1: Ứng dụng đạo hàm&#10;    Dạng 1: Tính đơn điệu&#10;      Bài tập 1–10: Cơ bản"></textarea>
+              <div class="ai-syl-action-bar">
+                <div class="ai-syl-action-left">
+                  <button type="button" class="btn-primary btn-sm" id="btn-ai-syl-run">✨ Phân tích bằng Gemini</button>
+                  <button type="button" class="btn-ghost btn-sm" id="btn-ai-syl-toggle-fallback">📋 Dùng Gemini Web (Copy Prompt → Dán JSON)</button>
+                </div>
+                <span class="ai-key-pill" data-gemini-status-badge>Chưa cài API Key · Dùng Copy Prompt 0đ</span>
               </div>
-            </div>
 
-            <div class="ai-syl-action-bar">
-              <div class="ai-syl-action-left">
-                <button type="button" class="btn-primary btn-sm" id="btn-ai-syl-run">✨ Phân tích bằng Gemini</button>
-                <button type="button" class="btn-ghost btn-sm" id="btn-ai-syl-toggle-fallback">📋 Dùng Gemini Web (Copy Prompt → Dán JSON)</button>
+              <div class="ai-inline-status hidden" id="ai-syl-status"></div>
+
+              <div class="exam-ai-panel hidden" id="ai-syl-fallback-box">
+                <div class="ai-fallback-intro">
+                  <strong>Chế độ 0đ:</strong> Copy Prompt (tự khớp độ sâu vị trí đích) → dán kèm ảnh/mục lục vào Gemini Web → dán JSON kết quả vào ô dưới để xem trước dạng cây.
+                </div>
+                <div class="ai-fallback-toolbar">
+                  <button type="button" class="btn-ghost btn-sm" id="btn-ai-syl-copy-prompt">📋 Copy Prompt tách mục lục</button>
+                  <button type="button" class="btn-ghost btn-sm" id="btn-ai-syl-clear-json">Xóa ô JSON</button>
+                </div>
+                <textarea id="ai-syl-json-input" class="ai-json-textarea" rows="4" placeholder='[{"name":"Sách Toán 12","subtopics":[{"name":"Chương 1: Đạo hàm","subtopics":[{"name":"Dạng 1: Đơn điệu","subtopics":[{"name":"Bài tập 1–10"}]}]}]}]'></textarea>
+                <div class="ai-fallback-apply-row">
+                  <button type="button" class="btn-primary btn-sm" id="btn-ai-syl-parse-json">✓ Xem trước cây từ JSON</button>
+                </div>
               </div>
-              <span class="ai-key-pill" data-gemini-status-badge>Chưa cài API Key · Dùng Copy Prompt 0đ</span>
-            </div>
 
-            <div class="ai-inline-status hidden" id="ai-syl-status"></div>
-
-            <div class="exam-ai-panel hidden" id="ai-syl-fallback-box">
-              <div class="ai-fallback-intro">
-                <strong>Chế độ 0đ:</strong> Copy Prompt (tự khớp độ sâu vị trí đích) → dán kèm ảnh/mục lục vào Gemini Web → dán JSON kết quả vào ô dưới để xem trước dạng cây.
+              <div class="smart-sched-preview-head">
+                <div class="smart-sched-preview-title">
+                  <strong>Xem trước &amp; Chỉnh sửa cây mục lục</strong>
+                  <span class="smart-sched-count-pill" id="ai-syl-count-pill">0 mục</span>
+                </div>
+                <button type="button" class="btn-ghost btn-sm hidden" id="btn-ai-syl-toggle-all">Bỏ chọn tất cả</button>
               </div>
-              <div class="ai-fallback-toolbar">
-                <button type="button" class="btn-ghost btn-sm" id="btn-ai-syl-copy-prompt">📋 Copy Prompt tách mục lục</button>
-                <button type="button" class="btn-ghost btn-sm" id="btn-ai-syl-clear-json">Xóa ô JSON</button>
-              </div>
-              <textarea id="ai-syl-json-input" class="ai-json-textarea" rows="4" placeholder='[{"name":"Sách Toán 12","subtopics":[{"name":"Chương 1: Đạo hàm","subtopics":[{"name":"Dạng 1: Đơn điệu","subtopics":[{"name":"Bài tập 1–10"}]}]}]}]'></textarea>
-              <div class="ai-fallback-apply-row">
-                <button type="button" class="btn-primary btn-sm" id="btn-ai-syl-parse-json">✓ Xem trước cây từ JSON</button>
-              </div>
-            </div>
 
-            <div class="smart-sched-preview-head">
-              <div class="smart-sched-preview-title">
-                <strong>Xem trước &amp; Chỉnh sửa cây mục lục</strong>
-                <span class="smart-sched-count-pill" id="ai-syl-count-pill">0 mục</span>
-              </div>
-              <button type="button" class="btn-ghost btn-sm hidden" id="btn-ai-syl-toggle-all">Bỏ chọn tất cả</button>
-            </div>
+              <div id="ai-syl-tree-preview" class="ai-syl-tree-preview"></div>
 
-            <div id="ai-syl-tree-preview" class="ai-syl-tree-preview"></div>
-
-            <div class="modal-footer smart-sched-footer">
-              <div class="smart-sched-footer-hint">Tự động gộp thông minh các nhánh trùng tên &amp; đồng bộ tức thì sang Pomodoro Tasks.</div>
-              <div class="modal-footer-right">
-                <button type="button" class="btn-ghost" data-close-modal="modal-ai-syllabus">Hủy</button>
-                <button type="button" class="btn-primary" id="btn-ai-syl-import" disabled>✓ Nhập vào Bản đồ chuyên đề</button>
+              <div class="modal-footer smart-sched-footer">
+                <div class="smart-sched-footer-hint">Tự động gộp thông minh các nhánh trùng tên &amp; đồng bộ tức thì sang Pomodoro Tasks.</div>
+                <div class="modal-footer-right">
+                  <button type="button" class="btn-ghost" data-close-modal="modal-ai-syllabus">Hủy</button>
+                  <button type="button" class="btn-primary" id="btn-ai-syl-import" disabled>✓ Nhập vào Bản đồ chuyên đề</button>
+                </div>
               </div>
             </div>
           </div>
@@ -3383,6 +3438,154 @@
     showToast(`✓ Đã nhập ${parts.join(', ')}${extraText}!`);
   }
 
+  function formatImpPastePreviewText(parsed, baseDepth) {
+    const maxDepth = getAiSyllabusMaxDepth();
+    if (!parsed || !parsed.totalCount) {
+      return 'Nhập hoặc dán mục lục thụt lề để xem trước số mục theo cấp.';
+    }
+    const parts = [];
+    (parsed.countsByLevel || []).forEach((cnt, idx) => {
+      if (cnt > 0) parts.push(`${cnt} cấp ${baseDepth + idx}`);
+    });
+    const kindParts = [];
+    if (parsed.examSetCount > 0) kindParts.push(`${parsed.examSetCount} Bộ đề`);
+    if (parsed.examCount > 0) kindParts.push(`${parsed.examCount} Đề thi`);
+    const kindSummary = kindParts.length
+      ? ` (gồm ${kindParts.join(', ')})`
+      : ` (tổng ${parsed.totalCount} mục)`;
+    let text = `Sẽ tạo/gộp: ${parts.join(' · ')}${kindSummary}`;
+    if (parsed.clampedCount > 0) {
+      text += ` · ⚠ ${parsed.clampedCount} dòng vượt quá ${maxDepth} cấp sẽ được kẹp vào cấp ${maxDepth}`;
+    }
+    return text;
+  }
+
+  function updateImpPastePreview() {
+    const ta = document.getElementById('imp-paste-textarea');
+    const prevEl = document.getElementById('imp-paste-preview');
+    const hintEl = document.getElementById('imp-paste-hint');
+    const detectCb = document.getElementById('chk-imp-paste-detect');
+    const importBtn = document.getElementById('btn-imp-paste-import');
+    const ctx = getAiSyllabusTargetContext();
+    const maxDepth = getAiSyllabusMaxDepth();
+
+    if (hintEl) {
+      if (ctx.remainingDepth > 1) {
+        hintEl.innerHTML = `Thụt đầu dòng bằng phím <code>Tab</code> hoặc dấu cách (2 hoặc 4 khoảng trắng) để tạo cây tới <strong>${ctx.remainingDepth} tầng</strong>${ctx.baseDepth > 1 ? ` (cấp ${ctx.baseDepth}→${maxDepth})` : ''}. Tự bỏ dấu <code>-</code>, <code>•</code>, <code>*</code> và gộp không trùng.`;
+      } else {
+        hintEl.innerHTML = `Dán mỗi dòng 1 mục con (cấp cuối ${maxDepth}). Tự bỏ dấu <code>-</code>, <code>•</code>, <code>*</code> ở đầu dòng.`;
+      }
+    }
+
+    const M = window.StudyOSMastery;
+    if (!ta || !prevEl || !M || typeof M.parseIndentedOutline !== 'function') return;
+
+    const parsed = M.parseIndentedOutline(ta.value || '', ctx.remainingDepth, {
+      detectExamKinds: detectCb ? detectCb.checked : true,
+      parentKind: ctx.targetParentNode?.nodeKind || 'topic'
+    });
+    prevEl.textContent = formatImpPastePreviewText(parsed, ctx.baseDepth);
+    prevEl.classList.toggle('has-warning', parsed.clampedCount > 0);
+    prevEl.classList.toggle('has-data', parsed.totalCount > 0);
+    if (importBtn) {
+      importBtn.disabled = parsed.totalCount === 0;
+      importBtn.textContent = parsed.totalCount > 0
+        ? `✓ Nhập ${parsed.totalCount} mục vào Bản đồ`
+        : '✓ Nhập ngay vào Bản đồ';
+    }
+  }
+
+  function applyPasteOutlineToMastery() {
+    const M = window.StudyOSMastery;
+    if (!M || typeof M.parseIndentedOutline !== 'function' || typeof M.mergeOutlineTree !== 'function') {
+      showToast('Module Mastery Store chưa sẵn sàng, hãy tải lại trang.');
+      return;
+    }
+    const ta = document.getElementById('imp-paste-textarea');
+    const detectCb = document.getElementById('chk-imp-paste-detect');
+    const ctx = getAiSyllabusTargetContext();
+    if (!ctx.curSub || !ta) {
+      showToast('Không tìm thấy môn học đích.');
+      return;
+    }
+
+    const parsed = M.parseIndentedOutline(ta.value || '', ctx.remainingDepth, {
+      detectExamKinds: detectCb ? detectCb.checked : true,
+      parentKind: ctx.targetParentNode?.nodeKind || 'topic'
+    });
+    if (!parsed.totalCount) {
+      showToast('Chưa có dòng hợp lệ nào để nhập.');
+      return;
+    }
+
+    const res = M.mergeOutlineTree(ctx.subId, ctx.targetParentId || null, parsed.nodes, {
+      source: 'outline-import',
+      autoCreateCategories: true
+    });
+    if (!res.ok) {
+      showToast(res.reason === 'MAX_DEPTH'
+        ? `Vị trí đích đã đạt giới hạn tối đa ${getAiSyllabusMaxDepth()} cấp!`
+        : 'Không thể nhập mục lục.');
+      return;
+    }
+
+    if (res.addedNodes === 0 && res.mergedBranches === 0) {
+      showToast(res.skippedDups > 0
+        ? `Tất cả ${res.skippedDups} mục đều đã tồn tại trong "${ctx.curSub.name}".`
+        : 'Không có mục mới nào được thêm.');
+      return;
+    }
+
+    document.getElementById('modal-ai-syllabus')?.classList.add('hidden');
+    if (typeof aiSyllabusOnImported === 'function') {
+      aiSyllabusOnImported({
+        subjectId: ctx.subId,
+        targetParentId: ctx.targetParentId || null,
+        touchedIds: res.touchedIds || [],
+        touchedTopicIds: res.touchedIds || []
+      });
+    }
+
+    const parts = [];
+    if (res.addedNodes > 0) parts.push(`thêm ${res.addedNodes} mục mới`);
+    if (res.mergedBranches > 0) parts.push(`gộp vào ${res.mergedBranches} nhánh có sẵn`);
+    const extras = [];
+    const setCount = Array.isArray(res.createdExamSetIds) ? res.createdExamSetIds.length : 0;
+    const exCount = Number(res.createdExamCount) || 0;
+    if (setCount > 0) extras.push(`${setCount} Bộ đề đã tạo Loại đề`);
+    if (exCount > 0) extras.push(`${exCount} Đề thi`);
+    if (res.skippedDups > 0) extras.push(`bỏ qua ${res.skippedDups} mục trùng`);
+    const clampedTotal = (parsed.clampedCount || 0) + (res.clampedNodes || 0);
+    if (clampedTotal > 0) extras.push(`kẹp ${clampedTotal} mục vào cấp ${getAiSyllabusMaxDepth()}`);
+    const extraText = extras.length ? ` (${extras.join(', ')})` : '';
+    showToast(`✓ Đã ${parts.join(', ')}${extraText}!`);
+  }
+
+  function handleImpOutlineTabKey(e) {
+    if (e.key !== 'Tab' || e.isComposing) return;
+    const ta = e.target;
+    if (!ta || ta.id !== 'imp-paste-textarea') return;
+    e.preventDefault();
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const val = ta.value;
+    if (e.shiftKey) {
+      const lineStart = val.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+      const linePrefix = val.slice(lineStart, lineStart + 2);
+      const removeLen = linePrefix === '  ' ? 2 : (val[lineStart] === '\t' || val[lineStart] === ' ' ? 1 : 0);
+      if (removeLen > 0) {
+        ta.value = val.slice(0, lineStart) + val.slice(lineStart + removeLen);
+        const nextPos = Math.max(lineStart, start - removeLen);
+        ta.setSelectionRange(nextPos, Math.max(nextPos, end - removeLen));
+        updateImpPastePreview();
+      }
+    } else {
+      ta.value = val.slice(0, start) + '  ' + val.slice(end);
+      ta.setSelectionRange(start + 2, start + 2);
+      updateImpPastePreview();
+    }
+  }
+
   function openAiSyllabusModal(opts) {
     injectAiSyllabusModal();
     bindAiSyllabusEvents();
@@ -3397,15 +3600,26 @@
     const preferredParent = options.targetParentId || options.targetTopicId || '';
     populateAiSyllabusSelects(options.subjectId || '', preferredParent);
 
+    const pasteInp = document.getElementById('imp-paste-textarea');
+    const detectChk = document.getElementById('chk-imp-paste-detect');
     const textInp = document.getElementById('ai-syl-text-input');
     const jsonInp = document.getElementById('ai-syl-json-input');
+    if (pasteInp) pasteInp.value = '';
+    if (detectChk) detectChk.checked = true;
     if (textInp) textInp.value = '';
     if (jsonInp) jsonInp.value = '';
     setAiSyllabusStatus('', 'info');
     refreshGeminiKeyBadges();
+    updateImpPastePreview();
     renderAiSyllabusPreview();
 
+    const initialTab = options.initialTab === 'ai' ? 'ai' : 'paste';
+    setImportOutlineTab(initialTab);
+
     modal.classList.remove('hidden');
+    if (initialTab === 'paste' && pasteInp && window.innerWidth > 960) {
+      setTimeout(() => pasteInp.focus(), 30);
+    }
   }
 
   function bindAiSyllabusEvents() {
@@ -3419,6 +3633,15 @@
       }
     });
 
+    modal.querySelector('.ms-import-tabs')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-imp-tab]');
+      if (!btn) return;
+      setImportOutlineTab(btn.dataset.impTab);
+      if (btn.dataset.impTab === 'paste') {
+        updateImpPastePreview();
+      }
+    });
+
     document.getElementById('btn-ai-syl-settings')?.addEventListener('click', openGeminiSettingsModal);
 
     document.getElementById('ai-syl-subject')?.addEventListener('change', () => {
@@ -3429,6 +3652,7 @@
           targetParentKind: ctx.targetParentNode?.nodeKind || 'topic'
         });
       }
+      updateImpPastePreview();
       renderAiSyllabusPreview();
     });
 
@@ -3440,8 +3664,68 @@
           targetParentKind: ctx.targetParentNode?.nodeKind || 'topic'
         });
       }
+      updateImpPastePreview();
       renderAiSyllabusPreview();
     });
+
+    // Tab 1: Dán mục lục nhanh (Thụt lề)
+    const pasteTa = document.getElementById('imp-paste-textarea');
+    if (pasteTa) {
+      pasteTa.addEventListener('keydown', handleImpOutlineTabKey);
+      if (typeof window.bindImeSafeInput === 'function') {
+        window.bindImeSafeInput(pasteTa, updateImpPastePreview, 180);
+      } else {
+        pasteTa.addEventListener('input', (e) => {
+          if (!e.isComposing) updateImpPastePreview();
+        });
+        pasteTa.addEventListener('compositionend', updateImpPastePreview);
+      }
+    }
+    document.getElementById('chk-imp-paste-detect')?.addEventListener('change', updateImpPastePreview);
+
+    document.getElementById('btn-imp-paste-sample')?.addEventListener('click', () => {
+      const ta = document.getElementById('imp-paste-textarea');
+      if (!ta) return;
+      const ctx = getAiSyllabusTargetContext();
+      if (ctx.remainingDepth === 1) {
+        ta.value = ['Bài tập 1–10: Cơ bản', 'Bài tập 11–20: Vận dụng', 'Đề số 01', 'Đề số 02'].join('\n');
+      } else if (ctx.remainingDepth === 2) {
+        ta.value = [
+          'Chương 1: Ứng dụng đạo hàm',
+          '  Vấn đề 1: Tính đơn điệu',
+          '  Vấn đề 2: Cực trị hàm số',
+          'Phần II: Bộ đề tinh túy',
+          '  Đề số 01',
+          '  Đề số 02'
+        ].join('\n');
+      } else {
+        ta.value = [
+          'Sách tư duy giải đề toán',
+          '  Chương 1: Ứng dụng đạo hàm',
+          '    Vấn đề 1: Tính đơn điệu hàm số',
+          '    Vấn đề 2: Cực trị hàm số',
+          '  Phần II: Bộ đề tinh túy',
+          '    Đề số 01',
+          '    Đề số 02',
+          '    Đề số 03'
+        ].join('\n');
+      }
+      updateImpPastePreview();
+      ta.focus();
+    });
+
+    document.getElementById('btn-imp-paste-to-ai')?.addEventListener('click', () => {
+      const pasteVal = document.getElementById('imp-paste-textarea')?.value || '';
+      const aiText = document.getElementById('ai-syl-text-input');
+      if (aiText && pasteVal.trim()) {
+        aiText.value = pasteVal;
+      }
+      setImportOutlineTab('ai');
+      if (aiText) aiText.focus();
+      showToast('Đã chuyển nội dung sang Tab AI tách từ ảnh / văn bản!');
+    });
+
+    document.getElementById('btn-imp-paste-import')?.addEventListener('click', applyPasteOutlineToMastery);
 
     const dropzone = document.getElementById('ai-syl-dropzone');
     const fileInp = document.getElementById('ai-syl-file-input');
@@ -3863,6 +4147,9 @@
       const syllabusOpen = !document.getElementById('modal-ai-syllabus')?.classList.contains('hidden');
       if (syllabusOpen) {
         e.preventDefault();
+        if (activeImportOutlineTab !== 'ai') {
+          setImportOutlineTab('ai');
+        }
         loadAiSyllabusImageFile(imageFile);
         return;
       }
@@ -3903,7 +4190,8 @@
     saveGeminiConfig,
     extractJsonFromText,
     openGeminiSettingsModal,
-    openAiSyllabusModal
+    openAiSyllabusModal,
+    openImportOutlineModal: openAiSyllabusModal
   };
 
   if (document.readyState === 'loading') {

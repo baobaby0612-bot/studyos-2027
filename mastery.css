@@ -3,7 +3,10 @@
 .mastery-scroll-wrap {
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
   overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1103,15 +1106,12 @@
   }
   .mastery-sub-add-btns {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr 1fr auto;
     width: 100%;
   }
   .mastery-sub-add-btns button {
     width: 100%;
     justify-content: center;
-  }
-  .mastery-sub-add-btns [data-ms-ai-syllabus] {
-    grid-column: 1 / -1;
   }
   .mastery-auto-level-controls {
     flex-direction: column;
@@ -1969,9 +1969,6 @@
 }
 
 @media (max-width: 960px) {
-  .mastery-add-form-btns #btn-mastery-batch-exams {
-    grid-column: 1 / -1;
-  }
   .mastery-exam-grid {
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 5px;
@@ -2322,5 +2319,77 @@
   }
   .mh-cat-group {
     grid-column: 1 / -1;
+  }
+}
+
+/* Phase 2 (UX Polish): Compact Child Footer, Quick + Đề & Standalone Actions */
+.mastery-sub-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+.mastery-quick-exam-btn {
+  border-color: rgba(159, 133, 247, 0.45) !important;
+  background: rgba(159, 133, 247, 0.1) !important;
+  color: var(--accent-hover) !important;
+  font-weight: 600 !important;
+  padding: 3px 9px !important;
+  font-size: 11px !important;
+  white-space: nowrap;
+}
+.mastery-quick-exam-btn:hover {
+  background: var(--accent-soft) !important;
+  border-color: var(--accent) !important;
+}
+.ms-standalone-cat-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 960px) {
+  .ms-subview-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-self: stretch;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .ms-subview-btn {
+    min-width: 0;
+    justify-content: center;
+    text-align: center;
+    padding: 6px 6px;
+    font-size: 11.5px;
+    white-space: normal;
+    line-height: 1.25;
+  }
+  .ms-standalone-cat-head {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .ms-standalone-cat-actions {
+    margin-left: auto;
+    justify-content: flex-end;
+  }
+  .mastery-sub-footer-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    width: 100%;
+  }
+  .mastery-sub-footer-actions > button {
+    width: 100%;
+    justify-content: center;
+    text-align: center;
+  }
+  .mh-group-head .mastery-topic-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 5px;
   }
 }

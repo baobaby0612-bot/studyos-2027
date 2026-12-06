@@ -2796,6 +2796,60 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   flex-shrink: 0;
 }
 
+/* Phase 2 (UX Polish): Unified 2-Tab Import Outline Modal */
+.ms-import-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  background: var(--bg-root);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.ms-import-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 8px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.ms-import-tab-btn:hover {
+  color: var(--text-main);
+}
+.ms-import-tab-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  box-shadow: inset 0 0 0 1px rgba(159, 133, 247, 0.35);
+}
+.ms-import-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.ms-import-pane.hidden {
+  display: none !important;
+}
+.imp-paste-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.imp-paste-meta-row > button {
+  flex-shrink: 0;
+}
+
 /* ===================== EXAM DETAIL POPUP (#modal-exam-detail) ===================== */
 .exam-row-clickable {
   cursor: pointer;
