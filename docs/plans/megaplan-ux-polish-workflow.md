@@ -19,7 +19,7 @@ Tài liệu tổng hợp lộ trình nâng cấp **StudyOS 2027** (`baobaby0612-
 - [x] **Phase 2**: Nút `+ Thêm đề` cạnh `📊 Biểu đồ`, Tối ưu gọn Mobile & Gộp Modal `📥 Nhập mục lục` 2 Tab ([`mastery-store.js`](../../mastery-store.js), [`mastery.js`](../../mastery.js), [`automation.js`](../../automation.js), [`app.js`](../../app.js), [`mastery.css`](../../mastery.css), [`style.css`](../../style.css), [`mobile.css`](../../mobile.css), [`index.html`](../../index.html)) → [ux-phase-2-quick-exam-compact-import.md](./ux-phase-2-quick-exam-compact-import.md)
 - [x] **Phase 3**: Kéo thả `⋮⋮` sắp xếp & đổi nhánh Chuyên đề linh hoạt PC + Mobile ([`mastery-store.js`](../../mastery-store.js), [`mastery.js`](../../mastery.js), [`mastery.css`](../../mastery.css), [`mobile.css`](../../mobile.css), [`index.html`](../../index.html)) → [ux-phase-3-drag-drop-tree.md](./ux-phase-3-drag-drop-tree.md)
 - [x] **Phase 4**: Quản lý Nguyên nhân mất điểm (`state.errorReasons`) & Nâng cấp AI đọc ghi chú bảng điểm ([`app.js`](../../app.js), [`automation.js`](../../automation.js), [`mastery.js`](../../mastery.js), [`sync.js`](../../sync.js), [`style.css`](../../style.css), [`mobile.css`](../../mobile.css), [`index.html`](../../index.html)) → [ux-phase-4-error-reasons-ai-notes.md](./ux-phase-4-error-reasons-ai-notes.md)
-- [ ] **Phase 5**: Kiểm tra tổng toàn diện 10 hạng mục QA, rà soát hồi quy & sửa triệt để lỗi phát sinh (Desktop `1280×800` + Mobile `360×800` + JSON/Firestore) → [ux-phase-5-full-qa-bugfix.md](./ux-phase-5-full-qa-bugfix.md)
+- [x] **Phase 5**: Kiểm tra tổng toàn diện 10 hạng mục QA, rà soát hồi quy & sửa triệt để lỗi phát sinh (Desktop `1280×800` + Mobile `360×800` + JSON/Firestore) → [ux-phase-5-full-qa-bugfix.md](./ux-phase-5-full-qa-bugfix.md)
 
 ---
 
