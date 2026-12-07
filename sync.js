@@ -574,6 +574,14 @@ function initMobileCalendarSync() {
 
   if (window.innerWidth <= 960) {
     setTimeout(() => {
+      const wrapper = document.querySelector('#view-calendar .calendar-wrapper');
+      const viewMode = wrapper?.dataset?.calView || 'week';
+      if (viewMode !== 'week') {
+        gridScroll.scrollLeft = 0;
+        daysHeader.scrollLeft = 0;
+        goalsRow.scrollLeft = 0;
+        return;
+      }
       const todayCol = gridScroll.querySelector('.cal-col.today-col');
       if (todayCol) {
         const targetLeft = Math.max(0, todayCol.offsetLeft - 48);

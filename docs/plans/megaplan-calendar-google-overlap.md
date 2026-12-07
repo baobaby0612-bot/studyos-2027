@@ -12,7 +12,7 @@ Tài liệu tổng hợp lộ trình nâng cấp **StudyOS 2027** (`baobaby0612-
 ## Trạng thái
 
 - [x] **Phase 1**: Engine Xếp chồng Google Calendar (`calendar-layout.js`), Gộp `TKB cố định` + `Nhiệm vụ` & Thẻ Nền Đặc Tách Lớp ([`calendar-layout.js`](../../calendar-layout.js), [`app.js`](../../app.js), [`style.css`](../../style.css), [`mobile.css`](../../mobile.css), [`index.html`](../../index.html)) → [cal-phase-1-google-overlap-engine.md](./cal-phase-1-google-overlap-engine.md)
-- [ ] **Phase 2**: Góc nhìn `Ngày / 3 ngày / Tuần` (lưu theo thiết bị) & Tương tác Trùng lịch PC Hover Peek + Mobile Tap-to-Peek + Popup Cụm trùng ([`index.html`](../../index.html), [`app.js`](../../app.js), [`style.css`](../../style.css), [`mobile.css`](../../mobile.css), [`sync.js`](../../sync.js)) → [cal-phase-2-views-and-interactions.md](./cal-phase-2-views-and-interactions.md)
+- [x] **Phase 2**: Góc nhìn `Ngày / 3 ngày / Tuần` (lưu theo thiết bị) & Tương tác Trùng lịch PC Hover Peek + Mobile Tap-to-Peek + Popup Cụm trùng ([`index.html`](../../index.html), [`app.js`](../../app.js), [`style.css`](../../style.css), [`mobile.css`](../../mobile.css), [`sync.js`](../../sync.js)) → [cal-phase-2-views-and-interactions.md](./cal-phase-2-views-and-interactions.md)
 - [ ] **Phase 3**: Kiểm tra tổng toàn diện 10 hạng mục QA, rà soát hồi quy & sửa triệt để lỗi phát sinh trên Desktop `1280×800` & Mobile `360×800` → [cal-phase-3-full-qa-bugfix.md](./cal-phase-3-full-qa-bugfix.md)
 
 ---

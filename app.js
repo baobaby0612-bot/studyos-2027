@@ -164,8 +164,31 @@ const DAY_NAMES_SHORT = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 const DAY_NAMES_FULL  = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'];
 
 // ================= STATE =================
+const CAL_VIEW_MODE_KEY = 'studyos_cal_view_mode_v1';
+
+function loadCalendarViewMode() {
+  try {
+    const v = localStorage.getItem(CAL_VIEW_MODE_KEY);
+    return (v === 'day' || v === '3day' || v === 'week') ? v : 'week';
+  } catch {
+    return 'week';
+  }
+}
+
+function saveCalendarViewMode(mode) {
+  if (mode !== 'day' && mode !== '3day' && mode !== 'week') return;
+  try {
+    localStorage.setItem(CAL_VIEW_MODE_KEY, mode);
+  } catch {}
+}
+
 let state = loadState();
-let currentWeekStart = getMonday(new Date());
+let calendarViewMode = loadCalendarViewMode();
+let calendarAnchorDate = startOfDay(new Date());
+let currentWeekStart = getMonday(calendarAnchorDate);
+let activePeekedKey = null;
+let lastCalendarLayoutByDate = {};
+let activeOverlapModalCtx = null;
 let examFilterSubject = 'all';
 let examFilterCategory = 'all';
 let analyticsSubject = 'hsg';
@@ -472,7 +495,8 @@ const StudyOSModalStack = (() => {
       'modal-auto-review': '#btn-close-auto-review',
       'modal-resources': '#btn-close-res-modal',
       'modal-quick-clip': '#btn-close-clip-modal',
-      'modal-reminder-settings': '#btn-close-reminder-settings'
+      'modal-reminder-settings': '#btn-close-reminder-settings',
+      'modal-overlap-list': '#btn-close-overlap-list'
     };
 
     if (id) {
@@ -1409,8 +1433,13 @@ function formatDateVN(iso) {
   return `${d}/${m}/${y}`;
 }
 
+function startOfDay(date) {
+  const d = (date instanceof Date && !isNaN(date.getTime())) ? date : new Date();
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
 function getMonday(date) {
-  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const d = startOfDay(date);
   const day = d.getDay();
   const diff = day === 0 ? -6 : 1 - day;
   d.setDate(d.getDate() + diff);
@@ -1418,9 +1447,55 @@ function getMonday(date) {
 }
 
 function addDays(date, n) {
-  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const d = startOfDay(date);
   d.setDate(d.getDate() + n);
   return d;
+}
+
+function setCalendarAnchor(dateObj) {
+  const d = startOfDay(dateObj);
+  calendarAnchorDate = d;
+  currentWeekStart = getMonday(d);
+  return d;
+}
+
+function getCalendarVisibleDates() {
+  if (calendarViewMode === 'day') {
+    return [startOfDay(calendarAnchorDate)];
+  }
+  if (calendarViewMode === '3day') {
+    return [
+      startOfDay(calendarAnchorDate),
+      addDays(calendarAnchorDate, 1),
+      addDays(calendarAnchorDate, 2)
+    ];
+  }
+  const weekDates = [];
+  for (let i = 0; i < 7; i++) weekDates.push(addDays(currentWeekStart, i));
+  return weekDates;
+}
+
+function resetCalendarHorizontalScroll() {
+  const daysHeader = document.getElementById('cal-days-header');
+  const goalsRow = document.getElementById('cal-goals-row');
+  const gridScroll = document.getElementById('cal-grid-scroll');
+  if (daysHeader) daysHeader.scrollLeft = 0;
+  if (goalsRow) goalsRow.scrollLeft = 0;
+  if (gridScroll) gridScroll.scrollLeft = 0;
+}
+
+function scrollMobileWeekToDate(isoDate) {
+  if (typeof window === 'undefined' || window.innerWidth > 960 || calendarViewMode !== 'week') return;
+  const daysHeader = document.getElementById('cal-days-header');
+  const goalsRow = document.getElementById('cal-goals-row');
+  const gridScroll = document.getElementById('cal-grid-scroll');
+  if (!gridScroll) return;
+  const col = gridScroll.querySelector(`.cal-col[data-col-date="${isoDate}"]`);
+  if (!col) return;
+  const targetLeft = Math.max(0, col.offsetLeft - 48);
+  gridScroll.scrollLeft = targetLeft;
+  if (daysHeader) daysHeader.scrollLeft = targetLeft;
+  if (goalsRow) goalsRow.scrollLeft = targetLeft;
 }
 
 function minToTimeStr(m) {
@@ -1676,6 +1751,7 @@ function switchTab(tabName) {
     }
     tabName = 'mastery';
   }
+  if (tabName !== 'calendar') clearCalendarPeek();
   document.querySelectorAll('.nav-item').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
   });
@@ -1690,11 +1766,15 @@ function jumpCalendarToDate(isoDate) {
   if (!isoDate) return;
   const parsed = parseDateISO(isoDate);
   if (!parsed || isNaN(parsed.getTime())) return;
-  currentWeekStart = getMonday(parsed);
+  setCalendarAnchor(parsed);
+  clearCalendarPeek();
   if (typeof window.switchTab === 'function') {
     window.switchTab('calendar');
   } else {
     switchTab('calendar');
+  }
+  if (calendarViewMode === 'week') {
+    requestAnimationFrame(() => scrollMobileWeekToDate(isoDate));
   }
 }
 
@@ -1731,20 +1811,434 @@ function notifyRemindersUpdated(source = 'calendar') {
   }
 }
 
-function renderCalendar() {
+function isTouchPeekMode() {
+  return (typeof window !== 'undefined' &&
+    ((typeof window.matchMedia === 'function' && window.matchMedia('(hover: none)').matches) ||
+      window.innerWidth <= 960));
+}
+
+function ensureCalendarPeekBar() {
+  let bar = document.getElementById('cal-peek-bar');
+  if (bar) return bar;
+  const calView = document.getElementById('view-calendar');
+  if (!calView) return null;
+
+  bar = document.createElement('div');
+  bar.id = 'cal-peek-bar';
+  bar.className = 'cal-peek-bar hidden';
+  bar.innerHTML = `
+    <div class="cal-peek-info">
+      <span class="cal-peek-dot" id="cal-peek-dot"></span>
+      <div class="cal-peek-text">
+        <div class="cal-peek-title" id="cal-peek-title"></div>
+        <div class="cal-peek-time" id="cal-peek-time"></div>
+      </div>
+    </div>
+    <div class="cal-peek-actions">
+      <button type="button" class="btn-primary btn-sm" id="btn-peek-detail">Chi tiết</button>
+      <button type="button" class="btn-ghost btn-sm hidden" id="btn-peek-toggle-status">✓ Trạng thái</button>
+      <button type="button" class="btn-ghost btn-sm hidden" id="btn-peek-overlap">⚡ Cụm trùng</button>
+      <button type="button" class="btn-icon cal-peek-close" id="btn-peek-close" title="Đóng">✕</button>
+    </div>
+  `;
+  calView.appendChild(bar);
+
+  bar.addEventListener('click', (e) => {
+    e.stopPropagation();
+  });
+
+  document.getElementById('btn-peek-close')?.addEventListener('click', () => {
+    clearCalendarPeek();
+  });
+
+  document.getElementById('btn-peek-detail')?.addEventListener('click', () => {
+    const key = activePeekedKey;
+    clearCalendarPeek();
+    if (!key) return;
+    const sep = key.indexOf('|');
+    const itemKey = sep !== -1 ? key.slice(sep + 1) : '';
+    if (itemKey.startsWith('task:')) {
+      openTaskViewModal(itemKey.slice(5));
+    } else if (itemKey.startsWith('fixed:')) {
+      openTkbModal();
+    }
+  });
+
+  document.getElementById('btn-peek-toggle-status')?.addEventListener('click', () => {
+    if (!activePeekedKey) return;
+    const sep = activePeekedKey.indexOf('|');
+    const itemKey = sep !== -1 ? activePeekedKey.slice(sep + 1) : '';
+    if (!itemKey.startsWith('task:')) return;
+    const taskId = itemKey.slice(5);
+    const t = state.tasks.find(x => x.id === taskId);
+    if (!t) {
+      clearCalendarPeek();
+      return;
+    }
+    const nextIdx = (STATUS_ORDER.indexOf(t.status) + 1) % STATUS_ORDER.length;
+    t.status = STATUS_ORDER[nextIdx];
+    saveState();
+    renderCalendar({ preservePeek: true });
+    notifyRemindersUpdated();
+  });
+
+  document.getElementById('btn-peek-overlap')?.addEventListener('click', () => {
+    const btn = document.getElementById('btn-peek-overlap');
+    const iso = btn?.dataset.iso || '';
+    const grpId = btn?.dataset.groupId || '';
+    clearCalendarPeek();
+    if (iso && grpId) {
+      openOverlapGroupModal(iso, grpId);
+    }
+  });
+
+  return bar;
+}
+
+function updateCalendarPeekBar(isoDate, itemKey) {
+  const bar = ensureCalendarPeekBar();
+  if (!bar) return false;
+  const dayData = lastCalendarLayoutByDate[isoDate];
+  if (!dayData) return false;
+
+  let title = '';
+  let timeStr = '';
+  let color = 'var(--accent)';
+  let isTask = false;
+  let statusText = '';
+
+  if (itemKey.startsWith('task:')) {
+    const id = itemKey.slice(5);
+    const entry = dayData.taskEntries.find(x => x.itemKey === itemKey) ||
+      { t: state.tasks.find(x => x.id === id) };
+    if (!entry?.t) return false;
+    const t = entry.t;
+    isTask = true;
+    title = t.title;
+    timeStr = `${minToTimeStr(t.startMin)}–${minToTimeStr(t.endMin)}`;
+    color = (SUBJECTS[t.subject] || SUBJECTS.other).color;
+    statusText = STATUS_LABELS[t.status] || t.status;
+  } else if (itemKey.startsWith('fixed:')) {
+    const entry = dayData.fixedEntries.find(x => x.itemKey === itemKey);
+    if (!entry?.f) return false;
+    const f = entry.f;
+    title = `[TKB] ${f.title}`;
+    timeStr = `${minToTimeStr(f.startMin)}–${minToTimeStr(f.endMin)}`;
+    color = (SUBJECTS[f.subject] || SUBJECTS.other).color;
+  } else {
+    return false;
+  }
+
+  const lay = dayData.items[itemKey];
+  const dotEl = document.getElementById('cal-peek-dot');
+  const titleEl = document.getElementById('cal-peek-title');
+  const timeEl = document.getElementById('cal-peek-time');
+  const statusBtn = document.getElementById('btn-peek-toggle-status');
+  const overlapBtn = document.getElementById('btn-peek-overlap');
+
+  if (dotEl) dotEl.style.background = color;
+  if (titleEl) titleEl.textContent = title;
+  if (timeEl) timeEl.textContent = isTask && statusText ? `${timeStr} · ${statusText}` : timeStr;
+
+  if (statusBtn) {
+    statusBtn.classList.toggle('hidden', !isTask);
+    if (isTask) {
+      statusBtn.textContent = `✓ ${statusText}`;
+    }
+  }
+  if (overlapBtn) {
+    const hasGroup = Boolean(lay && lay.overlapGroupId && (lay.overlapCount || 0) >= 2);
+    overlapBtn.classList.toggle('hidden', !hasGroup);
+    if (hasGroup) {
+      overlapBtn.dataset.iso = isoDate;
+      overlapBtn.dataset.groupId = lay.overlapGroupId;
+      overlapBtn.textContent = `⚡ Xem ${lay.overlapCount} lịch trùng`;
+    } else {
+      delete overlapBtn.dataset.iso;
+      delete overlapBtn.dataset.groupId;
+    }
+  }
+
+  bar.classList.remove('hidden');
+  return true;
+}
+
+function setCalendarPeek(cardEl, isoDate) {
+  if (!cardEl || !isoDate) return;
+  const itemKey = cardEl.dataset.calItemKey || '';
+  if (!itemKey) return;
+  document.querySelectorAll('#cal-columns-container .cal-event.is-peeked').forEach(el => {
+    el.classList.remove('is-peeked');
+  });
+  activePeekedKey = `${isoDate}|${itemKey}`;
+  cardEl.classList.add('is-peeked');
+  if (!updateCalendarPeekBar(isoDate, itemKey)) {
+    clearCalendarPeek();
+  }
+}
+
+function clearCalendarPeek() {
+  activePeekedKey = null;
+  document.querySelectorAll('#cal-columns-container .cal-event.is-peeked').forEach(el => {
+    el.classList.remove('is-peeked');
+  });
+  document.getElementById('cal-peek-bar')?.classList.add('hidden');
+}
+
+function ensureOverlapGroupModal() {
+  let modal = document.getElementById('modal-overlap-list');
+  if (modal) return modal;
+
+  modal = document.createElement('div');
+  modal.id = 'modal-overlap-list';
+  modal.className = 'modal-backdrop hidden';
+  modal.innerHTML = `
+    <div class="modal-box modal-overlap-box">
+      <div class="modal-header">
+        <div>
+          <h2 id="overlap-modal-title">Lịch trùng giờ</h2>
+          <div class="overlap-modal-sub" id="overlap-modal-sub"></div>
+        </div>
+        <button type="button" class="btn-icon" id="btn-close-overlap-list" data-close-modal="modal-overlap-list" title="Đóng">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="overlap-list-items" id="overlap-modal-items"></div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  document.getElementById('btn-close-overlap-list')?.addEventListener('click', () => {
+    activeOverlapModalCtx = null;
+    modal.classList.add('hidden');
+  });
+
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) {
+      activeOverlapModalCtx = null;
+      modal.classList.add('hidden');
+    }
+  });
+
+  document.getElementById('overlap-modal-items')?.addEventListener('click', (e) => {
+    const cycleBtn = e.target.closest('[data-overlap-cycle-status]');
+    if (cycleBtn) {
+      const id = cycleBtn.dataset.overlapCycleStatus;
+      const t = state.tasks.find(x => x.id === id);
+      if (t) {
+        const nextIdx = (STATUS_ORDER.indexOf(t.status) + 1) % STATUS_ORDER.length;
+        t.status = STATUS_ORDER[nextIdx];
+        saveState();
+        renderCalendar();
+        notifyRemindersUpdated();
+      }
+      return;
+    }
+
+    const detailTaskBtn = e.target.closest('[data-overlap-detail-task]');
+    if (detailTaskBtn) {
+      openTaskViewModal(detailTaskBtn.dataset.overlapDetailTask);
+      return;
+    }
+
+    if (e.target.closest('[data-overlap-detail-tkb]')) {
+      openTkbModal();
+    }
+  });
+
+  return modal;
+}
+
+function renderOverlapGroupModalContent(isoDate, groupId) {
+  const modal = ensureOverlapGroupModal();
+  const dayData = lastCalendarLayoutByDate[isoDate];
+  if (!dayData || !dayData.groups) return false;
+
+  let group = dayData.groups[groupId];
+  if (!group && activeOverlapModalCtx && Array.isArray(activeOverlapModalCtx.itemKeys)) {
+    const fallbackId = Object.keys(dayData.groups).find(gid =>
+      dayData.groups[gid].itemIds.some(k => activeOverlapModalCtx.itemKeys.includes(k))
+    );
+    if (fallbackId) {
+      group = dayData.groups[fallbackId];
+      groupId = fallbackId;
+    }
+  }
+  if (!group || !group.itemIds.length) return false;
+
+  activeOverlapModalCtx = { isoDate, groupId, itemKeys: [...group.itemIds] };
+
+  const dObj = parseDateISO(isoDate);
+  const dateLabel = dObj && !isNaN(dObj.getTime())
+    ? `${DAY_NAMES_FULL[dObj.getDay()]}, ${formatDateVN(isoDate)}`
+    : formatDateVN(isoDate);
+  const titleEl = document.getElementById('overlap-modal-title');
+  const subEl = document.getElementById('overlap-modal-sub');
+  const listEl = document.getElementById('overlap-modal-items');
+  if (titleEl) titleEl.textContent = `Cụm ${group.itemIds.length} lịch trùng giờ`;
+  if (subEl) subEl.textContent = `${dateLabel} · ${minToTimeStr(group.minStart)} – ${minToTimeStr(group.maxEnd)}`;
+
+  const R = window.StudyOSReminders;
+  const rows = [];
+  group.itemIds.forEach(itemKey => {
+    if (itemKey.startsWith('task:')) {
+      const entry = dayData.taskEntries.find(x => x.itemKey === itemKey);
+      if (!entry) return;
+      rows.push({ kind: 'task', s: entry.s, e: entry.e, t: entry.t });
+    } else if (itemKey.startsWith('fixed:')) {
+      const entry = dayData.fixedEntries.find(x => x.itemKey === itemKey);
+      if (!entry) return;
+      rows.push({ kind: 'fixed', s: entry.s, e: entry.e, f: entry.f });
+    }
+  });
+
+  rows.sort((a, b) => {
+    if (a.s !== b.s) return a.s - b.s;
+    if (a.e !== b.e) return b.e - a.e;
+    return a.kind === b.kind ? 0 : (a.kind === 'task' ? -1 : 1);
+  });
+
+  if (!rows.length) return false;
+
+  if (listEl) {
+    listEl.innerHTML = rows.map(row => {
+      if (row.kind === 'task') {
+        const t = row.t;
+        const sub = SUBJECTS[t.subject] || SUBJECTS.other;
+        const remBadge = R && typeof R.formatReminderBadgeText === 'function' ? R.formatReminderBadgeText('task', t) : '';
+        const remRead = R && typeof R.formatReminderReadable === 'function' ? R.formatReminderReadable('task', t) : '';
+        const isDone = t.status === 'done' || t.status === 'canceled';
+        return `
+          <div class="overlap-list-item sub-${escapeHtml(t.subject)} ${isDone ? 'is-done' : ''}" style="--ov-accent:${sub.color};">
+            <button type="button" class="status-dot ${escapeHtml(t.status)}" data-overlap-cycle-status="${escapeHtml(t.id)}" title="Nhấn để đổi trạng thái">${STATUS_SYMBOL[t.status] || ''}</button>
+            <div class="overlap-item-main">
+              <div class="overlap-item-title">${escapeHtml(t.title)}</div>
+              <div class="overlap-item-meta">
+                <span class="subject-badge ${escapeHtml(t.subject)}">${escapeHtml(sub.short || sub.name)}</span>
+                <span class="overlap-item-time">${minToTimeStr(t.startMin)}–${minToTimeStr(t.endMin)}</span>
+                <span class="overlap-item-status">${escapeHtml(STATUS_LABELS[t.status] || t.status)}</span>
+                ${remBadge ? `<span class="cal-rem-badge ${remBadge === '🔕' ? 'is-off' : ''}" title="${escapeHtml(remRead)}">${escapeHtml(remBadge)}</span>` : ''}
+              </div>
+            </div>
+            <button type="button" class="btn-ghost btn-sm" data-overlap-detail-task="${escapeHtml(t.id)}">Chi tiết</button>
+          </div>
+        `;
+      }
+      const f = row.f;
+      const sub = SUBJECTS[f.subject] || SUBJECTS.other;
+      const remBadge = R && typeof R.formatReminderBadgeText === 'function' ? R.formatReminderBadgeText('fixed', f) : '';
+      const remRead = R && typeof R.formatReminderReadable === 'function' ? R.formatReminderReadable('fixed', f) : '';
+      return `
+        <div class="overlap-list-item is-fixed sub-${escapeHtml(f.subject)}" style="--ov-accent:${sub.color};">
+          <span class="overlap-tkb-tag">TKB</span>
+          <div class="overlap-item-main">
+            <div class="overlap-item-title">${escapeHtml(f.title)}</div>
+            <div class="overlap-item-meta">
+              <span class="subject-badge ${escapeHtml(f.subject)}">${escapeHtml(sub.short || sub.name)}</span>
+              <span class="overlap-item-time">${minToTimeStr(f.startMin)}–${minToTimeStr(f.endMin)}</span>
+              ${remBadge ? `<span class="cal-rem-badge ${remBadge === '🔕' ? 'is-off' : ''}" title="${escapeHtml(remRead)}">${escapeHtml(remBadge)}</span>` : ''}
+            </div>
+          </div>
+          <button type="button" class="btn-ghost btn-sm" data-overlap-detail-tkb="true">Chi tiết</button>
+        </div>
+      `;
+    }).join('');
+  }
+
+  return modal;
+}
+
+function openOverlapGroupModal(isoDate, groupId) {
+  clearCalendarPeek();
+  const modal = renderOverlapGroupModalContent(isoDate, groupId);
+  if (!modal) return;
+  modal.classList.remove('hidden');
+}
+
+function refreshOverlapGroupModalIfOpen() {
+  const modal = document.getElementById('modal-overlap-list');
+  if (!modal || modal.classList.contains('hidden') || !activeOverlapModalCtx) return;
+  const ok = renderOverlapGroupModalContent(activeOverlapModalCtx.isoDate, activeOverlapModalCtx.groupId);
+  if (!ok) {
+    activeOverlapModalCtx = null;
+    modal.classList.add('hidden');
+  }
+}
+
+function setCalendarViewMode(nextMode, options = {}) {
+  if (nextMode !== 'day' && nextMode !== '3day' && nextMode !== 'week') return;
+  const prevMode = calendarViewMode;
+  if (prevMode === 'week' && (nextMode === 'day' || nextMode === '3day') && !options.keepAnchor) {
+    const today = startOfDay(new Date());
+    const weekEnd = addDays(currentWeekStart, 6);
+    if (today >= currentWeekStart && today <= weekEnd) {
+      setCalendarAnchor(today);
+    } else {
+      setCalendarAnchor(currentWeekStart);
+    }
+  }
+  calendarViewMode = nextMode;
+  saveCalendarViewMode(nextMode);
+  clearCalendarPeek();
+  resetCalendarHorizontalScroll();
+  renderCalendar();
+  if (nextMode === 'week') {
+    requestAnimationFrame(() => scrollMobileWeekToDate(formatDateISO(calendarAnchorDate)));
+  }
+}
+
+function renderCalendar(options = {}) {
   const daysHeader = document.getElementById('cal-days-header');
   const goalsRow = document.getElementById('cal-goals-row');
   const colsContainer = document.getElementById('cal-columns-container');
+  const wrapperEl = document.querySelector('#view-calendar .calendar-wrapper');
   const todayISO = formatDateISO(new Date());
   const R = window.StudyOSReminders;
+  const preservePeek = Boolean(options && options.preservePeek);
+  const peekKeyToKeep = preservePeek ? activePeekedKey : null;
+  if (!preservePeek) clearCalendarPeek();
 
-  const weekDates = [];
-  for (let i = 0; i < 7; i++) weekDates.push(addDays(currentWeekStart, i));
+  if (wrapperEl) {
+    wrapperEl.dataset.calView = calendarViewMode;
+  }
 
-  const first = weekDates[0];
-  const last = weekDates[6];
-  document.getElementById('cal-week-label').textContent =
-    `${String(first.getDate()).padStart(2, '0')}/${String(first.getMonth() + 1).padStart(2, '0')} – ${String(last.getDate()).padStart(2, '0')}/${String(last.getMonth() + 1).padStart(2, '0')}/${last.getFullYear()}`;
+  document.querySelectorAll('#cal-view-switch [data-cal-view-btn]').forEach(btn => {
+    const isAct = btn.dataset.calViewBtn === calendarViewMode;
+    btn.classList.toggle('active', isAct);
+    btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+  });
+
+  const prevBtn = document.getElementById('btn-prev-week');
+  const nextBtn = document.getElementById('btn-next-week');
+  if (prevBtn && nextBtn) {
+    if (calendarViewMode === 'day') {
+      prevBtn.title = 'Ngày trước';
+      nextBtn.title = 'Ngày sau';
+    } else if (calendarViewMode === '3day') {
+      prevBtn.title = '3 ngày trước';
+      nextBtn.title = '3 ngày sau';
+    } else {
+      prevBtn.title = 'Tuần trước';
+      nextBtn.title = 'Tuần sau';
+    }
+  }
+
+  const visibleDates = getCalendarVisibleDates();
+  const weekLabelEl = document.getElementById('cal-week-label');
+  if (weekLabelEl && visibleDates.length) {
+    if (calendarViewMode === 'day') {
+      const d = visibleDates[0];
+      weekLabelEl.textContent = `${DAY_NAMES_FULL[d.getDay()]}, ${formatDateVN(formatDateISO(d))}`;
+    } else {
+      const first = visibleDates[0];
+      const last = visibleDates[visibleDates.length - 1];
+      const firstStr = first.getFullYear() === last.getFullYear()
+        ? `${String(first.getDate()).padStart(2, '0')}/${String(first.getMonth() + 1).padStart(2, '0')}`
+        : `${String(first.getDate()).padStart(2, '0')}/${String(first.getMonth() + 1).padStart(2, '0')}/${first.getFullYear()}`;
+      const lastStr = `${String(last.getDate()).padStart(2, '0')}/${String(last.getMonth() + 1).padStart(2, '0')}/${last.getFullYear()}`;
+      weekLabelEl.textContent = `${firstStr} – ${lastStr}`;
+    }
+  }
 
   document.getElementById('toggle-fixed-tkb').checked = state.settings.showFixedTkb;
   document.getElementById('toggle-school-tkb').checked = state.settings.showSchoolTkb;
@@ -1752,17 +2246,21 @@ function renderCalendar() {
   let headHtml = '';
   let goalsHtml = '';
   let colsHtml = '';
+  lastCalendarLayoutByDate = {};
 
   const now = new Date();
   const nowMin = now.getHours() * 60 + now.getMinutes();
 
-  weekDates.forEach(d => {
+  visibleDates.forEach(d => {
     const iso = formatDateISO(d);
     const dow = d.getDay();
     const isToday = iso === todayISO;
+    const zoomAttrs = calendarViewMode !== 'day'
+      ? `data-zoom-date="${iso}" title="Nhấn để phóng to xem riêng ngày này"`
+      : '';
 
     headHtml += `
-      <div class="cal-day-head ${isToday ? 'today' : ''}">
+      <div class="cal-day-head ${isToday ? 'today' : ''}" ${zoomAttrs}>
         <div class="cal-day-name">${DAY_NAMES_SHORT[dow]}</div>
         <div class="cal-day-num">${d.getDate()}/${d.getMonth() + 1}</div>
       </div>`;
@@ -1887,13 +2385,15 @@ function renderCalendar() {
 
     const LayoutEngine = window.StudyOSCalendarLayout;
     let layoutMap = {};
+    let layoutGroups = {};
     if (LayoutEngine && typeof LayoutEngine.computeGoogleCalendarLayout === 'function') {
       const layoutRes = LayoutEngine.computeGoogleCalendarLayout(layoutItems, {
         startMinBound: START_MIN,
         endMinBound: END_MIN,
-        viewCols: weekDates.length
+        viewCols: visibleDates.length
       });
       layoutMap = (layoutRes && layoutRes.items) || {};
+      layoutGroups = (layoutRes && layoutRes.groups) || {};
     } else {
       const legacy = computeOverlapLayout(layoutItems.map(x => ({ id: x.id, startMin: x.startMin, endMin: x.endMin })));
       Object.keys(legacy).forEach(k => {
@@ -1914,21 +2414,30 @@ function renderCalendar() {
       });
     }
 
+    lastCalendarLayoutByDate[iso] = {
+      groups: layoutGroups,
+      items: layoutMap,
+      fixedEntries,
+      taskEntries
+    };
+
     const buildCardLayoutProps = (itemKey, lay) => {
       const zIndex = lay && Number.isFinite(lay.zIndex) ? lay.zIndex : 12;
+      const isPeeked = Boolean(peekKeyToKeep && peekKeyToKeep === `${iso}|${itemKey}`);
       if (lay && lay.isOverlapped) {
         const classes = [
           'is-overlapped',
           lay.isCovered ? 'is-covered' : '',
           lay.isNarrow ? 'is-narrow' : '',
-          lay.expandLeft ? 'expand-left' : ''
+          lay.expandLeft ? 'expand-left' : '',
+          isPeeked ? 'is-peeked' : ''
         ].filter(Boolean).join(' ');
-        const style = `left:${lay.leftPct}%; right:auto; width:${lay.widthPct}%; z-index:${zIndex};`;
+        const style = `left:${lay.leftPct}%; right:auto; width:${lay.widthPct}%; --ev-left:${lay.leftPct}%; z-index:${zIndex};`;
         const attrs = `data-overlap-group="${escapeHtml(lay.overlapGroupId || '')}" data-overlap-count="${lay.overlapCount || 1}" data-cal-item-key="${escapeHtml(itemKey)}" data-base-z="${zIndex}"`;
         return { classes, style, attrs };
       }
       return {
-        classes: '',
+        classes: isPeeked ? 'is-peeked' : '',
         style: `z-index:${zIndex};`,
         attrs: `data-cal-item-key="${escapeHtml(itemKey)}" data-base-z="${zIndex}"`
       };
@@ -1994,6 +2503,19 @@ function renderCalendar() {
         </div>`;
     });
 
+    Object.keys(layoutGroups).forEach(gid => {
+      const group = layoutGroups[gid];
+      if (!group) return;
+      if (group.maxSimultaneous >= 3 || group.itemIds.length >= 3) {
+        const badgeTop = Math.max(2, ((group.minStart - START_MIN) / 60) * HOUR_HEIGHT + 2);
+        eventsHtml += `
+          <button type="button" class="cal-overlap-badge"
+                  data-overlap-list="${iso}|${escapeHtml(group.id)}"
+                  style="top:${badgeTop}px;"
+                  title="Xem ${group.itemIds.length} lịch trùng giờ">⚡${group.itemIds.length}</button>`;
+      }
+    });
+
     if (isToday && nowMin >= START_MIN && nowMin <= END_MIN) {
       const nowTop = ((nowMin - START_MIN) / 60) * HOUR_HEIGHT;
       eventsHtml += `<div class="now-line" style="top:${nowTop}px;"></div>`;
@@ -2005,6 +2527,18 @@ function renderCalendar() {
   daysHeader.innerHTML = headHtml;
   goalsRow.innerHTML = goalsHtml;
   colsContainer.innerHTML = colsHtml;
+
+  if (peekKeyToKeep) {
+    const sep = peekKeyToKeep.indexOf('|');
+    const pIso = sep !== -1 ? peekKeyToKeep.slice(0, sep) : '';
+    const pKey = sep !== -1 ? peekKeyToKeep.slice(sep + 1) : '';
+    const hasCard = Boolean(document.querySelector(`#cal-columns-container .cal-col[data-col-date="${pIso}"] .cal-event.is-peeked`));
+    if (!hasCard || !updateCalendarPeekBar(pIso, pKey)) {
+      clearCalendarPeek();
+    }
+  }
+
+  refreshOverlapGroupModalIfOpen();
 }
 
 // ================= TASK DETAIL PREVIEW MODAL =================
@@ -2202,7 +2736,7 @@ function initCalendarMoveResize() {
 
   colsContainer.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
-    if (e.target.closest('[data-cycle-status]')) return;
+    if (e.target.closest('[data-cycle-status], .cal-overlap-badge')) return;
     const card = e.target.closest('.task-card[data-task-id]');
     if (!card) return;
     const task = state.tasks.find(x => x.id === card.dataset.taskId);
@@ -2230,6 +2764,7 @@ function initCalendarMoveResize() {
       if (!active) {
         if (Math.abs(dy) < THRESHOLD && Math.abs(dx) < THRESHOLD) return;
         active = true;
+        clearCalendarPeek();
         card.classList.add('dragging');
         card.style.zIndex = '';
         document.body.style.cursor = isResize ? 'ns-resize' : 'grabbing';
@@ -2317,7 +2852,13 @@ function initCalendarDragToCreate() {
 
   colsContainer.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
-    if (e.target.closest('.cal-event')) return;
+    if (e.target.closest('.cal-event, .cal-overlap-badge')) return;
+    if (activePeekedKey) {
+      clearCalendarPeek();
+      calSuppressNextClick = true;
+      setTimeout(() => { calSuppressNextClick = false; }, 0);
+      return;
+    }
     const col = e.target.closest('[data-col-date]');
     if (!col) return;
 
@@ -4333,14 +4874,47 @@ function bindEvents() {
   });
 
   // Calendar controls
-  document.getElementById('btn-prev-week').addEventListener('click', () => { currentWeekStart = addDays(currentWeekStart, -7); renderCalendar(); });
-  document.getElementById('btn-next-week').addEventListener('click', () => { currentWeekStart = addDays(currentWeekStart, 7); renderCalendar(); });
-  document.getElementById('btn-today-week').addEventListener('click', () => { currentWeekStart = getMonday(new Date()); renderCalendar(); });
+  document.getElementById('btn-prev-week').addEventListener('click', () => {
+    const step = calendarViewMode === 'day' ? 1 : (calendarViewMode === '3day' ? 3 : 7);
+    const base = calendarViewMode === 'week' ? currentWeekStart : calendarAnchorDate;
+    setCalendarAnchor(addDays(base, -step));
+    clearCalendarPeek();
+    renderCalendar();
+  });
+  document.getElementById('btn-next-week').addEventListener('click', () => {
+    const step = calendarViewMode === 'day' ? 1 : (calendarViewMode === '3day' ? 3 : 7);
+    const base = calendarViewMode === 'week' ? currentWeekStart : calendarAnchorDate;
+    setCalendarAnchor(addDays(base, step));
+    clearCalendarPeek();
+    renderCalendar();
+  });
+  document.getElementById('btn-today-week').addEventListener('click', () => {
+    const today = new Date();
+    setCalendarAnchor(today);
+    clearCalendarPeek();
+    renderCalendar();
+    if (calendarViewMode === 'week') {
+      requestAnimationFrame(() => scrollMobileWeekToDate(formatDateISO(today)));
+    }
+  });
+  document.getElementById('cal-view-switch')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-cal-view-btn]');
+    if (!btn) return;
+    setCalendarViewMode(btn.dataset.calViewBtn);
+  });
+  document.getElementById('cal-days-header')?.addEventListener('click', (e) => {
+    const head = e.target.closest('.cal-day-head[data-zoom-date]');
+    if (!head) return;
+    const d = parseDateISO(head.dataset.zoomDate);
+    if (!d || isNaN(d.getTime())) return;
+    setCalendarAnchor(d);
+    setCalendarViewMode('day', { keepAnchor: true });
+  });
   document.getElementById('toggle-fixed-tkb').addEventListener('change', (e) => { state.settings.showFixedTkb = e.target.checked; saveState(); renderCalendar(); notifyRemindersUpdated(); });
   document.getElementById('toggle-school-tkb').addEventListener('change', (e) => { state.settings.showSchoolTkb = e.target.checked; saveState(); renderCalendar(); notifyRemindersUpdated(); });
-  document.getElementById('btn-open-task-modal').addEventListener('click', () => openTaskModal());
-  document.getElementById('btn-open-tkb-modal').addEventListener('click', () => openTkbModal());
-  document.getElementById('btn-open-school-matrix').addEventListener('click', () => openSchoolMatrixModal());
+  document.getElementById('btn-open-task-modal').addEventListener('click', () => { clearCalendarPeek(); openTaskModal(); });
+  document.getElementById('btn-open-tkb-modal').addEventListener('click', () => { clearCalendarPeek(); openTkbModal(); });
+  document.getElementById('btn-open-school-matrix').addEventListener('click', () => { clearCalendarPeek(); openSchoolMatrixModal(); });
 
   // Goals interactions
   const goalsRow = document.getElementById('cal-goals-row');
@@ -4362,9 +4936,17 @@ function bindEvents() {
     saveState();
   });
 
-  // Calendar cards click
+  // Calendar cards click (Tap-to-Peek on Mobile + Overlap Cluster Modal)
   const colsContainer = document.getElementById('cal-columns-container');
   colsContainer.addEventListener('click', (e) => {
+    const overlapBadge = e.target.closest('[data-overlap-list]');
+    if (overlapBadge) {
+      e.stopPropagation();
+      const [iso, groupId] = overlapBadge.dataset.overlapList.split('|');
+      openOverlapGroupModal(iso, groupId);
+      return;
+    }
+
     const statusBtn = e.target.closest('[data-cycle-status]');
     if (statusBtn) {
       e.stopPropagation();
@@ -4373,31 +4955,54 @@ function bindEvents() {
         const nextIdx = (STATUS_ORDER.indexOf(t.status) + 1) % STATUS_ORDER.length;
         t.status = STATUS_ORDER[nextIdx];
         saveState();
-        renderCalendar();
+        const cardEl = statusBtn.closest('.cal-event');
+        const keepPeek = Boolean(cardEl && cardEl.classList.contains('is-peeked'));
+        renderCalendar({ preservePeek: keepPeek });
         notifyRemindersUpdated();
       }
       return;
     }
 
-    const taskCard = e.target.closest('[data-task-id]');
-    if (taskCard) {
+    const card = e.target.closest('.cal-event.task-card, .cal-event.fixed-tkb');
+    if (card) {
       e.stopPropagation();
-      openTaskViewModal(taskCard.dataset.taskId);
+      const colEl = card.closest('[data-col-date]');
+      const iso = colEl ? colEl.dataset.colDate : '';
+      const itemKey = card.dataset.calItemKey || '';
+      const fullKey = `${iso}|${itemKey}`;
+      const isCoveredOrNarrow = card.classList.contains('is-covered') || card.classList.contains('is-narrow');
+
+      if (isTouchPeekMode() && isCoveredOrNarrow && fullKey !== activePeekedKey) {
+        setCalendarPeek(card, iso);
+        return;
+      }
+
+      clearCalendarPeek();
+      if (card.dataset.taskId) {
+        openTaskViewModal(card.dataset.taskId);
+      } else if (card.dataset.openTkb) {
+        openTkbModal();
+      }
       return;
     }
 
     const schoolSlot = e.target.closest('[data-school-slot]');
     if (schoolSlot) {
       e.stopPropagation();
+      clearCalendarPeek();
       const [iso, dow, pid] = schoolSlot.dataset.schoolSlot.split('|');
       openSchoolSlotModal(iso, dow, pid);
       return;
     }
 
-    if (e.target.closest('[data-open-tkb]')) {
-      e.stopPropagation();
-      openTkbModal();
-    }
+    clearCalendarPeek();
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!activePeekedKey) return;
+    if (e.target.closest('#cal-peek-bar')) return;
+    if (e.target.closest('.cal-event.is-peeked')) return;
+    clearCalendarPeek();
   });
 
   // Task Preview Modal actions
