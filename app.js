@@ -2455,7 +2455,7 @@ function renderCalendar(options = {}) {
         ? `<span class="cal-rem-badge ${remBadge === '🔕' ? 'is-off' : ''}" title="${escapeHtml(remRead)}">${escapeHtml(remBadge)}</span>`
         : '';
       eventsHtml += `
-        <div class="cal-event fixed-tkb sub-${f.subject} ${lp.classes}" data-open-tkb="true" ${lp.attrs}
+        <div class="cal-event fixed-tkb sub-${escapeHtml(f.subject)} ${lp.classes}" data-open-tkb="true" ${lp.attrs}
              style="top:${top}px; height:${height}px; ${lp.style}" title="TKB cố định: ${escapeHtml(f.title)}${remRead ? '\nNhắc: ' + escapeHtml(remRead) : ''}">
           ${height >= 36
             ? `<div class="ev-title">[TKB] ${escapeHtml(f.title)}</div>
@@ -2484,11 +2484,12 @@ function renderCalendar(options = {}) {
       const remBadgeHtml = remBadge
         ? `<span class="cal-rem-badge ${remBadge === '🔕' ? 'is-off' : ''}" title="${escapeHtml(remRead)}">${escapeHtml(remBadge)}</span>`
         : '';
+      const safeId = escapeHtml(t.id);
       eventsHtml += `
-        <div class="cal-event task-card sub-${t.subject} status-${t.status} ${lp.classes}" data-task-id="${t.id}" ${lp.attrs}
+        <div class="cal-event task-card sub-${escapeHtml(t.subject)} status-${escapeHtml(t.status)} ${lp.classes}" data-task-id="${safeId}" ${lp.attrs}
              style="top:${top}px; height:${height}px; ${lp.style}" title="Nhấn để xem chi tiết · Kéo để dời · Kéo cạnh dưới để đổi giờ">
           <div class="ev-header">
-            <span class="status-dot ${t.status}" data-cycle-status="${t.id}" title="Nhấn để đổi trạng thái">${STATUS_SYMBOL[t.status] || ''}</span>
+            <span class="status-dot ${escapeHtml(t.status)}" data-cycle-status="${safeId}" title="Nhấn để đổi trạng thái">${STATUS_SYMBOL[t.status] || ''}</span>
             <span class="ev-title">${escapeHtml(t.title)}</span>
             ${height < 36 && remBadgeHtml ? remBadgeHtml : ''}
           </div>
@@ -2499,7 +2500,7 @@ function renderCalendar(options = {}) {
               ${remBadgeHtml}
               ${extraIcons ? `<span class="ev-extra-icons">${extraIcons}</span>` : ''}
             </div>` : ''}
-          <div class="ev-resize-handle" data-resize-task="${t.id}" title="Kéo để đổi thời lượng"></div>
+          <div class="ev-resize-handle" data-resize-task="${safeId}" title="Kéo để đổi thời lượng"></div>
         </div>`;
     });
 
@@ -2507,7 +2508,7 @@ function renderCalendar(options = {}) {
       const group = layoutGroups[gid];
       if (!group) return;
       if (group.maxSimultaneous >= 3 || group.itemIds.length >= 3) {
-        const badgeTop = Math.max(2, ((group.minStart - START_MIN) / 60) * HOUR_HEIGHT + 2);
+        const badgeTop = Math.max(1, ((group.minStart - START_MIN) / 60) * HOUR_HEIGHT - 9);
         eventsHtml += `
           <button type="button" class="cal-overlap-badge"
                   data-overlap-list="${iso}|${escapeHtml(group.id)}"

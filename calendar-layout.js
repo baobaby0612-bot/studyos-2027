@@ -258,6 +258,7 @@
       // Tính cascadeLevel & chia cột gối đầu (Layered Columns) cho từng sóng
       const positioned = [];
       const usableEnd = Math.max(10, 100 - rightGutterPct);
+      let waveBaseZ = 0;
 
       for (let wIdx = 0; wIdx < waves.length; wIdx++) {
         const wave = waves[wIdx];
@@ -309,7 +310,7 @@
             const expanded = step * overlapExpandFactor;
             widthPct = round2(Math.max(1, Math.min(100 - leftPct, usableEnd - leftPct, expanded)));
           }
-          const zIndex = 12 + Math.min(24, wIdx * 4 + colInWave);
+          const zIndex = 12 + Math.min(24, waveBaseZ + colInWave);
 
           positioned.push({
             id: it.id,
@@ -324,6 +325,7 @@
             colInWave
           });
         }
+        waveBaseZ += waveCols;
       }
 
       // Tính exposedWidthPct, isCovered, isNarrow, expandLeft
