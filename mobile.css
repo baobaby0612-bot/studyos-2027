@@ -278,7 +278,7 @@
   #cal-time-labels {
     position: sticky !important;
     left: 0;
-    z-index: 14;
+    z-index: 55;
     width: 48px !important;
     min-width: 48px !important;
     max-width: 48px !important;
@@ -297,6 +297,16 @@
     width: 784px !important;
     min-width: 784px !important;
     flex-shrink: 0 !important;
+  }
+
+  .cal-event {
+    padding: 3px 5px;
+  }
+  .cal-event .ev-title {
+    font-size: 11px;
+  }
+  .cal-event.is-narrow {
+    padding: 2px 4px;
   }
 
   .cal-goal-cell {

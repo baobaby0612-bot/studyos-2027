@@ -1784,33 +1784,6 @@ function renderCalendar() {
 
     let eventsHtml = '';
 
-    if (state.settings.showFixedTkb) {
-      const fixedItems = state.fixedTkb.filter(f => Number(f.dayOfWeek) === dow);
-      fixedItems.forEach(f => {
-        const top = ((Math.max(f.startMin, START_MIN) - START_MIN) / 60) * HOUR_HEIGHT;
-        const height = Math.max(22, ((Math.min(f.endMin, END_MIN) - Math.max(f.startMin, START_MIN)) / 60) * HOUR_HEIGHT);
-        const remBadge = R && typeof R.formatReminderBadgeText === 'function' ? R.formatReminderBadgeText('fixed', f) : '';
-        const remRead = R && typeof R.formatReminderReadable === 'function' ? R.formatReminderReadable('fixed', f) : '';
-        const remBadgeHtml = remBadge
-          ? `<span class="cal-rem-badge ${remBadge === '🔕' ? 'is-off' : ''}" title="${escapeHtml(remRead)}">${escapeHtml(remBadge)}</span>`
-          : '';
-        eventsHtml += `
-          <div class="cal-event fixed-tkb sub-${f.subject}" data-open-tkb="true"
-               style="top:${top}px; height:${height}px;" title="TKB cố định: ${escapeHtml(f.title)}${remRead ? '\nNhắc: ' + escapeHtml(remRead) : ''}">
-            ${height >= 36
-              ? `<div class="ev-title">[TKB] ${escapeHtml(f.title)}</div>
-                 <div class="ev-meta-row">
-                   <span class="ev-time">${minToTimeStr(f.startMin)}–${minToTimeStr(f.endMin)}</span>
-                   ${remBadgeHtml}
-                 </div>`
-              : `<div class="ev-header">
-                   <span class="ev-title">[TKB] ${escapeHtml(f.title)}</span>
-                   ${remBadgeHtml}
-                 </div>`}
-          </div>`;
-      });
-    }
-
     if (state.settings.showSchoolTkb && dow >= 1 && dow <= 5) {
       SCHOOL_PERIODS.forEach(p => {
         if (p.onlyMonday && dow !== 1) return;
@@ -1876,29 +1849,135 @@ function renderCalendar() {
       });
     }
 
+    const fixedItems = state.settings.showFixedTkb
+      ? state.fixedTkb.filter(f => Number(f.dayOfWeek) === dow)
+      : [];
     const dayTasks = state.tasks.filter(t => t.date === iso);
-    const overlapLayout = computeOverlapLayout(dayTasks);
-    dayTasks.forEach(t => {
-      const s = Math.max(t.startMin, START_MIN);
-      const e = Math.min(t.endMin, END_MIN);
+
+    const layoutItems = [];
+    const fixedEntries = [];
+    fixedItems.forEach((f, idx) => {
+      const rawS = Number(f.startMin);
+      const rawE = Number(f.endMin);
+      if (!Number.isFinite(rawS) || !Number.isFinite(rawE)) return;
+      const s = Math.max(rawS, START_MIN);
+      if (s >= END_MIN) return;
+      let e = Math.min(rawE, END_MIN);
+      if (e <= s) e = Math.min(END_MIN, s + 15);
+      if (e <= s) return;
+      const itemKey = 'fixed:' + (f.id || idx);
+      fixedEntries.push({ f, s, e, itemKey });
+      layoutItems.push({ id: itemKey, kind: 'fixed', startMin: s, endMin: e });
+    });
+
+    const taskEntries = [];
+    dayTasks.forEach((t, idx) => {
+      const rawS = Number(t.startMin);
+      const rawE = Number(t.endMin);
+      if (!Number.isFinite(rawS) || !Number.isFinite(rawE)) return;
+      const s = Math.max(rawS, START_MIN);
+      if (s >= END_MIN) return;
+      let e = Math.min(rawE, END_MIN);
+      if (e <= s) e = Math.min(END_MIN, s + 15);
+      if (e <= s) return;
+      const itemKey = 'task:' + (t.id || idx);
+      taskEntries.push({ t, s, e, itemKey });
+      layoutItems.push({ id: itemKey, kind: 'task', startMin: s, endMin: e });
+    });
+
+    const LayoutEngine = window.StudyOSCalendarLayout;
+    let layoutMap = {};
+    if (LayoutEngine && typeof LayoutEngine.computeGoogleCalendarLayout === 'function') {
+      const layoutRes = LayoutEngine.computeGoogleCalendarLayout(layoutItems, {
+        startMinBound: START_MIN,
+        endMinBound: END_MIN,
+        viewCols: weekDates.length
+      });
+      layoutMap = (layoutRes && layoutRes.items) || {};
+    } else {
+      const legacy = computeOverlapLayout(layoutItems.map(x => ({ id: x.id, startMin: x.startMin, endMin: x.endMin })));
+      Object.keys(legacy).forEach(k => {
+        const o = legacy[k];
+        const w = 100 / o.cols;
+        layoutMap[k] = {
+          leftPct: o.col * w,
+          widthPct: w,
+          exposedWidthPct: w,
+          zIndex: 12 + o.col,
+          isOverlapped: o.cols > 1,
+          isCovered: false,
+          isNarrow: o.cols >= 3,
+          expandLeft: o.col * w > 40,
+          overlapGroupId: o.cols > 1 ? 'legacy' : null,
+          overlapCount: o.cols
+        };
+      });
+    }
+
+    const buildCardLayoutProps = (itemKey, lay) => {
+      const zIndex = lay && Number.isFinite(lay.zIndex) ? lay.zIndex : 12;
+      if (lay && lay.isOverlapped) {
+        const classes = [
+          'is-overlapped',
+          lay.isCovered ? 'is-covered' : '',
+          lay.isNarrow ? 'is-narrow' : '',
+          lay.expandLeft ? 'expand-left' : ''
+        ].filter(Boolean).join(' ');
+        const style = `left:${lay.leftPct}%; right:auto; width:${lay.widthPct}%; z-index:${zIndex};`;
+        const attrs = `data-overlap-group="${escapeHtml(lay.overlapGroupId || '')}" data-overlap-count="${lay.overlapCount || 1}" data-cal-item-key="${escapeHtml(itemKey)}" data-base-z="${zIndex}"`;
+        return { classes, style, attrs };
+      }
+      return {
+        classes: '',
+        style: `z-index:${zIndex};`,
+        attrs: `data-cal-item-key="${escapeHtml(itemKey)}" data-base-z="${zIndex}"`
+      };
+    };
+
+    fixedEntries.forEach(({ f, s, e, itemKey }) => {
       const top = ((s - START_MIN) / 60) * HOUR_HEIGHT;
-      const height = Math.max(24, ((e - s) / 60) * HOUR_HEIGHT);
+      const rawHeight = ((e - s) / 60) * HOUR_HEIGHT;
+      const height = rawHeight >= 26 ? Math.max(22, rawHeight - 1) : Math.max(22, rawHeight);
+      const lay = layoutMap[itemKey];
+      const lp = buildCardLayoutProps(itemKey, lay);
+      const remBadge = R && typeof R.formatReminderBadgeText === 'function' ? R.formatReminderBadgeText('fixed', f) : '';
+      const remRead = R && typeof R.formatReminderReadable === 'function' ? R.formatReminderReadable('fixed', f) : '';
+      const remBadgeHtml = remBadge
+        ? `<span class="cal-rem-badge ${remBadge === '🔕' ? 'is-off' : ''}" title="${escapeHtml(remRead)}">${escapeHtml(remBadge)}</span>`
+        : '';
+      eventsHtml += `
+        <div class="cal-event fixed-tkb sub-${f.subject} ${lp.classes}" data-open-tkb="true" ${lp.attrs}
+             style="top:${top}px; height:${height}px; ${lp.style}" title="TKB cố định: ${escapeHtml(f.title)}${remRead ? '\nNhắc: ' + escapeHtml(remRead) : ''}">
+          ${height >= 36
+            ? `<div class="ev-title">[TKB] ${escapeHtml(f.title)}</div>
+               <div class="ev-meta-row">
+                 <span class="ev-time">${minToTimeStr(f.startMin)}–${minToTimeStr(f.endMin)}</span>
+                 ${remBadgeHtml}
+               </div>`
+            : `<div class="ev-header">
+                 <span class="ev-title">[TKB] ${escapeHtml(f.title)}</span>
+                 ${remBadgeHtml}
+               </div>`}
+        </div>`;
+    });
+
+    taskEntries.forEach(({ t, s, e, itemKey }) => {
+      const top = ((s - START_MIN) / 60) * HOUR_HEIGHT;
+      const rawHeight = ((e - s) / 60) * HOUR_HEIGHT;
+      const height = rawHeight >= 26 ? Math.max(24, rawHeight - 1) : Math.max(24, rawHeight);
       const linksCount = getTaskLinks(t).length;
       const filesCount = (t.attachments || []).length;
       const extraIcons = `${linksCount ? '🔗' : ''}${filesCount ? '📎' : ''}`;
-      const lay = overlapLayout[t.id] || { col: 0, cols: 1 };
-      const widthPct = 100 / lay.cols;
-      const horiz = lay.cols > 1
-        ? `left:calc(${lay.col * widthPct}% + 2px); right:auto; width:calc(${widthPct}% - 4px);`
-        : '';
+      const lay = layoutMap[itemKey];
+      const lp = buildCardLayoutProps(itemKey, lay);
       const remBadge = R && typeof R.formatReminderBadgeText === 'function' ? R.formatReminderBadgeText('task', t) : '';
       const remRead = R && typeof R.formatReminderReadable === 'function' ? R.formatReminderReadable('task', t) : '';
       const remBadgeHtml = remBadge
         ? `<span class="cal-rem-badge ${remBadge === '🔕' ? 'is-off' : ''}" title="${escapeHtml(remRead)}">${escapeHtml(remBadge)}</span>`
         : '';
       eventsHtml += `
-        <div class="cal-event task-card sub-${t.subject} status-${t.status}" data-task-id="${t.id}"
-             style="top:${top}px; height:${height}px; ${horiz}" title="Nhấn để xem chi tiết · Kéo để dời · Kéo cạnh dưới để đổi giờ">
+        <div class="cal-event task-card sub-${t.subject} status-${t.status} ${lp.classes}" data-task-id="${t.id}" ${lp.attrs}
+             style="top:${top}px; height:${height}px; ${lp.style}" title="Nhấn để xem chi tiết · Kéo để dời · Kéo cạnh dưới để đổi giờ">
           <div class="ev-header">
             <span class="status-dot ${t.status}" data-cycle-status="${t.id}" title="Nhấn để đổi trạng thái">${STATUS_SYMBOL[t.status] || ''}</span>
             <span class="ev-title">${escapeHtml(t.title)}</span>
@@ -2057,6 +2136,25 @@ function formatFocusMin(sec) {
 
 // ================= OVERLAP LAYOUT (chia cột việc trùng giờ) =================
 function computeOverlapLayout(tasks) {
+  const LayoutEngine = window.StudyOSCalendarLayout;
+  if (LayoutEngine && typeof LayoutEngine.computeGoogleCalendarLayout === 'function' && Array.isArray(tasks)) {
+    const res = LayoutEngine.computeGoogleCalendarLayout(
+      tasks.map(t => ({
+        id: t.id,
+        kind: t.kind || 'task',
+        startMin: t.startMin,
+        endMin: t.endMin
+      })),
+      { startMinBound: START_MIN, endMinBound: END_MIN }
+    );
+    const out = {};
+    Object.keys(res.items || {}).forEach(id => {
+      const it = res.items[id];
+      out[id] = Object.assign({}, it, { col: it.colInWave, cols: it.waveCols });
+    });
+    return out;
+  }
+
   const items = tasks
     .map(t => ({ id: t.id, s: Math.max(t.startMin, START_MIN), e: Math.min(t.endMin, END_MIN) }))
     .sort((a, b) => a.s - b.s || a.e - b.e);
@@ -2133,6 +2231,7 @@ function initCalendarMoveResize() {
         if (Math.abs(dy) < THRESHOLD && Math.abs(dx) < THRESHOLD) return;
         active = true;
         card.classList.add('dragging');
+        card.style.zIndex = '';
         document.body.style.cursor = isResize ? 'ns-resize' : 'grabbing';
         if (!isResize) { card.style.left = '4px'; card.style.right = '4px'; card.style.width = ''; }
       }
@@ -2141,7 +2240,8 @@ function initCalendarMoveResize() {
       if (isResize) {
         newEnd = Math.max(origStart + SNAP, Math.min(END_MIN, snap(origEnd + deltaMin)));
         newStart = origStart;
-        card.style.height = `${Math.max(24, ((newEnd - newStart) / 60) * HOUR_HEIGHT)}px`;
+        const rawH = ((newEnd - newStart) / 60) * HOUR_HEIGHT;
+        card.style.height = `${rawH >= 26 ? Math.max(24, rawH - 1) : Math.max(24, rawH)}px`;
       } else {
         newStart = Math.max(START_MIN, Math.min(END_MIN - duration, snap(origStart + deltaMin)));
         newEnd = newStart + duration;
