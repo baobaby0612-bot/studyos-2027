@@ -1460,4 +1460,26 @@
   .err-reasons-footer .modal-footer-right {
     justify-content: flex-end;
   }
+
+  /* Phase 3 (Tenschool Timetable): Calendar header-right compact wrap on 360px */
+  #view-calendar .header-right {
+    gap: 5px;
+    max-width: 100%;
+  }
+  #view-calendar .header-right > * {
+    max-width: 100%;
+    min-width: 0;
+  }
+  #view-calendar .header-right .switch-label {
+    padding: 2px 4px 2px 0;
+  }
+  #view-calendar .header-right .btn-sm,
+  #view-calendar .header-right #btn-open-task-modal {
+    padding: 5px 8px;
+    font-size: 11.5px;
+    flex: 0 1 auto;
+  }
+  #view-calendar .header-right #btn-open-task-modal {
+    margin-left: auto;
+  }
 }
