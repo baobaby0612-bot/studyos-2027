@@ -1,0 +1,16 @@
+name = "tenschool-api"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+REFRESH_COOLDOWN_SECONDS = "900"
+
+# Optional: persistent cache. Create with `npx wrangler kv namespace create CACHE`,
+# then uncomment and paste the id.
+# [[kv_namespaces]]
+# binding = "CACHE"
+# id = "PASTE_KV_NAMESPACE_ID_HERE"
+
+# Optional: refresh automatically once a day at 00:00 UTC (07:00 Vietnam).
+# [triggers]
+# crons = ["0 0 * * *"]

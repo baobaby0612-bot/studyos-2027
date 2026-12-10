@@ -1,0 +1,41 @@
+name: Sync TenSchool Math Timetable
+
+on:
+  schedule:
+    - cron: '0 */4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-tenschool-timetable
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Fetch and parse timetable
+        run: node scripts/fetch-tenschool-timetable.mjs --only-if-changed
+
+      - name: Commit and push if timetable changed
+        run: |
+          if git diff --quiet data/tenschool-timetable.json; then
+            echo "Timetable unchanged — skipping commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/tenschool-timetable.json
+          git commit -m "chore(timetable): sync TenSchool Math 2K9 schedule"
+          git pull --rebase origin main
+          git push origin main

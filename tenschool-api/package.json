@@ -1,0 +1,9 @@
+{
+  "name": "tenschool-api",
+  "private": true,
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "start": "node server.mjs"
+  },
+  "type": "module"
+}

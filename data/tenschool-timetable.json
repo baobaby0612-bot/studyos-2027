@@ -1,0 +1,290 @@
+{
+  "title": "Thời khóa biểu — TENS Toán 2K9",
+  "weeks": [
+    {
+      "label": "Tuần 7/12/2026-13/12/2026",
+      "range": "7/12/2026-13/12/2026",
+      "subtitle": "THỜI KHÓA BIỂU - THÁNG 12, 12 NĂM 2026 · KHÓA TENS MÔN TOÁN 2K9",
+      "days": [
+        {
+          "day": "Thứ 2",
+          "date": "2026-12-07",
+          "isRest": false,
+          "sessions": [
+            {
+              "time": "12:00",
+              "title": "TEST: Đấu trường thi HK1 | Đề số 01",
+              "type": "test",
+              "location": "Page",
+              "teacher": null
+            },
+            {
+              "time": "21:30",
+              "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 01",
+              "type": "live",
+              "location": "Live page",
+              "teacher": null
+            }
+          ]
+        },
+        {
+          "day": "Thứ 3",
+          "date": "2026-12-08",
+          "isRest": false,
+          "sessions": [
+            {
+              "time": "12:00",
+              "title": "TEST: Đấu trường thi HK1 | Đề số 02",
+              "type": "test",
+              "location": "Page",
+              "teacher": null
+            },
+            {
+              "time": "21:30",
+              "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 02",
+              "type": "live",
+              "location": "Live page",
+              "teacher": null
+            }
+          ]
+        },
+        {
+          "day": "Thứ 4",
+          "date": "2026-12-09",
+          "isRest": false,
+          "sessions": [
+            {
+              "time": "12:00",
+              "title": "TEST: Đấu trường thi HK1 | Đề số 03",
+              "type": "test",
+              "location": "Page",
+              "teacher": null
+            },
+            {
+              "time": "21:30",
+              "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 03 (Thầy Vinh)",
+              "type": "live",
+              "location": "Live page",
+              "teacher": "Thầy Vinh"
+            }
+          ]
+        },
+        {
+          "day": "Thứ 5",
+          "date": "2026-12-10",
+          "isRest": false,
+          "sessions": [
+            {
+              "time": "12:00",
+              "title": "TEST: Đấu trường thi HK1 | Đề số 04",
+              "type": "test",
+              "location": "Page",
+              "teacher": null
+            },
+            {
+              "time": "21:30",
+              "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 04 (Thầy Vinh)",
+              "type": "live",
+              "location": "Live page",
+              "teacher": "Thầy Vinh"
+            }
+          ]
+        },
+        {
+          "day": "Thứ 6",
+          "date": "2026-12-11",
+          "isRest": false,
+          "sessions": [
+            {
+              "time": "12:00",
+              "title": "TEST: Đấu trường thi HK1 | Đề số 05",
+              "type": "test",
+              "location": "Page",
+              "teacher": null
+            },
+            {
+              "time": "21:30",
+              "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 05",
+              "type": "live",
+              "location": "Live page",
+              "teacher": null
+            }
+          ]
+        },
+        {
+          "day": "Thứ 7",
+          "date": "2026-12-12",
+          "isRest": true,
+          "sessions": []
+        },
+        {
+          "day": "CN",
+          "date": "2026-12-13",
+          "isRest": true,
+          "sessions": []
+        }
+      ],
+      "summary": "Tuần 7/12/2026-13/12/2026 — Thứ 2: 12:00 TEST: Đấu trường thi HK1 | Đề số 01; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 01 | Thứ 3: 12:00 TEST: Đấu trường thi HK1 | Đề số 02; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 02 | Thứ 4: 12:00 TEST: Đấu trường thi HK1 | Đề số 03; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 03 (Thầy Vinh) | Thứ 5: 12:00 TEST: Đấu trường thi HK1 | Đề số 04; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 04 (Thầy Vinh) | Thứ 6: 12:00 TEST: Đấu trường thi HK1 | Đề số 05; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 05 | Thứ 7: nghỉ | CN: nghỉ"
+    }
+  ],
+  "currentWeek": {
+    "label": "Tuần 7/12/2026-13/12/2026",
+    "range": "7/12/2026-13/12/2026",
+    "subtitle": "THỜI KHÓA BIỂU - THÁNG 12, 12 NĂM 2026 · KHÓA TENS MÔN TOÁN 2K9",
+    "days": [
+      {
+        "day": "Thứ 2",
+        "date": "2026-12-07",
+        "isRest": false,
+        "sessions": [
+          {
+            "time": "12:00",
+            "title": "TEST: Đấu trường thi HK1 | Đề số 01",
+            "type": "test",
+            "location": "Page",
+            "teacher": null
+          },
+          {
+            "time": "21:30",
+            "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 01",
+            "type": "live",
+            "location": "Live page",
+            "teacher": null
+          }
+        ]
+      },
+      {
+        "day": "Thứ 3",
+        "date": "2026-12-08",
+        "isRest": false,
+        "sessions": [
+          {
+            "time": "12:00",
+            "title": "TEST: Đấu trường thi HK1 | Đề số 02",
+            "type": "test",
+            "location": "Page",
+            "teacher": null
+          },
+          {
+            "time": "21:30",
+            "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 02",
+            "type": "live",
+            "location": "Live page",
+            "teacher": null
+          }
+        ]
+      },
+      {
+        "day": "Thứ 4",
+        "date": "2026-12-09",
+        "isRest": false,
+        "sessions": [
+          {
+            "time": "12:00",
+            "title": "TEST: Đấu trường thi HK1 | Đề số 03",
+            "type": "test",
+            "location": "Page",
+            "teacher": null
+          },
+          {
+            "time": "21:30",
+            "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 03 (Thầy Vinh)",
+            "type": "live",
+            "location": "Live page",
+            "teacher": "Thầy Vinh"
+          }
+        ]
+      },
+      {
+        "day": "Thứ 5",
+        "date": "2026-12-10",
+        "isRest": false,
+        "sessions": [
+          {
+            "time": "12:00",
+            "title": "TEST: Đấu trường thi HK1 | Đề số 04",
+            "type": "test",
+            "location": "Page",
+            "teacher": null
+          },
+          {
+            "time": "21:30",
+            "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 04 (Thầy Vinh)",
+            "type": "live",
+            "location": "Live page",
+            "teacher": "Thầy Vinh"
+          }
+        ]
+      },
+      {
+        "day": "Thứ 6",
+        "date": "2026-12-11",
+        "isRest": false,
+        "sessions": [
+          {
+            "time": "12:00",
+            "title": "TEST: Đấu trường thi HK1 | Đề số 05",
+            "type": "test",
+            "location": "Page",
+            "teacher": null
+          },
+          {
+            "time": "21:30",
+            "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 05",
+            "type": "live",
+            "location": "Live page",
+            "teacher": null
+          }
+        ]
+      },
+      {
+        "day": "Thứ 7",
+        "date": "2026-12-12",
+        "isRest": true,
+        "sessions": []
+      },
+      {
+        "day": "CN",
+        "date": "2026-12-13",
+        "isRest": true,
+        "sessions": []
+      }
+    ],
+    "summary": "Tuần 7/12/2026-13/12/2026 — Thứ 2: 12:00 TEST: Đấu trường thi HK1 | Đề số 01; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 01 | Thứ 3: 12:00 TEST: Đấu trường thi HK1 | Đề số 02; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 02 | Thứ 4: 12:00 TEST: Đấu trường thi HK1 | Đề số 03; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 03 (Thầy Vinh) | Thứ 5: 12:00 TEST: Đấu trường thi HK1 | Đề số 04; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 04 (Thầy Vinh) | Thứ 6: 12:00 TEST: Đấu trường thi HK1 | Đề số 05; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 05 | Thứ 7: nghỉ | CN: nghỉ"
+  },
+  "sourceUrl": "https://lotrinh2k9.tenschool.vn/thoi-khoa-bieu",
+  "contentHash": "4db7b0c",
+  "todayAndNext": {
+    "today": {
+      "day": "Thứ 5",
+      "date": "2026-12-10",
+      "isRest": false,
+      "sessions": [
+        {
+          "time": "12:00",
+          "title": "TEST: Đấu trường thi HK1 | Đề số 04",
+          "type": "test",
+          "location": "Page",
+          "teacher": null
+        },
+        {
+          "time": "21:30",
+          "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 04 (Thầy Vinh)",
+          "type": "live",
+          "location": "Live page",
+          "teacher": "Thầy Vinh"
+        }
+      ]
+    },
+    "next": {
+      "date": "2026-12-10",
+      "day": "Thứ 5",
+      "time": "21:30",
+      "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 04 (Thầy Vinh)",
+      "type": "live",
+      "location": "Live page",
+      "teacher": "Thầy Vinh"
+    }
+  },
+  "lastChecked": "2026-12-10T13:05:18.997Z"
+}
