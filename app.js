@@ -207,6 +207,39 @@ let trendChartInstances = [];
 let chartReasons = null;
 let chartLevels = null;
 
+function normalizeTenschoolSettings(raw) {
+  const def = {
+    apiBaseUrl: '',
+    defaultSubject: 'toan',
+    durations: { test: 90, live: 120, session: 90 }
+  };
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const d = r.durations && typeof r.durations === 'object' ? r.durations : {};
+  const clampDur = (v, fb) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(15, Math.min(360, Math.round(n))) : fb;
+  };
+  let apiBaseUrl = '';
+  const trimmed = String(r.apiBaseUrl || '').trim().replace(/\/+$/, '');
+  if (trimmed) {
+    try {
+      const u = new URL(trimmed);
+      if (u.protocol === 'http:' || u.protocol === 'https:') {
+        apiBaseUrl = `${u.origin}${u.pathname.replace(/\/+$/, '')}`;
+      }
+    } catch {}
+  }
+  return {
+    apiBaseUrl,
+    defaultSubject: r.defaultSubject === 'hsg' ? 'hsg' : 'toan',
+    durations: {
+      test: clampDur(d.test, def.durations.test),
+      live: clampDur(d.live, def.durations.live),
+      session: clampDur(d.session, def.durations.session)
+    }
+  };
+}
+
 function defaultState() {
   return {
     settings: {
@@ -224,7 +257,8 @@ function defaultState() {
         schoolDefaultEnabled: false,
         notifyTasks: true,
         notifyFixedTkb: true
-      }
+      },
+      tenschoolConfig: normalizeTenschoolSettings(null)
     },
     fixedTkb: [],
     schoolSchedule: getDefault12A2Schedule(),
@@ -263,7 +297,8 @@ function loadState() {
         reminders: {
           ...def.settings.reminders,
           ...(parsed.settings?.reminders || {})
-        }
+        },
+        tenschoolConfig: normalizeTenschoolSettings(parsed.settings?.tenschoolConfig)
       },
       schoolSchedule: parsed.schoolSchedule || {},
       schoolDayTasks: parsed.schoolDayTasks || {},
@@ -5880,6 +5915,7 @@ function bindEvents() {
                 ...def.settings.reminders,
                 ...(imported.settings?.reminders || {})
               },
+              tenschoolConfig: normalizeTenschoolSettings(imported.settings?.tenschoolConfig),
               migrated12A2: true
             },
             schoolSchedule: imported.schoolSchedule || getDefault12A2Schedule(),
