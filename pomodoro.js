@@ -546,6 +546,7 @@
     if (!p.dailyLogs[iso]) p.dailyLogs[iso] = { seconds: 0, sessions: 0 };
     p.dailyLogs[iso].seconds += secToAdd;
 
+    let creditedMastery = null;
     if (pomoRuntime.appMode === 'exam') {
       const ref = pomoRuntime.examMasteryRef;
       if (ref && ref.nodeId && window.StudyOSMastery) {
@@ -555,6 +556,7 @@
           secToAdd,
           { skipSave: true, source: 'timer' }
         );
+        creditedMastery = { subjectId: ref.subjectId, nodeId: ref.nodeId };
       }
     } else if (p.activeFocus) {
       if (p.activeFocus.source === 'mastery') {
@@ -565,6 +567,7 @@
             secToAdd,
             { skipSave: true, source: 'timer' }
           );
+          creditedMastery = { subjectId: p.activeFocus.subjectId, nodeId: p.activeFocus.nodeId };
         }
       } else {
         const t = p.tasks.find(x => x.id === p.activeFocus.taskId);
@@ -581,6 +584,9 @@
           }
         }
       }
+    }
+    if (creditedMastery && window.StudyOSHsgSetsSync && typeof window.StudyOSHsgSetsSync.recordFocusTimeChange === 'function') {
+      window.StudyOSHsgSetsSync.recordFocusTimeChange(creditedMastery.subjectId, creditedMastery.nodeId);
     }
     saveState();
     checkTodayChallengeCompletion();
@@ -829,6 +835,7 @@
 
     const linkPill = document.getElementById('pomo-exam-link-pill');
     const linkText = document.getElementById('pomo-exam-link-text');
+    const openLink = document.getElementById('pomo-exam-open-link');
     if (linkPill && linkText) {
       const ref = isExam ? pomoRuntime.examMasteryRef : null;
       if (ref && ref.nodeId) {
@@ -837,9 +844,29 @@
         const label = ref.setName ? `📘 Bộ đề: ${ref.setName} › ${nodeTitle}` : `📘 Đề: ${nodeTitle}`;
         linkText.textContent = label;
         linkText.title = label;
+        if (openLink) {
+          const hsgRef = f?.node?.hsgSyncRef || ref.hsgSyncRef || null;
+          const safeUrlFn = typeof normalizeUrl === 'function' ? normalizeUrl : (u => u);
+          if (hsgRef && hsgRef.setId && hsgRef.examId && window.StudyOSHsgSetsSync?.buildExamDeepLink) {
+            openLink.href = safeUrlFn(window.StudyOSHsgSetsSync.buildExamDeepLink(hsgRef.setId, hsgRef.examId, { tab: 'exam' }));
+            openLink.textContent = '📄 Mở đề (HSG) ↗';
+            openLink.classList.remove('hidden');
+          } else if (f?.node?.link) {
+            openLink.href = safeUrlFn(f.node.link);
+            openLink.textContent = '🔗 Mở đề ↗';
+            openLink.classList.remove('hidden');
+          } else {
+            openLink.removeAttribute('href');
+            openLink.classList.add('hidden');
+          }
+        }
         linkPill.classList.remove('hidden');
       } else {
         linkText.textContent = '';
+        if (openLink) {
+          openLink.removeAttribute('href');
+          openLink.classList.add('hidden');
+        }
         linkPill.classList.add('hidden');
       }
     }
@@ -1155,7 +1182,9 @@
       categoryId,
       examSubject: ctx.examSubject,
       displayName: ctx.displayName || ctx.node.name || '',
-      setName: ctx.setNode ? ctx.setNode.name : ''
+      setName: ctx.setNode ? ctx.setNode.name : '',
+      hsgSyncRef: ctx.node?.hsgSyncRef ? { ...ctx.node.hsgSyncRef } : null,
+      scoringTemplate: ctx.setNode?.scoringTemplate ? JSON.parse(JSON.stringify(ctx.setNode.scoringTemplate)) : null
     };
 
     if (matchingPreset && targetMins === matchingPreset.minutes) {
@@ -2567,6 +2596,7 @@
             <div class="pomo-exam-meta-bar hidden" id="pomo-exam-meta-bar">
               <div class="pomo-exam-link-pill hidden" id="pomo-exam-link-pill">
                 <span class="pomo-exam-link-text" id="pomo-exam-link-text"></span>
+                <a class="pomo-exam-open-link hidden" id="pomo-exam-open-link" target="_blank" rel="noopener noreferrer" title="Mở đề thi trong tab mới">📄 Mở đề (HSG) ↗</a>
                 <button type="button" class="pomo-exam-link-clear" id="btn-pomo-clear-exam-ref" title="Gỡ liên kết bộ đề">✕</button>
               </div>
               <input type="text" id="pomo-exam-name" class="pomo-exam-name-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Nhập tên đề đang làm (tùy chọn)..." />

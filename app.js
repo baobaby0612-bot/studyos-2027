@@ -2592,6 +2592,17 @@ function openTaskViewModal(taskId) {
   const R = window.StudyOSReminders;
   const remReadable = R && typeof R.formatReminderReadable === 'function' ? R.formatReminderReadable('task', t) : '';
 
+  const examRef = t.masteryExamRef && t.masteryExamRef.nodeId ? t.masteryExamRef : null;
+  let examHsgUrl = '';
+  if (examRef) {
+    const foundExamNode = window.StudyOSMastery?.findNode?.(examRef.nodeId, examRef.subjectId);
+    const hsgRef = foundExamNode?.node?.hsgSyncRef
+      || (examRef.hsgSetId && examRef.hsgExamId ? { setId: examRef.hsgSetId, examId: examRef.hsgExamId } : null);
+    if (hsgRef && hsgRef.setId && hsgRef.examId && window.StudyOSHsgSetsSync?.buildExamDeepLink) {
+      examHsgUrl = normalizeUrl(window.StudyOSHsgSetsSync.buildExamDeepLink(hsgRef.setId, hsgRef.examId, { tab: 'exam' }));
+    }
+  }
+
   const content = document.getElementById('task-view-content');
   content.innerHTML = `
     <div class="tv-head-row">
@@ -2614,9 +2625,18 @@ function openTaskViewModal(taskId) {
 
     <div class="tv-row">
       <div class="tv-icon">⏱</div>
-      <div class="tv-body" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        <button type="button" class="btn-primary btn-sm" id="btn-focus-cal-task">▶ Focus việc này</button>
-        <span style="font-size:12px;color:var(--text-muted);">Đã học: ${formatFocusMin(t.focusedSeconds)} / ${t.endMin - t.startMin}'</span>
+      <div class="tv-body">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <button type="button" class="btn-primary btn-sm" id="btn-focus-cal-task">▶ Focus việc này</button>
+          <span style="font-size:12px;color:var(--text-muted);">Đã học: ${formatFocusMin(t.focusedSeconds)} / ${t.endMin - t.startMin}'</span>
+        </div>
+        ${examRef ? `
+          <div class="tv-exam-actions-row">
+            <button type="button" class="btn-ghost btn-sm" id="btn-tv-exam-timer">⏱ Thi thật</button>
+            ${examHsgUrl ? `<a class="btn-ghost btn-sm hsg-deeplink-btn" href="${escapeHtml(examHsgUrl)}" target="_blank" rel="noopener noreferrer">📄 Mở đề (HSG) ↗</a>` : ''}
+            <button type="button" class="btn-ghost btn-sm" id="btn-tv-exam-detail">🔍 Chi tiết / Chấm điểm</button>
+          </div>
+        ` : ''}
       </div>
     </div>
 
@@ -2698,6 +2718,20 @@ function openTaskViewModal(taskId) {
     document.getElementById('modal-task-view').classList.add('hidden');
     if (window.startFocusForCalendarTask) window.startFocusForCalendarTask(taskId);
   });
+  if (examRef) {
+    document.getElementById('btn-tv-exam-timer')?.addEventListener('click', () => {
+      document.getElementById('modal-task-view').classList.add('hidden');
+      if (typeof window.startExamTimerForMasteryNode === 'function') {
+        window.startExamTimerForMasteryNode(examRef.subjectId, examRef.nodeId);
+      }
+    });
+    document.getElementById('btn-tv-exam-detail')?.addEventListener('click', () => {
+      document.getElementById('modal-task-view').classList.add('hidden');
+      if (typeof window.openExamDetailForMasteryNode === 'function') {
+        window.openExamDetailForMasteryNode(examRef.subjectId, examRef.nodeId);
+      }
+    });
+  }
 }
 
 function formatFocusMin(sec) {
@@ -2839,6 +2873,9 @@ function initCalendarMoveResize() {
       task.startMin = newStart;
       task.endMin = newEnd;
       saveState();
+      if (task.masteryExamRef && window.StudyOSHsgSetsSync?.recordScheduleChange) {
+        window.StudyOSHsgSetsSync.recordScheduleChange();
+      }
       renderCalendar();
       notifyRemindersUpdated();
     }
@@ -3015,10 +3052,15 @@ function addFilesToDraft(fileList) {
   });
 }
 
+let activeTaskMasteryExamRef = null;
+
 function openTaskModal(task = null, presetDate = null, presetStartMin = null, presetEndMin = null, presetExtra = null) {
   const modal = document.getElementById('modal-task');
   document.getElementById('modal-task-title').textContent = task ? 'Chỉnh sửa nhiệm vụ' : 'Thêm nhiệm vụ học tập';
   document.getElementById('btn-delete-task').classList.toggle('hidden', !task);
+  activeTaskMasteryExamRef = task?.masteryExamRef
+    ? { ...task.masteryExamRef }
+    : (presetExtra?.masteryExamRef ? { ...presetExtra.masteryExamRef } : null);
 
   document.getElementById('task-id').value = task ? task.id : '';
   document.getElementById('task-title').value = task ? task.title : (presetExtra?.title || '');
@@ -4011,6 +4053,7 @@ function openExamDetailModal(examOrId, opts = {}) {
     footerEl.innerHTML = `
       <button type="button" class="btn-danger btn-sm" id="btn-ed-delete-node">🗑 Xóa đề</button>
       <div class="ed-footer-actions">
+        <button type="button" class="btn-ghost btn-sm" id="btn-ed-schedule-node">📅 Xếp lịch</button>
         <button type="button" class="btn-ghost btn-sm" id="btn-ed-edit-node">✎ Sửa mục</button>
         <button type="button" class="btn-ghost btn-sm" id="btn-ed-focus-node">▶ Focus</button>
         <button type="button" class="btn-ghost btn-sm mastery-exam-timer-btn" id="btn-ed-timer-node">⏱ Thi thật</button>
@@ -4240,6 +4283,7 @@ function openExamDetailModal(examOrId, opts = {}) {
   footerEl.innerHTML = `
     <button type="button" class="btn-danger btn-sm" id="btn-ed-delete">🗑 Xóa đề</button>
     <div class="ed-footer-actions">
+      ${ref?.nodeId ? `<button type="button" class="btn-ghost btn-sm" id="btn-ed-schedule-node">📅 Xếp lịch</button>` : ''}
       ${ref?.nodeId ? `<button type="button" class="btn-ghost btn-sm" id="btn-ed-goto-mastery">📘 Về Bộ đề</button>` : ''}
       <button type="button" class="btn-ghost btn-sm" id="btn-ed-focus">▶ Focus chữa đề</button>
       <button type="button" class="btn-ghost btn-sm mastery-exam-timer-btn" id="btn-ed-retake">⏱ Thi lại</button>
@@ -4264,6 +4308,16 @@ function bindExamDetailModalEvents() {
 
     const ctx = activeExamDetailContext;
     if (!ctx) return;
+
+    if (e.target.closest('#btn-ed-schedule-node')) {
+      const subId = ctx.subjectId || ctx.masteryRef?.subjectId || '';
+      const nodeId = ctx.nodeId || ctx.masteryRef?.nodeId || '';
+      closeExamDetailModal();
+      if (subId && nodeId && typeof window.scheduleMasteryExamOnCalendar === 'function') {
+        window.scheduleMasteryExamOnCalendar(subId, nodeId);
+      }
+      return;
+    }
 
     if (e.target.closest('#btn-ed-jump-mastery') || e.target.closest('#btn-ed-goto-mastery')) {
       const subId = ctx.subjectId || ctx.masteryRef?.subjectId || '';
@@ -5237,8 +5291,12 @@ function bindEvents() {
       danger: true
     });
     if (!ok) return;
+    const hadExamRef = Boolean(t.masteryExamRef);
     state.tasks = state.tasks.filter(x => x.id !== t.id);
     saveState();
+    if (hadExamRef && window.StudyOSHsgSetsSync?.recordScheduleChange) {
+      window.StudyOSHsgSetsSync.recordScheduleChange();
+    }
     document.getElementById('modal-task-view').classList.add('hidden');
     renderCalendar();
     notifyRemindersUpdated();
@@ -5252,6 +5310,9 @@ function bindEvents() {
     if (e.target.id === 'tv-inline-status') {
       t.status = e.target.value;
       saveState();
+      if (t.masteryExamRef && window.StudyOSHsgSetsSync?.recordScheduleChange) {
+        window.StudyOSHsgSetsSync.recordScheduleChange();
+      }
       renderCalendar();
       notifyRemindersUpdated();
       return;
@@ -5425,6 +5486,12 @@ function bindEvents() {
       lessonLinks: draftTaskLinks,
       attachments: draftTaskAttachments
     };
+    const keptMasteryExamRef = existingTask?.masteryExamRef
+      ? { ...existingTask.masteryExamRef }
+      : (activeTaskMasteryExamRef ? { ...activeTaskMasteryExamRef } : null);
+    if (keptMasteryExamRef) {
+      payload.masteryExamRef = keptMasteryExamRef;
+    }
     if (existingTask?.focusedSeconds) {
       payload.focusedSeconds = existingTask.focusedSeconds;
     }
@@ -5437,7 +5504,11 @@ function bindEvents() {
     } else {
       state.tasks.push(payload);
     }
+    activeTaskMasteryExamRef = null;
     saveState();
+    if (keptMasteryExamRef && window.StudyOSHsgSetsSync?.recordScheduleChange) {
+      window.StudyOSHsgSetsSync.recordScheduleChange();
+    }
     document.getElementById('modal-task').classList.add('hidden');
     renderCalendar();
     notifyRemindersUpdated();
@@ -5454,8 +5525,13 @@ function bindEvents() {
       danger: true
     });
     if (!ok) return;
+    const deletedHadExamRef = Boolean(state.tasks.find(x => x.id === id)?.masteryExamRef);
+    activeTaskMasteryExamRef = null;
     state.tasks = state.tasks.filter(x => x.id !== id);
     saveState();
+    if (deletedHadExamRef && window.StudyOSHsgSetsSync?.recordScheduleChange) {
+      window.StudyOSHsgSetsSync.recordScheduleChange();
+    }
     document.getElementById('modal-task').classList.add('hidden');
     renderCalendar();
     notifyRemindersUpdated();

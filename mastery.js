@@ -505,6 +505,111 @@
     return intervals;
   }
 
+  function getUpcomingScheduledTaskForExamNode(nodeId) {
+    if (!nodeId || !Array.isArray(state?.tasks)) return null;
+    const todayISO = formatDateISO(new Date());
+    let best = null;
+    state.tasks.forEach(t => {
+      if (!t || t.status === 'done' || t.status === 'canceled') return;
+      if (!t.masteryExamRef || t.masteryExamRef.nodeId !== nodeId) return;
+      if (!t.date || t.date < todayISO) return;
+      if (!best || t.date < best.date || (t.date === best.date && t.startMin < best.startMin)) {
+        best = t;
+      }
+    });
+    return best;
+  }
+
+  function findFirstFreeExamSlot(durationMin) {
+    const dur = Math.max(30, Math.min(360, Number(durationMin) || 120));
+    const bufferMin = 15;
+    const now = new Date();
+    const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const minTodayStart = Math.ceil((nowMin + 15) / 15) * 15;
+
+    for (let d = 0; d < 14; d++) {
+      const dateObj = addDays(todayMidnight, d);
+      const isoDate = formatDateISO(dateObj);
+      const dow = dateObj.getDay();
+      const windows = [];
+      if (dow === 0 || dow === 6) {
+        windows.push([480, 690]);  // 08:00 - 11:30
+        windows.push([840, 1050]); // 14:00 - 17:30
+      }
+      windows.push([1140, 1380]); // 19:00 - 23:00
+
+      const dayBusy = getSafeBusyIntervalsForDate(isoDate);
+      const bufferedBusy = mergeIntervals(
+        dayBusy.map(b => ({
+          start: Math.max(0, b.startMin - bufferMin),
+          end: Math.min(1440, b.endMin + bufferMin)
+        }))
+      );
+
+      for (let w = 0; w < windows.length; w++) {
+        const [wStart, wEnd] = windows[w];
+        const effStart = d === 0 ? Math.max(wStart, minTodayStart) : wStart;
+        if (wEnd - effStart < dur) continue;
+        let cursor = effStart;
+        for (let bi = 0; bi <= bufferedBusy.length; bi++) {
+          const bStart = bi < bufferedBusy.length ? bufferedBusy[bi].start : wEnd;
+          const bEnd = bi < bufferedBusy.length ? bufferedBusy[bi].end : wEnd;
+          if (bEnd <= cursor) continue;
+          const gapEnd = Math.min(bStart, wEnd);
+          if (gapEnd - cursor >= dur) {
+            return { date: isoDate, startMin: cursor, endMin: cursor + dur };
+          }
+          if (bEnd > cursor) cursor = bEnd;
+          if (cursor >= wEnd) break;
+        }
+      }
+    }
+    const tomorrow = formatDateISO(addDays(todayMidnight, 1));
+    return { date: tomorrow, startMin: 19 * 60 + 30, endMin: Math.min(1440, 19 * 60 + 30 + dur) };
+  }
+
+  window.scheduleMasteryExamOnCalendar = function (subjectId, nodeId) {
+    const M = window.StudyOSMastery;
+    const ctx = M && typeof M.resolveExamContext === 'function'
+      ? M.resolveExamContext(subjectId, nodeId)
+      : null;
+    if (!ctx || !ctx.node) return false;
+    if (typeof openTaskModal !== 'function') return false;
+
+    const slot = findFirstFreeExamSlot(ctx.duration || 120);
+    const setNode = ctx.setNode;
+    const node = ctx.node;
+    const title = setNode ? `Làm đề: ${setNode.name} — ${node.name}` : `Làm đề: ${node.name}`;
+    const hsgRef = node.hsgSyncRef;
+    const lessonLinks = [];
+    if (hsgRef && hsgRef.setId && hsgRef.examId && window.StudyOSHsgSetsSync?.buildExamDeepLink) {
+      lessonLinks.push({
+        id: uid(),
+        title: 'Mở đề trên Kho HSG',
+        url: window.StudyOSHsgSetsSync.buildExamDeepLink(hsgRef.setId, hsgRef.examId, { tab: 'exam' })
+      });
+    } else if (node.link) {
+      lessonLinks.push({ id: uid(), title: 'Mở đề / tài liệu', url: node.link });
+    }
+
+    openTaskModal(null, slot.date, slot.startMin, slot.endMin, {
+      title,
+      subject: ctx.examSubject || 'hsg',
+      notes: node.note || '',
+      lessonLinks,
+      masteryExamRef: {
+        subjectId: ctx.subject.id,
+        nodeId: node.id,
+        setNodeId: setNode ? setNode.id : '',
+        hsgSetId: hsgRef?.setId || '',
+        hsgExamId: hsgRef?.examId || '',
+        mode: 'exam'
+      }
+    });
+    return true;
+  };
+
   function collectWeakReviewQueue(scope) {
     ensureMasteryState();
     const { nodeStats } = computeMasteryMistakeStats();
@@ -524,16 +629,27 @@
         ? window.StudyOSMastery.getAllLeaves(sub)
         : [];
 
-      leaves.forEach(({ node, depth, pathNames }) => {
-        if (node.nodeKind === 'exam' || node.nodeKind === 'exam_set') return;
+      leaves.forEach(({ node, depth, path, pathNames }) => {
+        if (node.nodeKind === 'exam_set') return;
         if (Number(node.level) !== 1) return;
+        const isExam = node.nodeKind === 'exam';
         const normName = normalizeTopicToken(node.name);
         const recentlyScheduled = normName.length >= 3 && upcomingTitles.some(tt => tt.includes(normName));
         const stat = nodeStats.get(node.id);
         const breadcrumb = pathNames.length > 1 ? pathNames.slice(0, -1).join(' › ') : '';
+        let examLink = node.link || '';
+        let setNodeId = '';
+        if (isExam) {
+          const parentSet = Array.isArray(path) ? [...path].reverse().find(p => p && p.id !== node.id && p.nodeKind === 'exam_set') : null;
+          setNodeId = parentSet ? parentSet.id : '';
+          if (!examLink && node.hsgSyncRef?.setId && node.hsgSyncRef?.examId && window.StudyOSHsgSetsSync?.buildExamDeepLink) {
+            examLink = window.StudyOSHsgSetsSync.buildExamDeepLink(node.hsgSyncRef.setId, node.hsgSyncRef.examId, { tab: 'exam' });
+          }
+        }
         queue.push({
           id: node.id,
-          type: depth === 1 ? 'topic' : 'subtopic',
+          type: isExam ? 'exam' : (depth === 1 ? 'topic' : 'subtopic'),
+          isExam,
           subjectId: taskSubjectId,
           masterySubId: sub.id,
           subjectName: sub.name,
@@ -541,15 +657,24 @@
           topicName: breadcrumb,
           name: node.name,
           note: node.note || '',
-          link: node.link || '',
+          link: examLink,
           errCount: stat ? stat.count : 0,
-          recentlyScheduled
+          recentlyScheduled,
+          masteryExamRef: isExam ? {
+            subjectId: sub.id,
+            nodeId: node.id,
+            setNodeId,
+            hsgSetId: node.hsgSyncRef?.setId || '',
+            hsgExamId: node.hsgSyncRef?.examId || '',
+            mode: 'review'
+          } : null
         });
       });
     });
 
     queue.sort((a, b) => {
       if (b.errCount !== a.errCount) return b.errCount - a.errCount;
+      if (Boolean(b.isExam) !== Boolean(a.isExam)) return b.isExam ? -1 : 1;
       if (a.recentlyScheduled !== b.recentlyScheduled) return a.recentlyScheduled ? 1 : -1;
       return 0;
     });
@@ -636,10 +761,12 @@
             const slotEnd = cursor + duration;
             plan.push({
               selected: true,
+              type: item.type,
+              isExam: Boolean(item.isExam),
               date: isoDate,
               startMin: slotStart,
               endMin: slotEnd,
-              title: `[Ôn tập] ${item.name}`,
+              title: item.isExam ? `[Chữa đề] ${item.name}` : `[Ôn tập] ${item.name}`,
               itemName: item.name,
               subjectId: item.subjectId,
               subjectName: item.subjectName,
@@ -648,7 +775,8 @@
               note: item.note,
               link: item.link,
               errCount: item.errCount,
-              recentlyScheduled: item.recentlyScheduled
+              recentlyScheduled: item.recentlyScheduled,
+              masteryExamRef: item.masteryExamRef || null
             });
             dayBusy.push({ startMin: slotStart, endMin: slotEnd });
             cursor = slotEnd + bufferMin;
@@ -1217,6 +1345,116 @@
       document.body.appendChild(wrap.firstElementChild);
     }
 
+    if (!document.getElementById('modal-schedule-exam-set')) {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = `
+        <div class="modal-backdrop hidden" id="modal-schedule-exam-set">
+          <div class="modal-box modal-lg">
+            <div class="modal-header">
+              <h2 id="sched-set-modal-title">📅 Rải lịch bộ đề tự động</h2>
+              <button type="button" class="btn-icon" id="btn-close-schedule-set">✕</button>
+            </div>
+            <div class="modal-body auto-review-body">
+              <div class="auto-review-summary" id="sched-set-summary"></div>
+
+              <div class="auto-review-config sched-set-config">
+                <div class="sched-set-filter-row">
+                  <div class="form-group">
+                    <label for="sched-set-pick-mode">Chọn đề cần xếp</label>
+                    <select id="sched-set-pick-mode">
+                      <option value="todo" selected>Tất cả đề chưa làm</option>
+                      <option value="next_n">N đề tiếp theo</option>
+                      <option value="range">Khoảng đề (từ số – đến số)</option>
+                    </select>
+                  </div>
+                  <div class="form-group hidden" id="sched-set-nextn-wrap">
+                    <label for="sched-set-nextn">Số đề (N)</label>
+                    <input type="number" id="sched-set-nextn" min="1" max="100" value="5" />
+                  </div>
+                  <div class="form-group hidden" id="sched-set-range-wrap">
+                    <label>Khoảng từ – đến</label>
+                    <div class="sched-set-range-pair">
+                      <input type="number" id="sched-set-range-from" min="1" max="200" value="1" />
+                      <span>–</span>
+                      <input type="number" id="sched-set-range-to" min="1" max="200" value="5" />
+                    </div>
+                  </div>
+                  <div class="form-group">
+                    <label for="sched-set-start-date">Ngày bắt đầu</label>
+                    <input type="date" id="sched-set-start-date" />
+                  </div>
+                </div>
+
+                <div class="auto-review-config-grid">
+                  <div class="form-group">
+                    <label for="sched-set-duration">Thời lượng / đề (phút)</label>
+                    <input type="number" id="sched-set-duration" min="30" max="360" value="120" />
+                  </div>
+                  <div class="form-group">
+                    <label for="sched-set-max-per-day">Tối đa / ngày</label>
+                    <select id="sched-set-max-per-day">
+                      <option value="1" selected>1 đề / ngày</option>
+                      <option value="2">2 đề / ngày</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label for="sched-set-reminder">Nhắc lịch PWA</label>
+                    <select id="sched-set-reminder">
+                      <option value="inherit" selected>Mặc định (15p)</option>
+                      <option value="30">Trước 30 phút</option>
+                      <option value="60">Trước 60 phút</option>
+                      <option value="off">Tắt nhắc</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="sched-set-dow-row">
+                  <span class="sched-set-sub-lbl">Các thứ xếp lịch:</span>
+                  <div class="sched-set-dow-pills" id="sched-set-dow-pills">
+                    <label class="auto-rev-win-check"><input type="checkbox" value="1" /><span>T2</span></label>
+                    <label class="auto-rev-win-check"><input type="checkbox" value="2" /><span>T3</span></label>
+                    <label class="auto-rev-win-check"><input type="checkbox" value="3" /><span>T4</span></label>
+                    <label class="auto-rev-win-check"><input type="checkbox" value="4" /><span>T5</span></label>
+                    <label class="auto-rev-win-check"><input type="checkbox" value="5" /><span>T6</span></label>
+                    <label class="auto-rev-win-check"><input type="checkbox" value="6" checked /><span>T7</span></label>
+                    <label class="auto-rev-win-check"><input type="checkbox" value="0" checked /><span>CN</span></label>
+                  </div>
+                </div>
+
+                <div class="auto-review-windows">
+                  <label class="auto-rev-win-check">
+                    <input type="checkbox" id="sched-set-win-evening" checked />
+                    <span>Tối (19:00–23:00)</span>
+                  </label>
+                  <label class="auto-rev-win-check">
+                    <input type="checkbox" id="sched-set-win-weekend" checked />
+                    <span>Cuối tuần (08:00–11:30 &amp; 14:00–17:30)</span>
+                  </label>
+                  <label class="auto-rev-win-check">
+                    <input type="checkbox" id="sched-set-win-morning" />
+                    <span>Sáng sớm (05:00–06:30)</span>
+                  </label>
+                  <label class="auto-rev-win-check">
+                    <input type="checkbox" id="sched-set-win-afternoon" />
+                    <span>Chiều (14:00–17:30)</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="sched-set-quick-list" id="sched-set-quick-list"></div>
+              <div class="auto-review-preview-list" id="sched-set-preview-list"></div>
+              <div class="auto-review-overflow-note hidden" id="sched-set-overflow-note"></div>
+
+              <div class="modal-footer auto-review-footer">
+                <button type="button" class="btn-ghost" id="btn-cancel-schedule-set">Hủy</button>
+                <button type="button" class="btn-primary" id="btn-sched-set-apply">✓ Đẩy 0 đề vào Lịch tuần</button>
+              </div>
+            </div>
+          </div>
+        </div>`;
+      document.body.appendChild(wrap.firstElementChild);
+    }
+
     const topicsInp = document.getElementById('exam-topics');
     if (topicsInp && !document.getElementById('exam-mastery-chips')) {
       const chipWrap = document.createElement('div');
@@ -1378,6 +1616,23 @@
 
       const t = item.task;
       const remBadgeHtml = renderTodayRemBadge('task', t);
+      let todayExamActionsHtml = '';
+      if (t.masteryExamRef && t.masteryExamRef.nodeId && !t.done && t.status !== 'done') {
+        const foundEx = window.StudyOSMastery?.findNode?.(t.masteryExamRef.nodeId, t.masteryExamRef.subjectId);
+        const hsgRef = foundEx?.node?.hsgSyncRef
+          || (t.masteryExamRef.hsgSetId && t.masteryExamRef.hsgExamId
+            ? { setId: t.masteryExamRef.hsgSetId, examId: t.masteryExamRef.hsgExamId }
+            : null);
+        const hsgUrl = (hsgRef && hsgRef.setId && hsgRef.examId && window.StudyOSHsgSetsSync?.buildExamDeepLink)
+          ? normalizeUrl(window.StudyOSHsgSetsSync.buildExamDeepLink(hsgRef.setId, hsgRef.examId, { tab: 'exam' }))
+          : '';
+        todayExamActionsHtml = `
+          <div class="today-tl-exam-actions">
+            <button type="button" class="today-tl-act-btn is-timer" data-today-exam-timer="${t.id}" title="Bấm giờ Thi thật đề này">⏱ Thi</button>
+            ${hsgUrl ? `<a class="today-tl-act-btn is-hsg" href="${escapeHtml(hsgUrl)}" target="_blank" rel="noopener noreferrer" data-today-stop="1" title="Mở đề trên Kho HSG">📄 Đề ↗</a>` : ''}
+          </div>
+        `;
+      }
       return `
         <div class="today-tl-item status-${t.status} ${isNow ? 'is-now' : ''} ${isPast ? 'is-past' : ''}"
              style="--tl-accent:${item.accent};" data-today-task="${t.id}">
@@ -1390,7 +1645,10 @@
               </div>
               <div class="today-tl-badges">${remBadgeHtml}${stateBadge}</div>
             </div>
-            <div class="today-tl-sub">${escapeHtml(item.subLabel)} · ${STATUS_LABELS[t.status] || t.status}</div>
+            <div class="today-tl-sub-row">
+              <div class="today-tl-sub">${escapeHtml(item.subLabel)} · ${STATUS_LABELS[t.status] || t.status}</div>
+              ${todayExamActionsHtml}
+            </div>
           </div>
         </div>`;
     }).join('') : (totalHiddenTkb > 0
@@ -1955,26 +2213,85 @@
     return null;
   }
 
+  function getTodayHsgExamSetsSummary() {
+    const M = window.StudyOSMastery;
+    const hsgSub = Array.isArray(state?.mastery) ? state.mastery.find(s => s.id === 'hsg') : null;
+    if (!hsgSub || !M || typeof M.walkSubject !== 'function') return null;
+
+    let totalExams = 0;
+    let doneExams = 0;
+    let ratioSum = 0;
+    let gradedCount = 0;
+    let firstTodo = null;
+
+    M.walkSubject(hsgSub, (node, depth, parent) => {
+      if (!node) return;
+      const inHsgSet = Boolean(
+        (parent && (parent.hsgSyncRef?.setId || parent.syncToHsg)) ||
+        node.hsgSyncRef?.setId
+      );
+      if (node.nodeKind === 'exam' && inHsgSet) {
+        totalExams++;
+        const linked = M.getLinkedExam(node);
+        if (linked && !linked.pending && linked.totalScore !== null && linked.totalScore !== undefined) {
+          doneExams++;
+          const maxSc = Number(linked.maxScore) || Number(node.examMaxScore) || 20;
+          if (maxSc > 0) {
+            ratioSum += (Number(linked.totalScore) / maxSc) * 100;
+            gradedCount++;
+          }
+        } else if (node.status === 'done') {
+          doneExams++;
+        } else if (!firstTodo && node.status !== 'done') {
+          firstTodo = {
+            subjectId: hsgSub.id,
+            nodeId: node.id,
+            setNodeId: parent && parent.nodeKind === 'exam_set' ? parent.id : ''
+          };
+        }
+      }
+    });
+
+    if (totalExams === 0) return null;
+    return {
+      totalExams,
+      doneExams,
+      avgPct: gradedCount > 0 ? Math.round(ratioSum / gradedCount) : null,
+      firstTodo
+    };
+  }
+
   function renderTodayHsgCard() {
     const hsg = getHsgTopicSummary();
-    if (!hsg || !hsg.totalProblems) return '';
-    const done = Number(hsg.totalDone) || 0;
-    const review = Number(hsg.totalReview) || 0;
-    const total = Number(hsg.totalProblems) || 0;
+    const setsSum = getTodayHsgExamSetsSummary();
+    if ((!hsg || !hsg.totalProblems) && !setsSum) return '';
+
+    const done = Number(hsg?.totalDone) || 0;
+    const review = Number(hsg?.totalReview) || 0;
+    const total = Number(hsg?.totalProblems) || 0;
     const pct = total ? Math.round((done / total) * 100) : 0;
+
     return `
       <div class="today-hsg-card">
         <div class="today-hsg-head">
           <span class="today-hsg-title">📐 Ngân hàng đề HSG Toán TP.HCM</span>
           <a class="today-hsg-link" href="${HSG_BANK_URL}" target="_blank" rel="noopener noreferrer">Mở Ngân hàng đề ↗</a>
         </div>
-        <div class="today-hsg-stats">
-          <span>Đã thành thạo: <strong>${done}/${total}</strong> bài${review > 0 ? ` · <strong style="color:#fdd663;">${review}</strong> cần xem lại` : ''}</span>
-          <span class="today-hsg-pct">${pct}%</span>
-        </div>
-        <div class="mastery-progress-track">
-          <div class="mastery-progress-fill" style="width:${pct}%;background:var(--sub-hsg, #f28b82);"></div>
-        </div>
+        ${total > 0 ? `
+          <div class="today-hsg-stats">
+            <span>Đã thành thạo: <strong>${done}/${total}</strong> bài${review > 0 ? ` · <strong style="color:#fdd663;">${review}</strong> cần xem lại` : ''}</span>
+            <span class="today-hsg-pct">${pct}%</span>
+          </div>
+          <div class="mastery-progress-track">
+            <div class="mastery-progress-fill" style="width:${pct}%;background:var(--sub-hsg, #f28b82);"></div>
+          </div>
+        ` : ''}
+        ${setsSum ? `
+          <div class="today-hsg-sets-row">
+            <span class="today-hsg-sets-info">📚 Kho Bộ Đề: <strong>${setsSum.doneExams}/${setsSum.totalExams} đề</strong> xong · ĐTB <strong>${setsSum.avgPct !== null ? `${setsSum.avgPct}%` : '—'}</strong></span>
+            ${setsSum.firstTodo ? `<button type="button" class="today-hsg-next-btn" id="btn-today-hsg-next-exam" data-sub-id="${escapeHtml(setsSum.firstTodo.subjectId)}" data-node-id="${escapeHtml(setsSum.firstTodo.nodeId)}" data-set-id="${escapeHtml(setsSum.firstTodo.setNodeId)}">Làm đề kế tiếp →</button>` : ''}
+          </div>
+        ` : ''}
       </div>
     `;
   }
@@ -2290,6 +2607,10 @@
     const focusBadge = m.totalSeconds > 0
       ? `<span class="mastery-focus-time-badge">⏱ ${escapeHtml(formatFocusTime(m.totalSeconds))}</span>`
       : '';
+    const schedTask = getUpcomingScheduledTaskForExamNode(examNode.id);
+    const schedBadge = schedTask
+      ? `<span class="mastery-exam-sched-pill" title="Lịch đã xếp trên Lịch tuần">📅 ${formatDateVN(schedTask.date).slice(0, 5)} ${minToTimeStr(schedTask.startMin)}</span>`
+      : '';
     const noteText = examNode.note || linkedExam?.mistakes || '';
     const safeLink = examNode.link ? normalizeUrl(examNode.link) : '';
     const hsgLinksHtml = buildHsgExamQuickLinksHtml(examNode.hsgSyncRef, false);
@@ -2299,6 +2620,7 @@
         <div class="mastery-grid-sel-head is-detail-clickable" data-mn-exam-detail="${examNode.id}" title="Nhấn để xem chi tiết đề & lỗi sai">
           <div class="mastery-grid-sel-title-wrap">
             <strong>${escapeHtml(examNode.name)}</strong>
+            ${schedBadge}
             ${focusBadge}
             ${safeLink ? `<a class="mastery-sub-link" href="${escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer" title="Mở đề / tài liệu" data-stop-prop="1">↗</a>` : ''}
           </div>
@@ -2309,6 +2631,7 @@
         <div class="mastery-grid-sel-actions">
           ${hsgLinksHtml}
           <button type="button" class="btn-ghost btn-sm" data-mn-exam-detail="${examNode.id}">🔍 Chi tiết</button>
+          <button type="button" class="btn-ghost btn-sm" data-mn-exam-schedule="${examNode.id}">📅 Xếp lịch</button>
           <button type="button" class="btn-ghost btn-sm mastery-exam-timer-btn" data-mn-exam-timer="${examNode.id}">⏱ Thi thật</button>
           <button type="button" class="btn-primary btn-sm mastery-exam-grade-btn" data-mn-exam-grade="${examNode.id}">${linkedExam && !linkedExam.pending ? '✎ Sửa điểm' : '✎ Nhập điểm'}</button>
           <button type="button" class="btn-ghost btn-sm" data-mn-focus="${examNode.id}">▶ Focus chữa đề</button>
@@ -2358,6 +2681,10 @@
     const focusBadge = m.totalSeconds > 0
       ? `<span class="mastery-focus-time-badge" title="Tổng thời gian Focus / chữa đề">⏱ ${escapeHtml(formatFocusTime(m.totalSeconds))}</span>`
       : '';
+    const schedTask = getUpcomingScheduledTaskForExamNode(node.id);
+    const schedBadge = schedTask
+      ? `<span class="mastery-exam-sched-pill" title="Lịch đã xếp trên Lịch tuần">📅 ${formatDateVN(schedTask.date).slice(0, 5)} ${minToTimeStr(schedTask.startMin)}</span>`
+      : '';
     const safeLink = node.link ? normalizeUrl(node.link) : '';
     const linkHtml = safeLink
       ? `<a class="mastery-sub-link" href="${escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer" title="Mở đề / tài liệu" data-stop-prop="1">↗</a>`
@@ -2373,6 +2700,7 @@
     const actionsHtml = `
       <div class="exam-action-group">
         ${hsgQuickLinksHtml}
+        <button type="button" class="btn-ghost btn-sm" data-mn-exam-schedule="${node.id}" title="Xếp lịch làm đề lên Lịch tuần">📅 Lịch</button>
         <button type="button" class="btn-ghost btn-sm mastery-exam-timer-btn" data-mn-exam-timer="${node.id}" title="Bấm giờ Thi thật cho đề này">⏱ Thi</button>
         <button type="button" class="btn-ghost btn-sm accent-outline mastery-exam-grade-btn" data-mn-exam-grade="${node.id}">${gradeLabel}</button>
         <button type="button" class="mastery-focus-btn" data-mn-focus="${node.id}" title="Bắt đầu Focus chữa đề bên Pomodoro">▶ Focus</button>
@@ -2391,6 +2719,7 @@
             <span class="${depth === 1 ? 'mastery-topic-name' : 'mastery-sub-name'}">${escapeHtml(node.name)}</span>
             ${resultMetaHtml}
             ${prioHtml}
+            ${schedBadge}
             ${focusBadge}
             ${linkHtml}
           </div>
@@ -2597,6 +2926,7 @@
               </div>
             ` : '<div></div>'}
             <div class="mastery-set-toolbar-actions">
+              <button type="button" class="btn-ghost btn-sm" data-mn-schedule-set="${node.id}" title="Rải lịch nhiều đề trong bộ đề vào khe giờ trống">📅 Rải lịch</button>
               <button type="button" class="btn-ghost btn-sm" data-mn-add-batch="${node.id}">+ Sinh thêm đề</button>
               <button type="button" class="btn-primary btn-sm" data-mn-quick-add-exam="${node.id}" title="Thêm kết quả đề thi trực tiếp vào bộ đề này">+ Thêm đề</button>
               ${showAnalyticsBtn ? `<button type="button" class="btn-ghost btn-sm" data-mn-open-analytics="${node.id}">📊 Biểu đồ</button>` : ''}
@@ -3639,6 +3969,9 @@
         const conflictHtml = conflicts.length
           ? `<span class="auto-rev-conflict-badge" title="${escapeHtml(conflicts.map(c => `${c.label} (${minToTimeStr(c.startMin)}–${minToTimeStr(c.endMin)})`).join(', '))}">⚠ Trùng: ${escapeHtml(conflicts[0].label)}</span>`
           : '';
+        const examBadge = (slot.type === 'exam' || slot.isExam)
+          ? `<span class="auto-rev-exam-badge">🔧 Chữa đề</span>`
+          : '';
         const errBadge = slot.errCount > 0
           ? `<span class="mastery-err-badge">⚠ Sai ${slot.errCount} đề</span>`
           : '';
@@ -3657,6 +3990,7 @@
               <input type="text" class="auto-rev-title" data-ar-idx="${idx}" value="${escapeHtml(slot.title)}" />
             </div>
             <div class="auto-review-row-meta">
+              ${examBadge}
               <span class="auto-rev-sub-pill">
                 <span class="cat-dot" style="background:${slot.subjectColor};display:inline-block;"></span>
                 ${escapeHtml(slot.subjectName)}
@@ -3728,18 +4062,19 @@
     }
 
     let earliestDate = null;
+    let pushedExamRef = false;
     selected.forEach(s => {
       if (!earliestDate || s.date < earliestDate) earliestDate = s.date;
       const safeLink = s.link ? normalizeUrl(s.link) : '';
       const lessonLinks = safeLink
-        ? [{ id: uid(), title: `Bài giảng: ${s.itemName}`, url: safeLink }]
+        ? [{ id: uid(), title: s.isExam ? `Mở đề: ${s.itemName}` : `Bài giảng: ${s.itemName}`, url: safeLink }]
         : [];
       const noteParts = [];
       if (s.topicName) noteParts.push(`Chuyên đề: ${s.topicName}`);
       if (s.errCount > 0) noteParts.push(`Từng sai trong ${s.errCount} đề thi`);
       if (s.note) noteParts.push(s.note);
 
-      state.tasks.push({
+      const newTask = {
         id: uid(),
         title: (s.title || `[Ôn tập] ${s.itemName}`).trim(),
         date: s.date,
@@ -3750,10 +4085,18 @@
         notes: noteParts.join('\n'),
         lessonLinks,
         attachments: []
-      });
+      };
+      if (s.masteryExamRef && s.masteryExamRef.nodeId) {
+        newTask.masteryExamRef = { ...s.masteryExamRef };
+        pushedExamRef = true;
+      }
+      state.tasks.push(newTask);
     });
 
     saveState();
+    if (pushedExamRef && window.StudyOSHsgSetsSync?.recordScheduleChange) {
+      window.StudyOSHsgSetsSync.recordScheduleChange();
+    }
     window.dispatchEvent(new CustomEvent('studyos:reminders-updated', { detail: { source: 'auto-review' } }));
     document.getElementById('modal-auto-review')?.classList.add('hidden');
     window.switchTab('calendar');
@@ -3763,6 +4106,396 @@
       renderCalendar();
     }
     showToast(`Đã đẩy ${selected.length} buổi ôn dạng yếu vào Lịch tuần!`);
+  }
+
+  // ================= MODAL RẢI LỊCH BỘ ĐỀ TỰ ĐỘNG =================
+  let schedSetContext = null; // { subjectId, setNodeId, setNode, examItems: [...] }
+  let schedSetPickedIds = new Set();
+  let schedSetPlan = [];
+  let schedSetUnscheduled = [];
+
+  function getScheduleSetConfigFromUI() {
+    const pickMode = document.getElementById('sched-set-pick-mode')?.value || 'todo';
+    const nextN = Math.max(1, Math.min(100, parseInt(document.getElementById('sched-set-nextn')?.value, 10) || 5));
+    const rangeFrom = Math.max(1, parseInt(document.getElementById('sched-set-range-from')?.value, 10) || 1);
+    const rangeTo = Math.max(rangeFrom, parseInt(document.getElementById('sched-set-range-to')?.value, 10) || 5);
+    const startDate = document.getElementById('sched-set-start-date')?.value || formatDateISO(new Date());
+    const duration = Math.max(30, Math.min(360, parseInt(document.getElementById('sched-set-duration')?.value, 10) || 120));
+    const maxPerDay = Math.max(1, Math.min(2, parseInt(document.getElementById('sched-set-max-per-day')?.value, 10) || 1));
+    const reminderMode = document.getElementById('sched-set-reminder')?.value || 'inherit';
+
+    const allowedDays = new Set();
+    document.querySelectorAll('#sched-set-dow-pills input[type="checkbox"]:checked').forEach(cb => {
+      allowedDays.add(Number(cb.value));
+    });
+
+    return {
+      pickMode,
+      nextN,
+      rangeFrom,
+      rangeTo,
+      startDate,
+      duration,
+      maxPerDay,
+      reminderMode,
+      allowedDays,
+      winEvening: document.getElementById('sched-set-win-evening')?.checked !== false,
+      winWeekend: document.getElementById('sched-set-win-weekend')?.checked !== false,
+      winMorning: Boolean(document.getElementById('sched-set-win-morning')?.checked),
+      winAfternoon: Boolean(document.getElementById('sched-set-win-afternoon')?.checked),
+      bufferMin: 15
+    };
+  }
+
+  function applyScheduleSetPickFilter() {
+    if (!schedSetContext) return;
+    const cfg = getScheduleSetConfigFromUI();
+    document.getElementById('sched-set-nextn-wrap')?.classList.toggle('hidden', cfg.pickMode !== 'next_n');
+    document.getElementById('sched-set-range-wrap')?.classList.toggle('hidden', cfg.pickMode !== 'range');
+
+    const items = schedSetContext.examItems;
+    const nextPicked = new Set();
+    if (cfg.pickMode === 'todo') {
+      items.forEach(it => { if (!it.isDone) nextPicked.add(it.node.id); });
+    } else if (cfg.pickMode === 'next_n') {
+      let count = 0;
+      items.forEach(it => {
+        if (!it.isDone && count < cfg.nextN) {
+          nextPicked.add(it.node.id);
+          count++;
+        }
+      });
+    } else if (cfg.pickMode === 'range') {
+      items.forEach(it => {
+        if (it.order >= cfg.rangeFrom && it.order <= cfg.rangeTo) {
+          nextPicked.add(it.node.id);
+        }
+      });
+    }
+    schedSetPickedIds = nextPicked;
+    renderScheduleSetQuickList();
+    recalcScheduleExamSetPlan();
+  }
+
+  function renderScheduleSetQuickList() {
+    const wrap = document.getElementById('sched-set-quick-list');
+    if (!wrap || !schedSetContext) return;
+    const items = schedSetContext.examItems;
+    if (!items.length) {
+      wrap.innerHTML = `<div class="empty-state" style="padding:12px;">Bộ đề chưa có đề thi nào.</div>`;
+      return;
+    }
+    wrap.innerHTML = `
+      <div class="sched-set-quick-head">
+        <span>Chọn nhanh đề (${schedSetPickedIds.size}/${items.length}):</span>
+        <div class="sched-set-quick-btns">
+          <button type="button" class="btn-ghost btn-sm" id="btn-sched-pick-all">Chọn tất cả</button>
+          <button type="button" class="btn-ghost btn-sm" id="btn-sched-pick-none">Bỏ chọn</button>
+        </div>
+      </div>
+      <div class="sched-set-chips-grid">
+        ${items.map(it => {
+          const checked = schedSetPickedIds.has(it.node.id);
+          return `
+            <label class="sched-set-chip ${checked ? 'is-checked' : ''} ${it.isDone ? 'is-done' : ''}" title="${escapeHtml(it.node.name)}">
+              <input type="checkbox" data-sched-pick-id="${it.node.id}" ${checked ? 'checked' : ''} />
+              <span>${escapeHtml(it.shortLabel)}${it.isDone ? ' ✓' : ''}</span>
+            </label>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  function findFreeSlotsForExamSet(selectedItems, cfg) {
+    const plan = [];
+    if (!selectedItems.length || !cfg.allowedDays.size) {
+      return { plan, unscheduled: selectedItems };
+    }
+
+    const now = new Date();
+    const todayISO = formatDateISO(now);
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const minTodayStart = Math.ceil((nowMin + 15) / 15) * 15;
+    const startObj = parseDateISO(cfg.startDate >= todayISO ? cfg.startDate : todayISO) || new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const duration = cfg.duration;
+    const bufferMin = cfg.bufferMin;
+
+    let idx = 0;
+    for (let d = 0; d < 90 && idx < selectedItems.length; d++) {
+      const dateObj = addDays(startObj, d);
+      const isoDate = formatDateISO(dateObj);
+      const dow = dateObj.getDay();
+      if (!cfg.allowedDays.has(dow)) continue;
+
+      const windows = [];
+      if (cfg.winMorning) windows.push([300, 390]); // 05:00 - 06:30
+      if (cfg.winWeekend && (dow === 0 || dow === 6)) {
+        windows.push([480, 690]);  // 08:00 - 11:30
+        windows.push([840, 1050]); // 14:00 - 17:30
+      } else if (cfg.winAfternoon) {
+        windows.push([840, 1050]); // 14:00 - 17:30
+      }
+      if (cfg.winEvening) windows.push([1140, 1380]); // 19:00 - 23:00
+      if (!windows.length) continue;
+
+      const rawBusy = getSafeBusyIntervalsForDate(isoDate);
+      const dayBusy = rawBusy.map(b => ({ startMin: b.startMin, endMin: b.endMin }));
+      let assignedToday = 0;
+
+      for (let w = 0; w < windows.length && assignedToday < cfg.maxPerDay && idx < selectedItems.length; w++) {
+        const [wStart, wEnd] = windows[w];
+        const effStart = isoDate === todayISO ? Math.max(wStart, minTodayStart) : wStart;
+        if (wEnd - effStart < duration) continue;
+
+        const bufferedBusy = mergeIntervals(
+          dayBusy.map(b => ({
+            start: Math.max(0, b.startMin - bufferMin),
+            end: Math.min(1440, b.endMin + bufferMin)
+          }))
+        );
+
+        let cursor = effStart;
+        for (let bi = 0; bi <= bufferedBusy.length && assignedToday < cfg.maxPerDay && idx < selectedItems.length; bi++) {
+          const bStart = bi < bufferedBusy.length ? bufferedBusy[bi].start : wEnd;
+          const bEnd = bi < bufferedBusy.length ? bufferedBusy[bi].end : wEnd;
+          if (bEnd <= cursor) continue;
+          const gapEnd = Math.min(bStart, wEnd);
+
+          while (gapEnd - cursor >= duration && assignedToday < cfg.maxPerDay && idx < selectedItems.length) {
+            const item = selectedItems[idx];
+            const slotStart = cursor;
+            const slotEnd = cursor + duration;
+            plan.push({
+              selected: true,
+              date: isoDate,
+              startMin: slotStart,
+              endMin: slotEnd,
+              title: `Làm đề: ${schedSetContext.setNode.name} — ${item.node.name}`,
+              itemName: item.node.name,
+              subjectId: item.examSubject || 'hsg',
+              note: item.node.note || '',
+              link: item.link,
+              masteryExamRef: item.masteryExamRef
+            });
+            dayBusy.push({ startMin: slotStart, endMin: slotEnd });
+            cursor = slotEnd + bufferMin;
+            assignedToday++;
+            idx++;
+          }
+          if (bEnd > cursor) cursor = bEnd;
+          if (cursor >= wEnd) break;
+        }
+      }
+    }
+
+    return { plan, unscheduled: selectedItems.slice(idx) };
+  }
+
+  function checkScheduleSetRowConflicts(rowIdx) {
+    const slot = schedSetPlan[rowIdx];
+    if (!slot || !slot.date || !Number.isFinite(slot.startMin) || !Number.isFinite(slot.endMin)) return [];
+    const conflicts = [];
+    const busy = getSafeBusyIntervalsForDate(slot.date);
+    busy.forEach(b => {
+      if (slot.startMin < b.endMin && slot.endMin > b.startMin) {
+        conflicts.push(b);
+      }
+    });
+    schedSetPlan.forEach((other, oIdx) => {
+      if (oIdx === rowIdx || !other.selected || other.date !== slot.date) return;
+      if (slot.startMin < other.endMin && slot.endMin > other.startMin) {
+        conflicts.push({ label: other.itemName, startMin: other.startMin, endMin: other.endMin });
+      }
+    });
+    return conflicts;
+  }
+
+  function updateScheduleSetApplyButton() {
+    const btn = document.getElementById('btn-sched-set-apply');
+    if (!btn) return;
+    const cnt = schedSetPlan.filter(s => s.selected).length;
+    btn.textContent = `✓ Đẩy ${cnt} đề vào Lịch tuần`;
+    btn.disabled = cnt === 0;
+  }
+
+  function renderScheduleSetPreviewList() {
+    const sumEl = document.getElementById('sched-set-summary');
+    const listEl = document.getElementById('sched-set-preview-list');
+    const overflowEl = document.getElementById('sched-set-overflow-note');
+    if (!sumEl || !listEl || !overflowEl) return;
+
+    const pickedCount = schedSetPickedIds.size;
+    if (pickedCount === 0) {
+      sumEl.innerHTML = `Hãy tick chọn ít nhất 1 đề ở danh sách phía trên để rải lịch.`;
+      listEl.innerHTML = `<div class="empty-state" style="padding:18px 12px;">Chưa có đề nào được chọn.</div>`;
+      overflowEl.classList.add('hidden');
+      updateScheduleSetApplyButton();
+      return;
+    }
+
+    sumEl.innerHTML = `Đã chọn <strong>${pickedCount}</strong> đề · Xếp được <strong>${schedSetPlan.length}</strong> khe giờ trống an toàn (tránh TKB 12A2, lịch cố định, TENS &amp; việc đã có).`;
+
+    if (!schedSetPlan.length) {
+      listEl.innerHTML = `<div class="empty-state" style="padding:18px 12px;">Chưa tìm thấy khe giờ trống phù hợp với các thứ &amp; khung giờ đã chọn.</div>`;
+    } else {
+      listEl.innerHTML = schedSetPlan.map((slot, idx) => {
+        const conflicts = checkScheduleSetRowConflicts(idx);
+        const conflictHtml = conflicts.length
+          ? `<span class="auto-rev-conflict-badge" title="${escapeHtml(conflicts.map(c => `${c.label} (${minToTimeStr(c.startMin)}–${minToTimeStr(c.endMin)})`).join(', '))}">⚠ Trùng: ${escapeHtml(conflicts[0].label)}</span>`
+          : '';
+        const dowLabel = (() => {
+          const d = parseDateISO(slot.date);
+          return d && !isNaN(d.getTime()) ? DAY_NAMES_FULL[d.getDay()] : '';
+        })();
+        return `
+          <div class="auto-review-row ${slot.selected ? '' : 'is-unchecked'} ${conflicts.length ? 'has-conflict' : ''}" data-ss-idx="${idx}">
+            <div class="auto-review-row-top">
+              <input type="checkbox" class="sched-set-check" data-ss-idx="${idx}" ${slot.selected ? 'checked' : ''} />
+              <input type="text" class="sched-set-title auto-rev-title" data-ss-idx="${idx}" value="${escapeHtml(slot.title)}" />
+            </div>
+            <div class="auto-review-row-meta">
+              ${slot.link ? `<span class="auto-rev-link-badge">📄 Có link đề HSG</span>` : ''}
+              ${conflictHtml}
+            </div>
+            <div class="auto-review-row-controls">
+              <div class="auto-rev-date-wrap">
+                <span class="auto-rev-dow">${escapeHtml(dowLabel)}</span>
+                <input type="date" class="sched-set-date auto-rev-date" data-ss-idx="${idx}" value="${escapeHtml(slot.date)}" />
+              </div>
+              <div class="auto-rev-time-pair">
+                <input type="text" class="sched-set-start auto-rev-start" data-ss-idx="${idx}" value="${minToTimeStr(slot.startMin)}" placeholder="19:00" />
+                <span>–</span>
+                <input type="text" class="sched-set-end auto-rev-end" data-ss-idx="${idx}" value="${minToTimeStr(slot.endMin)}" placeholder="21:00" />
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    if (schedSetUnscheduled.length > 0) {
+      overflowEl.textContent = `Còn ${schedSetUnscheduled.length} đề chưa đủ khe trống trong 90 ngày tới — hãy bật thêm thứ trong tuần hoặc khung giờ.`;
+      overflowEl.classList.remove('hidden');
+    } else {
+      overflowEl.classList.add('hidden');
+    }
+    updateScheduleSetApplyButton();
+  }
+
+  function recalcScheduleExamSetPlan() {
+    if (!schedSetContext) return;
+    const cfg = getScheduleSetConfigFromUI();
+    const selectedItems = schedSetContext.examItems.filter(it => schedSetPickedIds.has(it.node.id));
+    const { plan, unscheduled } = findFreeSlotsForExamSet(selectedItems, cfg);
+    schedSetPlan = plan;
+    schedSetUnscheduled = unscheduled;
+    renderScheduleSetPreviewList();
+  }
+
+  function openScheduleExamSetModal(subjectId, setNodeId) {
+    const M = window.StudyOSMastery;
+    const found = M && typeof M.findNode === 'function' ? M.findNode(setNodeId, subjectId) : null;
+    if (!found || !found.node) return;
+    const setNode = found.node;
+    const modal = document.getElementById('modal-schedule-exam-set');
+    if (!modal) return;
+
+    const examItems = [];
+    M.walkNode(setNode, 1, null, (n) => {
+      if (!n || n.nodeKind !== 'exam') return;
+      const linked = M.getLinkedExam(n);
+      const isDone = Boolean((linked && !linked.pending && linked.totalScore !== null) || n.status === 'done');
+      const hsgRef = n.hsgSyncRef;
+      let link = n.link || '';
+      if (!link && hsgRef?.setId && hsgRef?.examId && window.StudyOSHsgSetsSync?.buildExamDeepLink) {
+        link = window.StudyOSHsgSetsSync.buildExamDeepLink(hsgRef.setId, hsgRef.examId, { tab: 'exam' });
+      }
+      const order = examItems.length + 1;
+      examItems.push({
+        node: n,
+        order,
+        shortLabel: extractShortExamLabel(n.name, order - 1),
+        isDone,
+        examSubject: setNode.examSubject || found.subject?.id || 'hsg',
+        link,
+        masteryExamRef: {
+          subjectId: found.subject.id,
+          nodeId: n.id,
+          setNodeId: setNode.id,
+          hsgSetId: hsgRef?.setId || '',
+          hsgExamId: hsgRef?.examId || '',
+          mode: 'exam'
+        }
+      });
+    }, []);
+
+    schedSetContext = { subjectId: found.subject.id, setNodeId: setNode.id, setNode, examItems };
+
+    const titleEl = document.getElementById('sched-set-modal-title');
+    if (titleEl) titleEl.textContent = `📅 Rải lịch bộ đề: ${setNode.name}`;
+    const startInp = document.getElementById('sched-set-start-date');
+    if (startInp) startInp.value = formatDateISO(new Date());
+    const durInp = document.getElementById('sched-set-duration');
+    if (durInp) durInp.value = String(Number(setNode.examDuration) || 120);
+    const modeSel = document.getElementById('sched-set-pick-mode');
+    if (modeSel) modeSel.value = 'todo';
+
+    applyScheduleSetPickFilter();
+    modal.classList.remove('hidden');
+  }
+
+  function applyScheduleSetToCalendar() {
+    const selected = schedSetPlan.filter(s => s.selected);
+    if (!selected.length) return;
+    for (let i = 0; i < selected.length; i++) {
+      const s = selected[i];
+      if (!s.date || !Number.isFinite(s.startMin) || !Number.isFinite(s.endMin) || s.endMin <= s.startMin) {
+        showToast(`Ngày hoặc khung giờ không hợp lệ ở "${s.title}".`);
+        return;
+      }
+    }
+
+    const cfg = getScheduleSetConfigFromUI();
+    let reminderObj = null;
+    if (cfg.reminderMode === 'off') reminderObj = { mode: 'off' };
+    else if (cfg.reminderMode === '30') reminderObj = { mode: 'custom', minutesBefore: 30 };
+    else if (cfg.reminderMode === '60') reminderObj = { mode: 'custom', minutesBefore: 60 };
+
+    let earliestDate = null;
+    selected.forEach(s => {
+      if (!earliestDate || s.date < earliestDate) earliestDate = s.date;
+      const safeLink = s.link ? normalizeUrl(s.link) : '';
+      const newTask = {
+        id: uid(),
+        title: (s.title || `Làm đề: ${s.itemName}`).trim(),
+        date: s.date,
+        startMin: s.startMin,
+        endMin: s.endMin,
+        subject: s.subjectId,
+        status: 'todo',
+        notes: s.note || '',
+        lessonLinks: safeLink ? [{ id: uid(), title: 'Mở đề trên Kho HSG', url: safeLink }] : [],
+        attachments: [],
+        masteryExamRef: s.masteryExamRef ? { ...s.masteryExamRef } : null
+      };
+      if (reminderObj) newTask.reminder = { ...reminderObj };
+      state.tasks.push(newTask);
+    });
+
+    saveState();
+    if (window.StudyOSHsgSetsSync?.recordScheduleChange) {
+      window.StudyOSHsgSetsSync.recordScheduleChange();
+    }
+    window.dispatchEvent(new CustomEvent('studyos:reminders-updated', { detail: { source: 'schedule-exam-set' } }));
+    document.getElementById('modal-schedule-exam-set')?.classList.add('hidden');
+    window.switchTab('calendar');
+    if (earliestDate && typeof window.jumpCalendarToDate === 'function') {
+      window.jumpCalendarToDate(earliestDate);
+    } else if (typeof renderCalendar === 'function') {
+      renderCalendar();
+    }
+    showToast(`Đã rải ${selected.length} đề vào Lịch tuần!`);
   }
 
   function handleExamSavedForMastery(exam) {
@@ -3986,6 +4719,37 @@
           renderTodayDashboard();
           if (typeof renderCalendar === 'function') renderCalendar();
           window.dispatchEvent(new CustomEvent('studyos:reminders-updated', { detail: { source: 'today' } }));
+        }
+        return;
+      }
+
+      if (e.target.closest('[data-today-stop]')) {
+        return;
+      }
+
+      const todayTimerBtn = e.target.closest('[data-today-exam-timer]');
+      if (todayTimerBtn) {
+        e.stopPropagation();
+        const tid = todayTimerBtn.dataset.todayExamTimer;
+        const task = (state.tasks || []).find(x => x.id === tid);
+        if (task?.masteryExamRef?.nodeId && typeof window.startExamTimerForMasteryNode === 'function') {
+          window.startExamTimerForMasteryNode(task.masteryExamRef.subjectId, task.masteryExamRef.nodeId);
+        }
+        return;
+      }
+
+      const nextHsgBtn = e.target.closest('#btn-today-hsg-next-exam');
+      if (nextHsgBtn) {
+        const subId = nextHsgBtn.dataset.subId || 'hsg';
+        const nodeId = nextHsgBtn.dataset.nodeId;
+        const setId = nextHsgBtn.dataset.setId;
+        if (setId && nodeId) selectedGridExamBySet.set(setId, nodeId);
+        if (nodeId && typeof window.jumpToMasteryNode === 'function') {
+          window.jumpToMasteryNode(subId, nodeId);
+        } else {
+          activeMasterySubId = subId;
+          activeMasterySubView = 'tree';
+          window.switchTab('mastery');
         }
         return;
       }
@@ -5335,6 +6099,24 @@
         return;
       }
 
+      // Xếp lịch 1 đề lên Lịch tuần
+      const schedBtn = e.target.closest('[data-mn-exam-schedule]');
+      if (schedBtn) {
+        e.stopPropagation();
+        if (typeof window.scheduleMasteryExamOnCalendar === 'function') {
+          window.scheduleMasteryExamOnCalendar(curSub.id, schedBtn.dataset.mnExamSchedule);
+        }
+        return;
+      }
+
+      // Rải lịch bộ đề tự động
+      const schedSetBtn = e.target.closest('[data-mn-schedule-set]');
+      if (schedSetBtn) {
+        e.stopPropagation();
+        openScheduleExamSetModal(curSub.id, schedSetBtn.dataset.mnScheduleSet);
+        return;
+      }
+
       // Bấm giờ Thi thật 1 chạm
       const timerBtn = e.target.closest('[data-mn-exam-timer]');
       if (timerBtn) {
@@ -5877,13 +6659,17 @@
             nodeId: activeRef.nodeId,
             setNodeId: activeRef.setNodeId || ctx?.setNode?.id || ''
           };
+          const hsgSyncRef = activeRef.hsgSyncRef || ctx?.node?.hsgSyncRef || null;
+          const scoringTemplate = activeRef.scoringTemplate || ctx?.setNode?.scoringTemplate || null;
 
           if (ctx?.linkedExam) {
             openExamModal(ctx.linkedExam, {
               autoGrade: !asPending,
               duration,
               pending: asPending,
-              masteryRef
+              masteryRef,
+              hsgSyncRef,
+              scoringTemplate
             });
             const durEl = document.getElementById('exam-duration');
             if (durEl && duration > 0) durEl.value = String(duration);
@@ -5907,7 +6693,9 @@
               duration,
               categoryId,
               pending: asPending,
-              masteryRef
+              masteryRef,
+              hsgSyncRef,
+              scoringTemplate
             });
           }
         } else {
@@ -5925,6 +6713,78 @@
 
     document.getElementById('btn-bridge-grade-now')?.addEventListener('click', () => launchExamFromBridge(false));
     document.getElementById('btn-bridge-pending')?.addEventListener('click', () => launchExamFromBridge(true));
+
+    // Schedule Exam Set Modal events
+    const schedSetModal = document.getElementById('modal-schedule-exam-set');
+    const closeSchedSet = () => schedSetModal?.classList.add('hidden');
+    document.getElementById('btn-close-schedule-set')?.addEventListener('click', closeSchedSet);
+    document.getElementById('btn-cancel-schedule-set')?.addEventListener('click', closeSchedSet);
+    document.getElementById('btn-sched-set-apply')?.addEventListener('click', applyScheduleSetToCalendar);
+
+    ['sched-set-pick-mode', 'sched-set-nextn', 'sched-set-range-from', 'sched-set-range-to'].forEach(id => {
+      document.getElementById(id)?.addEventListener('change', applyScheduleSetPickFilter);
+    });
+    [
+      'sched-set-start-date', 'sched-set-duration', 'sched-set-max-per-day',
+      'sched-set-win-evening', 'sched-set-win-weekend', 'sched-set-win-morning', 'sched-set-win-afternoon'
+    ].forEach(id => {
+      document.getElementById(id)?.addEventListener('change', recalcScheduleExamSetPlan);
+    });
+    document.getElementById('sched-set-dow-pills')?.addEventListener('change', recalcScheduleExamSetPlan);
+
+    document.getElementById('sched-set-quick-list')?.addEventListener('click', (e) => {
+      if (e.target.closest('#btn-sched-pick-all') && schedSetContext) {
+        schedSetPickedIds = new Set(schedSetContext.examItems.map(it => it.node.id));
+        renderScheduleSetQuickList();
+        recalcScheduleExamSetPlan();
+      } else if (e.target.closest('#btn-sched-pick-none')) {
+        schedSetPickedIds = new Set();
+        renderScheduleSetQuickList();
+        recalcScheduleExamSetPlan();
+      }
+    });
+    document.getElementById('sched-set-quick-list')?.addEventListener('change', (e) => {
+      const cb = e.target.closest('[data-sched-pick-id]');
+      if (!cb) return;
+      const nid = cb.dataset.schedPickId;
+      if (cb.checked) schedSetPickedIds.add(nid);
+      else schedSetPickedIds.delete(nid);
+      renderScheduleSetQuickList();
+      recalcScheduleExamSetPlan();
+    });
+
+    const schedPreviewList = document.getElementById('sched-set-preview-list');
+    if (schedPreviewList) {
+      schedPreviewList.addEventListener('change', (e) => {
+        const idx = Number(e.target.dataset.ssIdx);
+        if (!Number.isInteger(idx) || !schedSetPlan[idx]) return;
+        const slot = schedSetPlan[idx];
+        if (e.target.classList.contains('sched-set-check')) {
+          slot.selected = e.target.checked;
+          renderScheduleSetPreviewList();
+        } else if (e.target.classList.contains('sched-set-date')) {
+          slot.date = e.target.value;
+          renderScheduleSetPreviewList();
+        } else if (e.target.classList.contains('sched-set-start')) {
+          const m = typeof parseFlexibleTime === 'function' ? parseFlexibleTime(e.target.value) : null;
+          if (m === null) showToast('Giờ bắt đầu không hợp lệ (HH:MM).');
+          else slot.startMin = m;
+          renderScheduleSetPreviewList();
+        } else if (e.target.classList.contains('sched-set-end')) {
+          const m = typeof parseFlexibleTime === 'function' ? parseFlexibleTime(e.target.value) : null;
+          if (m === null) showToast('Giờ kết thúc không hợp lệ (HH:MM).');
+          else slot.endMin = m;
+          renderScheduleSetPreviewList();
+        }
+      });
+      schedPreviewList.addEventListener('input', (e) => {
+        if (!e.target.classList.contains('sched-set-title')) return;
+        const idx = Number(e.target.dataset.ssIdx);
+        if (Number.isInteger(idx) && schedSetPlan[idx]) {
+          schedSetPlan[idx].title = e.target.value;
+        }
+      });
+    }
 
     document.getElementById('mastery-hsg-sync-panel')?.addEventListener('click', async (e) => {
       if (e.target.closest('#btn-sync-hsg-topics')) {

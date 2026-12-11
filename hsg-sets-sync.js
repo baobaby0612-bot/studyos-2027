@@ -764,9 +764,16 @@
     if (Array.isArray(st.tasks)) {
       const todayIso = new Date().toISOString().slice(0, 10);
       st.tasks.forEach(t => {
-        if (!t || t.done || !t.masteryExamRef || !t.masteryExamRef.nodeId) return;
+        if (!t || t.done || t.status === 'done' || t.status === 'canceled' || !t.masteryExamRef || !t.masteryExamRef.nodeId) return;
         if (t.date && t.date < todayIso) return;
-        const dtStr = `${t.date || ''}T${t.startTime || '00:00'}`;
+        let timeStr = t.startTime || '00:00';
+        if (Number.isFinite(Number(t.startMin))) {
+          const mins = Math.max(0, Math.round(Number(t.startMin)));
+          const hh = String(Math.floor(mins / 60)).padStart(2, '0');
+          const mm = String(mins % 60).padStart(2, '0');
+          timeStr = `${hh}:${mm}`;
+        }
+        const dtStr = `${t.date || ''}T${timeStr}`;
         const prev = nextScheduleByNode.get(t.masteryExamRef.nodeId);
         if (!prev || dtStr < prev) {
           nextScheduleByNode.set(t.masteryExamRef.nodeId, dtStr);
