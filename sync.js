@@ -211,17 +211,56 @@ function buildResourcesPayload() {
   };
 }
 
+function sanitizeBridgePayload(value) {
+  if (value === null || value === undefined) return null;
+  const t = typeof value;
+  if (t === 'boolean' || t === 'string') return value;
+  if (t === 'number') return Number.isFinite(value) ? value : 0;
+  if (Array.isArray(value)) {
+    return value
+      .filter(el => el !== undefined && typeof el !== 'function' && typeof el !== 'symbol')
+      .map(el => sanitizeBridgePayload(el));
+  }
+  if (t === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (!k || v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+      out[k] = sanitizeBridgePayload(v);
+    }
+    return out;
+  }
+  return String(value);
+}
+
 async function pushAllToCloud(showDoneToast = false) {
   if (!currentUser || !db || isApplyingRemote) return;
   try {
     setSyncStatus('↻ Đang đồng bộ...', 'syncing');
-    await Promise.all([
+    const ops = [
       setDoc(getUserDocRef('calendar'), buildCalendarPayload()),
       setDoc(getUserDocRef('exams'), buildExamsPayload()),
       setDoc(getUserDocRef('pomodoro'), buildPomoPayload()),
       setDoc(getUserDocRef('mastery'), buildMasteryPayload()),
       setDoc(getUserDocRef('resources'), buildResourcesPayload())
-    ]);
+    ];
+
+    if (
+      (window.__studyosHsgBridgeDirty || showDoneToast) &&
+      window.StudyOSHsgSetsSync &&
+      typeof window.StudyOSHsgSetsSync.buildStudyOSBridgePayload === 'function'
+    ) {
+      const bridgePayload = sanitizeBridgePayload({
+        ...window.StudyOSHsgSetsSync.buildStudyOSBridgePayload(),
+        clientId: CLIENT_ID
+      });
+      ops.push(
+        setDoc(getUserDocRef('studyos_hsg_sets_bridge'), bridgePayload).then(() => {
+          window.__studyosHsgBridgeDirty = false;
+        })
+      );
+    }
+
+    await Promise.all(ops);
     setSyncStatus('● Đã đồng bộ', 'ok');
     if (showDoneToast) showToast('Đã đồng bộ dữ liệu lên đám mây!');
   } catch (err) {
@@ -257,19 +296,34 @@ function stopCloudListeners() {
   unsubscribers = [];
 }
 
+let lastAppliedHsgMetaStamp = 0;
+
 async function startCloudSync() {
   stopCloudListeners();
   setSyncStatus('↻ Đang kết nối...', 'syncing');
+  lastAppliedHsgMetaStamp = 0;
 
   try {
-    const [calSnap, examSnap, pomoSnap, masterySnap, resSnap, hsgProgSnap, hsgInboxSnap] = await Promise.all([
+    const [
+      calSnap,
+      examSnap,
+      pomoSnap,
+      masterySnap,
+      resSnap,
+      hsgProgSnap,
+      hsgInboxSnap,
+      hsgMetaSnap,
+      hsgBridgeSnap
+    ] = await Promise.all([
       getDoc(getUserDocRef('calendar')),
       getDoc(getUserDocRef('exams')),
       getDoc(getUserDocRef('pomodoro')),
       getDoc(getUserDocRef('mastery')),
       getDoc(getUserDocRef('resources')),
       getDoc(getUserDocRef('hsg_progress')),
-      getDoc(getUserDocRef('hsg_exam_inbox'))
+      getDoc(getUserDocRef('hsg_exam_inbox')),
+      getDoc(getUserDocRef('hsg_exam_sets_meta')),
+      getDoc(getUserDocRef('studyos_hsg_sets_bridge'))
     ]);
 
     const hasCloudData = calSnap.exists() || examSnap.exists() || pomoSnap.exists() || masterySnap.exists() || resSnap.exists();
@@ -300,6 +354,23 @@ async function startCloudSync() {
     if (hsgInboxSnap.exists()) {
       processHsgExamInbox(hsgInboxSnap.data());
     }
+    if (hsgBridgeSnap.exists()) {
+      window.__studyosHsgBridgeLastCloudStamp = Number(hsgBridgeSnap.data()?.updatedAt) || 0;
+    }
+    if (hsgMetaSnap.exists() && window.StudyOSHsgSetsSync?.reconcileFromHsgMeta) {
+      const hsgMetaData = hsgMetaSnap.data();
+      const incomingStamp = Number(hsgMetaData?.updatedAt) || 0;
+      if (incomingStamp > lastAppliedHsgMetaStamp || lastAppliedHsgMetaStamp === 0) {
+        lastAppliedHsgMetaStamp = incomingStamp || Date.now();
+        isApplyingRemote = true;
+        try {
+          window.StudyOSHsgSetsSync.reconcileFromHsgMeta(hsgMetaData, { fromCloud: true });
+        } finally {
+          isApplyingRemote = false;
+        }
+        refreshAllViewsAfterRemote();
+      }
+    }
 
     const listenDoc = (name, applyFn) => onSnapshot(getUserDocRef(name), (snap) => {
       if (!snap.exists()) return;
@@ -323,6 +394,25 @@ async function startCloudSync() {
       processHsgExamInbox(snap.data());
     });
 
+    const unsubHsgMeta = onSnapshot(getUserDocRef('hsg_exam_sets_meta'), (snap) => {
+      if (!snap.exists()) return;
+      const data = snap.data();
+      if (!data || data.clientId === CLIENT_ID) return;
+      const incomingStamp = Number(data.updatedAt) || 0;
+      if (incomingStamp > 0 && incomingStamp <= lastAppliedHsgMetaStamp) return;
+      lastAppliedHsgMetaStamp = incomingStamp || Date.now();
+      if (window.StudyOSHsgSetsSync?.reconcileFromHsgMeta) {
+        isApplyingRemote = true;
+        try {
+          window.StudyOSHsgSetsSync.reconcileFromHsgMeta(data, { fromCloud: true });
+        } finally {
+          isApplyingRemote = false;
+        }
+        refreshAllViewsAfterRemote();
+      }
+      setSyncStatus('● Đã đồng bộ', 'ok');
+    });
+
     unsubscribers.push(
       listenDoc('calendar', applyRemoteCalendar),
       listenDoc('exams', applyRemoteExams),
@@ -330,7 +420,8 @@ async function startCloudSync() {
       listenDoc('mastery', applyRemoteMastery),
       listenDoc('resources', applyRemoteResources),
       unsubHsgProg,
-      unsubHsgInbox
+      unsubHsgInbox,
+      unsubHsgMeta
     );
 
     setSyncStatus('● Đã đồng bộ', 'ok');
@@ -359,6 +450,9 @@ function applyRemoteExams(data) {
       : data.errorReasons.map(r => String(r || '').normalize('NFC').trim()).filter(Boolean);
   }
   if (Array.isArray(data.exams)) state.exams = data.exams;
+  if (state.settings?.hsgExamSetsMetaCache && window.StudyOSHsgSetsSync?.reconcileFromHsgMeta) {
+    window.StudyOSHsgSetsSync.reconcileFromHsgMeta(state.settings.hsgExamSetsMetaCache, { fromCloud: true });
+  }
 }
 
 function applyRemotePomo(data) {
@@ -370,6 +464,9 @@ function applyRemoteMastery(data) {
     state.mastery = data.mastery;
     if (window.StudyOSMastery && typeof window.StudyOSMastery.ensureState === 'function') {
       window.StudyOSMastery.ensureState();
+    }
+    if (state.settings?.hsgExamSetsMetaCache && window.StudyOSHsgSetsSync?.reconcileFromHsgMeta) {
+      window.StudyOSHsgSetsSync.reconcileFromHsgMeta(state.settings.hsgExamSetsMetaCache, { fromCloud: true });
     }
   }
 }
@@ -599,6 +696,7 @@ function initSyncModule() {
   hookSaveState();
   initMobileNavigation();
   initMobileCalendarSync();
+  window.StudyOSHsgSetsSync?.init?.();
 
   if (!isConfigured || !auth) {
     setSyncStatus('Chưa cấu hình', 'muted');

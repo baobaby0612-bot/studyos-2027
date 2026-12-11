@@ -212,6 +212,49 @@
     target.examSubject = typeof target.examSubject === 'string' ? target.examSubject : '';
     target.viewMode = VALID_VIEW_MODES.has(target.viewMode) ? target.viewMode : 'list';
 
+    if (target.hsgSyncRef && typeof target.hsgSyncRef === 'object') {
+      const ref = target.hsgSyncRef;
+      const cleanRef = {
+        source: String(ref.source || 'hsg_exam_sets'),
+        setId: String(ref.setId || ''),
+        lastSyncedAt: Number(ref.lastSyncedAt) || 0
+      };
+      if (ref.examId) cleanRef.examId = String(ref.examId);
+      if (ref.mode) cleanRef.mode = String(ref.mode);
+      if (ref.examPages && typeof ref.examPages === 'object') {
+        cleanRef.examPages = { start: Number(ref.examPages.start) || 1, end: Number(ref.examPages.end) || 1 };
+      }
+      if (ref.answerPages && typeof ref.answerPages === 'object') {
+        cleanRef.answerPages = { start: Number(ref.answerPages.start) || 1, end: Number(ref.answerPages.end) || 1 };
+      }
+      if (ref.pdfFileName) cleanRef.pdfFileName = String(ref.pdfFileName);
+      if (Number(ref.totalPdfPages) > 0) cleanRef.totalPdfPages = Number(ref.totalPdfPages);
+      target.hsgSyncRef = cleanRef.setId ? cleanRef : undefined;
+      if (!target.hsgSyncRef) delete target.hsgSyncRef;
+    }
+    if (target.scoringTemplate && typeof target.scoringTemplate === 'object' && Array.isArray(target.scoringTemplate.questions)) {
+      target.scoringTemplate = {
+        presetKey: String(target.scoringTemplate.presetKey || 'custom'),
+        maxScore: round2(Number(target.scoringTemplate.maxScore) || 20),
+        questions: target.scoringTemplate.questions.map((q, idx) => ({
+          num: idx + 1,
+          label: String(q?.label || `Câu ${idx + 1}`),
+          max: round2(Number(q?.max) || 1)
+        }))
+      };
+    }
+    if (target.examMaxScore !== undefined && target.examMaxScore !== null) {
+      const mx = Number(target.examMaxScore);
+      if (Number.isFinite(mx) && mx > 0) {
+        target.examMaxScore = round2(mx);
+      } else {
+        delete target.examMaxScore;
+      }
+    }
+    if (target.syncToHsg !== undefined) {
+      target.syncToHsg = Boolean(target.syncToHsg);
+    }
+
     if (depth >= MAX_DEPTH) {
       target.subtopics = [];
     } else if (!Array.isArray(target.subtopics)) {
@@ -845,6 +888,26 @@
     if (p.examDuration !== undefined) node.examDuration = Math.max(0, Math.round(Number(p.examDuration) || 0));
     if (typeof p.examSubject === 'string') node.examSubject = p.examSubject;
     if (p.viewMode !== undefined && VALID_VIEW_MODES.has(p.viewMode)) node.viewMode = p.viewMode;
+    if (p.hsgSyncRef !== undefined) {
+      if (p.hsgSyncRef && typeof p.hsgSyncRef === 'object' && p.hsgSyncRef.setId) {
+        node.hsgSyncRef = p.hsgSyncRef;
+      } else if (p.hsgSyncRef === null) {
+        delete node.hsgSyncRef;
+      }
+    }
+    if (p.scoringTemplate !== undefined) {
+      if (p.scoringTemplate && typeof p.scoringTemplate === 'object') {
+        node.scoringTemplate = p.scoringTemplate;
+      } else if (p.scoringTemplate === null) {
+        delete node.scoringTemplate;
+      }
+    }
+    if (p.examMaxScore !== undefined) {
+      const mx = Number(p.examMaxScore);
+      if (Number.isFinite(mx) && mx > 0) node.examMaxScore = round2(mx);
+      else delete node.examMaxScore;
+    }
+    if (p.syncToHsg !== undefined) node.syncToHsg = Boolean(p.syncToHsg);
 
     if (typeof p.name === 'string' && p.name.trim() && node.examCategoryId && Array.isArray(st?.examCategories)) {
       const linkedCat = st.examCategories.find(c => c && c.id === node.examCategoryId && c.masterySetNodeId === node.id);
@@ -877,6 +940,32 @@
 
     const deletedIds = collectSubtreeIds(found.node);
     const st = getGlobalState();
+
+    // Safe delete for synced HSG exam sets / exams: dismiss keys without deleting remote HSG data
+    if (st && !(opts && opts.fromHsgReconcile)) {
+      const dismissKeys = [];
+      walkNode(found.node, found.depth, found.parent, (n) => {
+        if (n && n.hsgSyncRef && n.hsgSyncRef.setId) {
+          if (n.hsgSyncRef.examId && n.nodeKind === 'exam') {
+            dismissKeys.push(`${n.hsgSyncRef.setId}::${n.hsgSyncRef.examId}`);
+          } else {
+            dismissKeys.push(String(n.hsgSyncRef.setId));
+          }
+        }
+      }, []);
+      if (dismissKeys.length > 0) {
+        if (!st.settings || typeof st.settings !== 'object') st.settings = {};
+        if (!Array.isArray(st.settings.hsgDismissedSyncKeys)) st.settings.hsgDismissedSyncKeys = [];
+        dismissKeys.forEach((k) => {
+          if (k && !st.settings.hsgDismissedSyncKeys.includes(k)) {
+            st.settings.hsgDismissedSyncKeys.push(k);
+          }
+        });
+        if (st.settings.hsgDismissedSyncKeys.length > 200) {
+          st.settings.hsgDismissedSyncKeys = st.settings.hsgDismissedSyncKeys.slice(-200);
+        }
+      }
+    }
 
     if (st && Array.isArray(st.exams)) {
       st.exams.forEach(ex => {
@@ -1546,10 +1635,12 @@
     if (!Number.isFinite(score)) return 0;
     const mScore = Number(maxScore);
 
-    if (subject === 'hsg' || (Number.isFinite(mScore) && mScore >= 18)) {
-      if (score < 13) return 1;
-      if (score < 16.5) return 2;
-      return 3;
+    if (subject === 'hsg' || (Number.isFinite(mScore) && mScore > 0 && mScore !== 10)) {
+      const baseMax = Number.isFinite(mScore) && mScore > 0 ? mScore : 20;
+      const ratio = score / baseMax;
+      if (ratio < 0.65) return 1;   // < 13/20 hoặc < 6.5/10
+      if (ratio < 0.825) return 2;  // < 16.5/20 hoặc < 8.25/10
+      return 3;                     // >= 16.5/20 hoặc >= 8.25/10
     }
 
     let s10 = score;
@@ -1640,6 +1731,13 @@
       }
     }
 
+    const scoringTemplate = node.scoringTemplate || setNode?.scoringTemplate || null;
+    const maxScore = Number(node.examMaxScore) > 0
+      ? round2(Number(node.examMaxScore))
+      : (Number(scoringTemplate?.maxScore) > 0
+        ? round2(Number(scoringTemplate.maxScore))
+        : (examSubject === 'hsg' ? 20 : 10));
+
     return {
       subjectId: found.subject.id,
       subject: found.subject,
@@ -1651,6 +1749,8 @@
       duration,
       categoryId,
       displayName,
+      scoringTemplate,
+      maxScore,
       linkedExam: getLinkedExam(node)
     };
   }
