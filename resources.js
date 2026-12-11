@@ -1192,6 +1192,70 @@
     }
   }
 
+  function findMasteryNodeByHsgSyncRef(setId, examId = '') {
+    const M = window.StudyOSMastery;
+    if (!M || typeof M.getSubjects !== 'function' || typeof M.walkSubject !== 'function') return null;
+    const subjects = M.getSubjects();
+    const hsgSub = subjects.find(s => s && s.id === 'hsg');
+    const ordered = hsgSub ? [hsgSub].concat(subjects.filter(s => s && s.id !== 'hsg')) : subjects;
+
+    let hit = null;
+    for (let i = 0; i < ordered.length && !hit; i++) {
+      const sub = ordered[i];
+      M.walkSubject(sub, (node, depth, parent, path) => {
+        if (hit || !node || !node.hsgSyncRef) return;
+        if (String(node.hsgSyncRef.setId || '') !== String(setId || '')) return;
+        if (examId) {
+          if (String(node.hsgSyncRef.examId || '') === String(examId)) {
+            hit = { subject: sub, node, parent, depth, path };
+          }
+        } else if (!node.hsgSyncRef.examId) {
+          hit = { subject: sub, node, parent, depth, path };
+        }
+      });
+    }
+    return hit;
+  }
+
+  function resolveHsgDeepLinkTarget(targetSetId, targetExamId, targetAction) {
+    if (!targetSetId) return false;
+    if (window.StudyOSHsgSetsSync && typeof window.StudyOSHsgSetsSync.init === 'function') {
+      window.StudyOSHsgSetsSync.init();
+    }
+
+    const found = findMasteryNodeByHsgSyncRef(targetSetId, targetExamId);
+    if (!found || !found.node) return false;
+
+    const subId = found.subject.id;
+    const nodeId = found.node.id;
+
+    if (typeof window.jumpToMasteryNode === 'function') {
+      window.jumpToMasteryNode(subId, nodeId);
+    } else if (typeof window.switchTab === 'function') {
+      window.switchTab('mastery');
+    }
+
+    if (targetExamId && found.node.nodeKind === 'exam') {
+      setTimeout(() => {
+        if (targetAction === 'grade') {
+          if (typeof window.openGradeModalForMasteryExamNode === 'function') {
+            window.openGradeModalForMasteryExamNode(subId, nodeId);
+          }
+        } else if (targetAction === 'timer') {
+          if (typeof window.startExamTimerForMasteryNode === 'function') {
+            window.startExamTimerForMasteryNode(subId, nodeId);
+          }
+        } else {
+          if (typeof window.openExamDetailForMasteryNode === 'function') {
+            window.openExamDetailForMasteryNode(subId, nodeId);
+          }
+        }
+      }, 90);
+    }
+
+    return true;
+  }
+
   function handleQuickAddFromUrl() {
     let params;
     try {
@@ -1199,60 +1263,207 @@
     } catch {
       return;
     }
+
+    const openHsgSet = (params.get('openHsgSet') || '').trim();
+    const openHsgExam = (params.get('openHsgExam') || '').trim();
+    const hsgActionRaw = (params.get('action') || 'detail').trim().toLowerCase();
+    const hsgAction = ['detail', 'grade', 'timer'].includes(hsgActionRaw) ? hsgActionRaw : 'detail';
+
+    if (openHsgSet) {
+      try {
+        window.history.replaceState({}, '', window.location.pathname + (window.location.hash || ''));
+      } catch {}
+
+      setTimeout(() => {
+        if (typeof window.switchTab === 'function') {
+          window.switchTab('mastery');
+        }
+        const hsgPill = document.querySelector('#view-mastery [data-msub="hsg"]');
+        if (hsgPill && !hsgPill.classList.contains('active')) {
+          hsgPill.click();
+        }
+
+        if (resolveHsgDeepLinkTarget(openHsgSet, openHsgExam, hsgAction)) {
+          window.__pendingHsgStudyOSLink = null;
+          return;
+        }
+
+        const pendingLink = {
+          setId: openHsgSet,
+          examId: openHsgExam,
+          action: hsgAction,
+          createdAt: Date.now()
+        };
+        window.__pendingHsgStudyOSLink = pendingLink;
+        if (typeof showToast === 'function') {
+          showToast('Đang tải Bộ đề HSG từ dữ liệu đồng bộ...');
+        }
+
+        let settled = false;
+        let timeoutId = null;
+        const cleanup = () => {
+          settled = true;
+          if (timeoutId) clearTimeout(timeoutId);
+          window.removeEventListener('studyos:mastery-changed', onSyncUpdate);
+          window.removeEventListener('studyos:synced', onSyncUpdate);
+          if (window.__pendingHsgStudyOSLink === pendingLink) {
+            window.__pendingHsgStudyOSLink = null;
+          }
+        };
+
+        const onSyncUpdate = () => {
+          if (settled) return;
+          if (resolveHsgDeepLinkTarget(pendingLink.setId, pendingLink.examId, pendingLink.action)) {
+            cleanup();
+          }
+        };
+
+        window.addEventListener('studyos:mastery-changed', onSyncUpdate);
+        window.addEventListener('studyos:synced', onSyncUpdate);
+        timeoutId = setTimeout(() => {
+          if (!settled) {
+            cleanup();
+            if (typeof showToast === 'function') {
+              showToast('Chưa tìm thấy đề HSG tương ứng trên máy này — hãy kiểm tra Cloud Sync.');
+            }
+          }
+        }, 8000);
+      }, 90);
+      return;
+    }
+
     const mode = params.get('quickAdd');
     if (mode !== 'clip' && mode !== 'exam') return;
 
     if (mode === 'exam') {
       const payload = decodeQuickExamPayload(params.get('data'));
       try {
-        window.history.replaceState({}, '', window.location.pathname);
+        window.history.replaceState({}, '', window.location.pathname + (window.location.hash || ''));
       } catch {}
       if (!payload || typeof payload !== 'object') {
         if (typeof showToast === 'function') showToast('Dữ liệu đề thi từ URL không hợp lệ.');
         return;
       }
 
-      const defaultMaxes = [4, 4, 3, 3, 3, 3];
-      let scoring = null;
-      if (Array.isArray(payload.questions) && payload.questions.length) {
-        scoring = {
-          mode: 'hsg',
-          questions: payload.questions.map((q, i) => {
-            const mx = Number(q?.max) > 0 ? Number(q.max) : (defaultMaxes[i] || 3);
-            let sc = Number(q?.score);
-            if (isNaN(sc) || sc < 0) sc = 0;
-            if (sc > mx) sc = mx;
-            return {
-              num: Number(q?.num) || (i + 1),
-              max: Math.round(mx * 100) / 100,
-              score: Math.round(sc * 100) / 100,
-              note: String(q?.note || '').trim()
-            };
-          })
-        };
+      if (window.StudyOSHsgSetsSync && typeof window.StudyOSHsgSetsSync.init === 'function') {
+        window.StudyOSHsgSetsSync.init();
       }
 
+      const syncApi = window.StudyOSHsgSetsSync;
+      const hsgSyncRef = (payload.hsgSyncRef && typeof payload.hsgSyncRef === 'object' && payload.hsgSyncRef.setId && payload.hsgSyncRef.examId)
+        ? { setId: String(payload.hsgSyncRef.setId), examId: String(payload.hsgSyncRef.examId) }
+        : null;
+      const scoringTemplate = payload.scoringTemplate && syncApi?.normalizeScoringTemplate
+        ? syncApi.normalizeScoringTemplate(payload.scoringTemplate)
+        : (payload.scoringTemplate || null);
+
+      let scoring = null;
+      if (Array.isArray(payload.questions) && payload.questions.length) {
+        if (syncApi && typeof syncApi.normalizeExamScoring === 'function') {
+          scoring = syncApi.normalizeExamScoring(
+            {
+              mode: 'hsg',
+              presetKey: payload.presetKey || scoringTemplate?.presetKey || 'custom',
+              questions: payload.questions
+            },
+            scoringTemplate
+          );
+        } else {
+          const defaultMaxes = [4, 4, 3, 3, 3, 3];
+          scoring = {
+            mode: 'hsg',
+            presetKey: payload.presetKey || 'custom',
+            questions: payload.questions.map((q, i) => {
+              const mx = Number(q?.max) > 0 ? Number(q.max) : (defaultMaxes[i] || 3);
+              let sc = q?.score === null || q?.score === undefined || q?.score === '' ? null : Number(q.score);
+              if (sc !== null) {
+                if (isNaN(sc) || sc < 0) sc = 0;
+                if (sc > mx) sc = mx;
+                sc = Math.round(sc * 100) / 100;
+              }
+              return {
+                num: Number(q?.num) || (i + 1),
+                label: String(q?.label || `Câu ${i + 1}`).trim() || `Câu ${i + 1}`,
+                max: Math.round(mx * 100) / 100,
+                score: sc,
+                note: String(q?.note || '').trim()
+              };
+            })
+          };
+        }
+      }
+
+      const payloadMaxScore = Number(payload.maxScore) > 0
+        ? Math.round(Number(payload.maxScore) * 100) / 100
+        : (scoring?.maxScore || scoringTemplate?.maxScore || 20);
+
       setTimeout(() => {
-        if (typeof window.openMasteryHistoryView === 'function') {
+        const M = window.StudyOSMastery;
+        const matched = hsgSyncRef ? findMasteryNodeByHsgSyncRef(hsgSyncRef.setId, hsgSyncRef.examId) : null;
+        const masteryRef = matched
+          ? {
+              subjectId: matched.subject.id,
+              nodeId: matched.node.id,
+              setNodeId: matched.parent?.id || ''
+            }
+          : null;
+        const linkedExam = matched && M && typeof M.getLinkedExam === 'function'
+          ? M.getLinkedExam(matched.node)
+          : null;
+
+        if (matched && typeof window.jumpToMasteryNode === 'function') {
+          window.jumpToMasteryNode(matched.subject.id, matched.node.id);
+        } else if (typeof window.openMasteryHistoryView === 'function') {
           window.openMasteryHistoryView({ subject: 'hsg' });
         } else if (typeof window.switchTab === 'function') {
           window.switchTab('mastery');
         }
+
         if (typeof openExamModal === 'function') {
-          openExamModal(null, {
-            subject: 'hsg',
-            name: String(payload.name || '').trim(),
-            date: String(payload.date || '').trim(),
-            duration: Math.max(1, Number(payload.duration) || 120),
-            pending: Boolean(payload.pending),
-            estimatedScore: payload.estimatedScore ?? null,
-            scoring,
-            topics: String(payload.topics || '').trim(),
-            comment: String(payload.comment || '').trim()
-          });
+          const isPending = Boolean(payload.pending);
+          if (linkedExam) {
+            const examDraft = {
+              ...linkedExam,
+              duration: Math.max(1, Number(payload.duration) || linkedExam.duration || 120),
+              pending: isPending,
+              estimatedScore: payload.estimatedScore ?? linkedExam.estimatedScore ?? null,
+              scoring: scoring || linkedExam.scoring,
+              maxScore: payloadMaxScore,
+              comment: String(payload.comment || '').trim() || linkedExam.comment || '',
+              hsgSyncRef: hsgSyncRef || linkedExam.hsgSyncRef,
+              masteryRef: masteryRef || linkedExam.masteryRef
+            };
+            openExamModal(examDraft, {
+              autoGrade: !isPending && Boolean(linkedExam.pending),
+              masteryRef: masteryRef || linkedExam.masteryRef,
+              hsgSyncRef: hsgSyncRef || linkedExam.hsgSyncRef,
+              scoringTemplate
+            });
+          } else {
+            openExamModal(null, {
+              subject: 'hsg',
+              categoryId: matched?.parent?.examCategoryId || '',
+              name: String(payload.name || '').trim(),
+              date: String(payload.date || '').trim(),
+              duration: Math.max(1, Number(payload.duration) || 120),
+              pending: isPending,
+              estimatedScore: payload.estimatedScore ?? null,
+              maxScore: payloadMaxScore,
+              scoring,
+              scoringTemplate,
+              masteryRef,
+              hsgSyncRef,
+              topics: String(payload.topics || '').trim(),
+              comment: String(payload.comment || '').trim()
+            });
+          }
         }
         if (typeof showToast === 'function') {
-          showToast('Đã nạp kết quả từ Ngân hàng đề HSG Toán — kiểm tra và bấm Lưu!');
+          showToast(
+            matched
+              ? 'Đã nạp kết quả & gắn đúng Bộ đề HSG — kiểm tra và bấm Lưu!'
+              : 'Đã nạp kết quả từ Ngân hàng đề HSG Toán — kiểm tra và bấm Lưu!'
+          );
         }
       }, 120);
       return;
