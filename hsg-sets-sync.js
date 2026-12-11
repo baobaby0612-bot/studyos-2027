@@ -662,10 +662,40 @@
             exNode.status = 'in_progress';
             changed = true;
           }
-          if (localExam && !localExam.pending && incomingUpdatedAt > (Number(localExam.updatedAt) || 0)) {
+          if (!localExam) {
+            const newPendingExam = {
+              id: safeUid('exam'),
+              subject: 'hsg',
+              categoryId: setNode.examCategoryId || 'cat_hsg',
+              name: `${hsgSet.name} — ${hsgEx.title}`,
+              date: new Date().toISOString().slice(0, 10),
+              duration: exDuration,
+              pending: true,
+              scoring: null,
+              totalScore: null,
+              maxScore: exMaxScore,
+              topics: '',
+              mistakes: '',
+              reasons: [],
+              comment: String(hsgEx.note || '').trim(),
+              updatedAt: incomingUpdatedAt || Date.now(),
+              masteryRef: {
+                subjectId: exSubjectId,
+                nodeId: exNode.id,
+                setNodeId: setNode.id
+              },
+              hsgSyncRef: { setId: hsgSet.id, examId: hsgEx.id }
+            };
+            st.exams.push(newPendingExam);
+            exNode.examId = newPendingExam.id;
+            localExam = newPendingExam;
+            masteryApi.syncExamToMasteryNode(localExam, { skipSave: true, silent: true });
+            changed = true;
+          } else if (!localExam.pending && incomingUpdatedAt > (Number(localExam.updatedAt) || 0)) {
             localExam.pending = true;
             localExam.totalScore = null;
             localExam.updatedAt = incomingUpdatedAt;
+            masteryApi.syncExamToMasteryNode(localExam, { skipSave: true, silent: true });
             changed = true;
           }
         } else if (hsgEx.status === 'review') {

@@ -3849,6 +3849,7 @@ function extractWrongItemsFromExam(exam) {
 
   if (exam.subject === 'hsg') {
     (exam.scoring.questions || []).forEach(q => {
+      if (q.score === null || q.score === undefined || q.score === '') return;
       if (Number(q.score) < Number(q.max)) {
         const qLabel = q.label || `Câu ${q.num}`;
         list.push({ label: `${qLabel} (${q.score}/${q.max}đ)`, level: null, note: q.note || '' });
@@ -4160,15 +4161,16 @@ function openExamDetailModal(examOrId, opts = {}) {
           <div class="ed-hsg-grid">
             ${exam.scoring.questions.map(q => {
               const qMax = Number(q.max) || 3;
-              const qScore = Number(q.score) || 0;
+              const hasQScore = q.score !== null && q.score !== undefined && q.score !== '';
+              const qScore = hasQScore ? Number(q.score) : 0;
               const qLabel = q.label || `Câu ${q.num}`;
-              const pct = Math.max(0, Math.min(100, Math.round((qScore / qMax) * 100)));
-              const qTier = pct >= 99.5 ? 'is-strong' : (pct >= 50 ? 'is-ok' : 'is-weak');
+              const pct = hasQScore ? Math.max(0, Math.min(100, Math.round((qScore / qMax) * 100))) : 0;
+              const qTier = !hasQScore ? 'is-neutral' : (pct >= 99.5 ? 'is-strong' : (pct >= 50 ? 'is-ok' : 'is-weak'));
               return `
                 <div class="ed-hsg-q-card ${qTier}">
                   <div class="ed-hsg-q-top">
                     <strong>${escapeHtml(qLabel)}</strong>
-                    <span class="ed-q-score ${qTier}">${qScore} / ${qMax}đ</span>
+                    <span class="ed-q-score ${qTier}">${hasQScore ? qScore : '—'} / ${qMax}đ</span>
                   </div>
                   <div class="ed-mini-bar"><div class="ed-mini-fill ${qTier}" style="width:${pct}%;"></div></div>
                   ${q.note ? `<div class="ed-q-note">${escapeHtml(q.note)}</div>` : ''}

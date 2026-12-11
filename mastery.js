@@ -201,8 +201,9 @@
     if (!exam || exam.pending) return '';
     let partsHtml = '';
     if (exam.subject === 'hsg' && Array.isArray(exam.scoring?.questions)) {
-      partsHtml = exam.scoring.questions
-        .map(q => `<span class="mini-chip">C${q.num}: ${q.score}/${q.max}</span>`)
+      const scoredQs = exam.scoring.questions.filter(q => q.score !== null && q.score !== undefined && q.score !== '');
+      partsHtml = scoredQs
+        .map(q => `<span class="mini-chip">${escapeHtml(q.label || `C${q.num}`)}: ${q.score}/${q.max}</span>`)
         .join('');
     } else if (exam.scoring?.parts) {
       const p = exam.scoring.parts;
