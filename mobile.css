@@ -442,19 +442,35 @@
   .analytics-trend-grid {
     grid-template-columns: 1fr !important;
     gap: 12px;
+    min-width: 0;
+    max-width: 100%;
   }
   .chart-card {
     padding: 12px;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+  .chart-header {
+    flex-wrap: wrap;
+    gap: 8px;
   }
   .analytics-top-bar,
   .analytics-err-toolbar {
     gap: 8px;
+    flex-wrap: wrap;
+    max-width: 100%;
   }
   .analytics-err-filters {
     width: 100%;
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 6px;
+    min-width: 0;
+  }
+  .analytics-err-filters select {
+    min-width: 0;
+    max-width: 100%;
   }
   .analytics-mode-btn {
     padding: 5px 9px;
@@ -1481,5 +1497,36 @@
   }
   #view-calendar .header-right #btn-open-task-modal {
     margin-left: auto;
+  }
+}
+
+@media (max-width: 960px) {
+  .hsg-scoring-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .hsg-preset-select {
+    width: 100%;
+    flex: 1 1 auto;
+  }
+  .hsg-q-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .hsg-label-input {
+    flex: 1 1 110px;
+    min-width: 0;
+  }
+  .hsg-q-row .wrong-note-input {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .ed-hsg-actions-bar {
+    gap: 6px;
+  }
+  .ed-hsg-actions-bar .hsg-deeplink-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    font-size: 12px;
   }
 }

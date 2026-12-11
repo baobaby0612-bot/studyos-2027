@@ -201,6 +201,7 @@ let draftTaskAttachments = [];
 let viewingTaskId = null;
 let activeSchoolSlot = null;
 let activeExamMasteryRef = null;
+let activeExamHsgSyncRef = null;
 let activeExamPresetCategoryId = '';
 
 let trendChartInstances = [];
@@ -3224,12 +3225,30 @@ function openSchoolMatrixModal() {
 }
 
 // ================= TAB 2: EXAMS, PENDING GRADING & SMART SCORING =================
-function createEmptyScoring(subject) {
+function createEmptyScoring(subject, scoringTemplate = null) {
   if (subject === 'hsg') {
+    const syncApi = window.StudyOSHsgSetsSync;
+    if (syncApi && typeof syncApi.normalizeScoringTemplate === 'function') {
+      const tpl = syncApi.normalizeScoringTemplate(scoringTemplate);
+      return {
+        mode: 'hsg',
+        presetKey: tpl.presetKey || 'hsg_tphcm_6',
+        maxScore: tpl.maxScore,
+        questions: tpl.questions.map(q => ({
+          num: q.num,
+          label: q.label || `Câu ${q.num}`,
+          max: q.max,
+          score: q.max,
+          note: ''
+        }))
+      };
+    }
     const defaultMaxes = [4, 4, 3, 3, 3, 3];
     return {
       mode: 'hsg',
-      questions: defaultMaxes.map((mx, i) => ({ num: i + 1, max: mx, score: mx, note: '' }))
+      presetKey: 'hsg_tphcm_6',
+      maxScore: 20,
+      questions: defaultMaxes.map((mx, i) => ({ num: i + 1, label: `Câu ${i + 1}`, max: mx, score: mx, note: '' }))
     };
   }
   const cfg = TN_CONFIG[subject];
@@ -3249,9 +3268,11 @@ function createEmptyScoring(subject) {
 
 function calcDraftTotal(subject, scoring) {
   if (subject === 'hsg') {
-    const sum = scoring.questions.reduce((acc, q) => acc + (Number(q.score) || 0), 0);
-    const max = scoring.questions.reduce((acc, q) => acc + (Number(q.max) || 0), 0);
-    return { total: round2(sum), max: round2(max || 20) };
+    const qs = Array.isArray(scoring?.questions) ? scoring.questions : [];
+    if (!qs.length) return { total: 0, max: 20 };
+    const sum = qs.reduce((acc, q) => acc + (Number(q.score) || 0), 0);
+    const max = qs.reduce((acc, q) => acc + (Number(q.max) || 0), 0);
+    return { total: round2(sum), max: round2(max > 0 ? max : 20) };
   }
   const { p1, p2, p3 } = scoring.parts;
   const total = round2((Number(p1.score) || 0) + (Number(p2.score) || 0) + (Number(p3.score) || 0));
@@ -3263,9 +3284,12 @@ function updateExamTotalBanner() {
   const { total, max } = calcDraftTotal(subject, draftScoring);
   document.getElementById('exam-total-display').textContent = total.toFixed(2);
   document.getElementById('exam-total-max').textContent = `/ ${max}`;
+  const qLen = Array.isArray(draftScoring?.questions) ? draftScoring.questions.length : 6;
   document.getElementById('exam-banner-sub').textContent = subject === 'hsg'
-    ? 'Mặc định 6 câu tự luận (4-4-3-3-3-3 = 20đ). Ghi chú trực tiếp lỗi mất điểm ở các câu chưa tối đa.'
+    ? `Cấu trúc ${qLen} câu/phần · Thang ${max}đ. Sửa tên câu, điểm tối đa hoặc ghi chú lỗi mất điểm trực tiếp.`
     : 'Mặc định nhập điểm từng phần, hoặc mở chi tiết để chọn câu sai (tự động đồng bộ điểm).';
+  const estInput = document.getElementById('exam-est-score');
+  if (estInput && subject === 'hsg') estInput.max = String(max);
 }
 
 function syncExamPendingUI() {
@@ -3273,7 +3297,9 @@ function syncExamPendingUI() {
   if (!cb) return;
   const isPending = cb.checked;
   const subject = document.getElementById('exam-subject').value;
-  const maxScore = SUBJECTS[subject]?.maxScore || 10;
+  const maxScore = subject === 'hsg' && draftScoring
+    ? calcDraftTotal(subject, draftScoring).max
+    : (SUBJECTS[subject]?.maxScore || 10);
 
   document.getElementById('pending-exam-bar')?.classList.toggle('is-pending-on', isPending);
   document.getElementById('exam-est-score-wrap')?.classList.toggle('hidden', !isPending);
@@ -3333,33 +3359,51 @@ function renderScoringEditor() {
   const container = document.getElementById('exam-scoring-container');
 
   if (subject === 'hsg') {
+    const presetsObj = window.StudyOSHsgSetsSync?.SCORING_PRESETS || {
+      hsg_tphcm_6: { key: 'hsg_tphcm_6', label: 'HSG TP.HCM 6 câu (4-4-3-3-3-3 = 20đ)' }
+    };
+    const presetKey = draftScoring.presetKey || 'custom';
+    const hasSetContext = Boolean(activeExamMasteryRef?.setNodeId);
+    const totalMax = calcDraftTotal('hsg', draftScoring).max;
+
     container.innerHTML = `
       <div class="part-card">
-        <div class="part-card-header">
+        <div class="part-card-header hsg-scoring-header">
           <div>
-            <div class="part-title">Điểm chi tiết 6 câu tự luận (HSG Toán · Thang 4-4-3-3-3-3)</div>
-            <div class="part-sub">Nhập điểm từng câu và ghi lại lỗi mất điểm (có thể sửa điểm tối đa hoặc thêm/bớt câu).</div>
+            <div class="part-title">Điểm chi tiết (${draftScoring.questions.length} câu/phần · Thang ${totalMax}đ)</div>
+            <div class="part-sub">Chọn mẫu thang điểm hoặc tùy chỉnh tên câu, điểm tối đa từng câu.</div>
           </div>
-          <button type="button" class="btn-ghost btn-sm" id="btn-hsg-add-q">+ Thêm câu</button>
+          <div class="hsg-scoring-toolbar">
+            <select id="hsg-scoring-preset-select" class="hsg-preset-select" title="Chọn mẫu thang điểm">
+              ${Object.values(presetsObj).map(p => `<option value="${escapeHtml(p.key)}" ${presetKey === p.key ? 'selected' : ''}>${escapeHtml(p.label)}</option>`).join('')}
+              <option value="custom" ${!presetsObj[presetKey] ? 'selected' : ''}>Tùy chỉnh cấu trúc</option>
+            </select>
+            <button type="button" class="btn-ghost btn-sm" id="btn-hsg-add-q">+ Thêm câu/phần</button>
+            ${hasSetContext ? `<button type="button" class="btn-ghost btn-sm accent-outline" id="btn-hsg-save-set-template" title="Lưu cấu trúc thang điểm này làm mặc định cho cả Bộ đề">💾 Lưu làm mẫu Bộ đề</button>` : ''}
+          </div>
         </div>
         <div class="part-detail-body">
           ${draftScoring.questions.map((q, idx) => {
+            const qLabel = q.label || `Câu ${q.num}`;
             const lost = Number(q.score) < Number(q.max);
             return `
               <div class="hsg-q-row">
-                <strong style="min-width:52px;">Câu ${q.num}</strong>
-                <input type="number" step="0.25" min="0" max="${q.max}" class="hsg-score-input" data-hsg-score="${idx}" value="${q.score}" />
-                <span style="color:var(--text-dim);">/</span>
-                <input type="number" step="0.5" min="0.5" max="20" class="hsg-score-input" data-hsg-max="${idx}" value="${q.max}" title="Điểm tối đa câu ${q.num}" />
-                <span style="color:var(--text-dim);font-size:12px;">đ</span>
+                <input type="text" class="hsg-label-input" data-hsg-label="${idx}" value="${escapeHtml(qLabel)}" placeholder="Câu ${q.num}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+                <div class="hsg-score-pair">
+                  <input type="number" step="0.25" min="0" max="${q.max}" class="hsg-score-input" data-hsg-score="${idx}" value="${q.score}" />
+                  <span style="color:var(--text-dim);">/</span>
+                  <input type="number" step="0.25" min="0.25" max="100" class="hsg-score-input" data-hsg-max="${idx}" value="${q.max}" title="Điểm tối đa ${escapeHtml(qLabel)}" />
+                  <span style="color:var(--text-dim);font-size:12px;">đ</span>
+                </div>
                 ${lost ? `
-                  <input type="text" class="wrong-note-input" data-hsg-note="${idx}" value="${escapeHtml(q.note || '')}" placeholder="Ghi lỗi mất điểm câu ${q.num}..." />
-                ` : `<span style="font-size:12px;color:var(--sub-hoa);margin-left:6px;">Đạt tối đa</span>`}
-                ${draftScoring.questions.length > 1 ? `<button type="button" class="btn-icon" style="margin-left:auto;" data-hsg-del="${idx}" title="Xóa câu">✕</button>` : ''}
+                  <input type="text" class="wrong-note-input" data-hsg-note="${idx}" value="${escapeHtml(q.note || '')}" placeholder="Ghi lỗi mất điểm ${escapeHtml(qLabel)}..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+                ` : `<span class="hsg-max-reached">Đạt tối đa</span>`}
+                ${draftScoring.questions.length > 1 ? `<button type="button" class="btn-icon hsg-q-del-btn" data-hsg-del="${idx}" title="Xóa câu">✕</button>` : ''}
               </div>`;
           }).join('')}
         </div>
       </div>`;
+    hardenVietnameseTextInputs(container);
     updateExamTotalBanner();
     return;
   }
@@ -3488,6 +3532,36 @@ function openExamModal(exam = null, preset = null) {
   activeExamMasteryRef = exam?.masteryRef
     ? { ...exam.masteryRef }
     : (preset?.masteryRef ? { ...preset.masteryRef } : null);
+
+  let resolvedHsgSyncRef = exam?.hsgSyncRef
+    ? { ...exam.hsgSyncRef }
+    : (preset?.hsgSyncRef ? { ...preset.hsgSyncRef } : null);
+  let resolvedScoringTemplate = preset?.scoringTemplate || null;
+  const M = window.StudyOSMastery;
+  if (activeExamMasteryRef && M) {
+    if (activeExamMasteryRef.nodeId && typeof M.resolveExamContext === 'function') {
+      const eCtx = M.resolveExamContext(activeExamMasteryRef.subjectId, activeExamMasteryRef.nodeId);
+      if (eCtx) {
+        if (!resolvedHsgSyncRef && eCtx.found?.node?.hsgSyncRef) {
+          resolvedHsgSyncRef = { ...eCtx.found.node.hsgSyncRef };
+        }
+        if (!resolvedScoringTemplate && eCtx.setNode?.scoringTemplate) {
+          resolvedScoringTemplate = eCtx.setNode.scoringTemplate;
+        }
+      }
+    } else if (activeExamMasteryRef.setNodeId && typeof M.findNode === 'function') {
+      const setHit = M.findNode(activeExamMasteryRef.setNodeId, activeExamMasteryRef.subjectId);
+      if (setHit?.node) {
+        if (!resolvedHsgSyncRef && setHit.node.hsgSyncRef) {
+          resolvedHsgSyncRef = { ...setHit.node.hsgSyncRef };
+        }
+        if (!resolvedScoringTemplate && setHit.node.scoringTemplate) {
+          resolvedScoringTemplate = setHit.node.scoringTemplate;
+        }
+      }
+    }
+  }
+  activeExamHsgSyncRef = resolvedHsgSyncRef;
   activeExamPresetCategoryId = (!exam && preset?.categoryId) ? String(preset.categoryId) : '';
   updateExamMasteryLinkBanner();
 
@@ -3535,11 +3609,16 @@ function openExamModal(exam = null, preset = null) {
 
   renderReasonChips(sub, exam ? (exam.reasons || []) : (preset?.reasons || []));
 
-  draftScoring = exam && exam.scoring
+  const rawScoring = exam && exam.scoring
     ? JSON.parse(JSON.stringify(exam.scoring))
-    : (preset && preset.scoring
-        ? JSON.parse(JSON.stringify(preset.scoring))
-        : createEmptyScoring(sub));
+    : (preset && preset.scoring ? JSON.parse(JSON.stringify(preset.scoring)) : null);
+  if (rawScoring && sub === 'hsg' && window.StudyOSHsgSetsSync?.normalizeExamScoring) {
+    draftScoring = window.StudyOSHsgSetsSync.normalizeExamScoring(rawScoring, resolvedScoringTemplate) || createEmptyScoring(sub, resolvedScoringTemplate);
+  } else if (rawScoring) {
+    draftScoring = rawScoring;
+  } else {
+    draftScoring = createEmptyScoring(sub, resolvedScoringTemplate);
+  }
 
   renderScoringEditor();
   syncExamPendingUI();
@@ -3729,7 +3808,8 @@ function extractWrongItemsFromExam(exam) {
   if (exam.subject === 'hsg') {
     (exam.scoring.questions || []).forEach(q => {
       if (Number(q.score) < Number(q.max)) {
-        list.push({ label: `Câu ${q.num} (${q.score}/${q.max}đ)`, level: null, note: q.note || '' });
+        const qLabel = q.label || `Câu ${q.num}`;
+        list.push({ label: `${qLabel} (${q.score}/${q.max}đ)`, level: null, note: q.note || '' });
       }
     });
   } else if (exam.scoring.parts) {
@@ -3807,6 +3887,45 @@ function closeExamDetailModal() {
 }
 window.closeExamDetailModal = closeExamDetailModal;
 
+function buildEdHsgSyncUi(hsgSyncRef) {
+  if (!hsgSyncRef || !hsgSyncRef.setId || !hsgSyncRef.examId) {
+    return { badgeHtml: '', pagesPillHtml: '', actionsBarHtml: '' };
+  }
+  const syncApi = window.StudyOSHsgSetsSync;
+  const modeMap = { pdf: 'PDF', katex: 'KaTeX', hybrid: 'Hybrid' };
+  const modeTxt = modeMap[hsgSyncRef.mode] || '';
+  const badgeHtml = `<span class="hsg-source-badge">🔗 Kho HSG${modeTxt ? ` · ${modeTxt}` : ''}</span>`;
+
+  let pagesStr = '';
+  if (hsgSyncRef.examPages?.start) {
+    const es = hsgSyncRef.examPages.start;
+    const ee = hsgSyncRef.examPages.end;
+    pagesStr += `Đề tr.${es}${ee && ee !== es ? `–${ee}` : ''}`;
+  }
+  if (hsgSyncRef.answerPages?.start) {
+    const as = hsgSyncRef.answerPages.start;
+    const ae = hsgSyncRef.answerPages.end;
+    pagesStr += `${pagesStr ? ' · ' : ''}Đáp án tr.${as}${ae && ae !== as ? `–${ae}` : ''}`;
+  }
+  const pagesPillHtml = pagesStr ? `<span class="ed-meta-pill">📄 ${escapeHtml(pagesStr)}</span>` : '';
+
+  let actionsBarHtml = '';
+  if (syncApi && typeof syncApi.buildExamDeepLink === 'function') {
+    const examUrl = normalizeUrl(syncApi.buildExamDeepLink(hsgSyncRef.setId, hsgSyncRef.examId, { tab: 'exam' }));
+    const hasAnswer = Boolean(hsgSyncRef.answerPages?.start || hsgSyncRef.mode === 'katex' || hsgSyncRef.mode === 'hybrid');
+    const ansUrl = hasAnswer ? normalizeUrl(syncApi.buildExamDeepLink(hsgSyncRef.setId, hsgSyncRef.examId, { tab: 'answer' })) : '';
+    const printUrl = normalizeUrl(syncApi.buildExamDeepLink(hsgSyncRef.setId, hsgSyncRef.examId, { tab: 'exam', action: 'print' }));
+    actionsBarHtml = `
+      <div class="ed-hsg-actions-bar">
+        ${examUrl ? `<a class="btn-ghost btn-sm hsg-deeplink-btn" href="${escapeHtml(examUrl)}" target="_blank" rel="noopener noreferrer">📄 Mở đề (HSG) ↗</a>` : ''}
+        ${ansUrl ? `<a class="btn-ghost btn-sm hsg-deeplink-btn" href="${escapeHtml(ansUrl)}" target="_blank" rel="noopener noreferrer">🔑 Mở đáp án ↗</a>` : ''}
+        ${printUrl ? `<a class="btn-ghost btn-sm hsg-deeplink-btn" href="${escapeHtml(printUrl)}" target="_blank" rel="noopener noreferrer">🖨 In đề</a>` : ''}
+      </div>
+    `;
+  }
+  return { badgeHtml, pagesPillHtml, actionsBarHtml };
+}
+
 function openExamDetailModal(examOrId, opts = {}) {
   const modal = document.getElementById('modal-exam-detail');
   if (!modal) return;
@@ -3833,12 +3952,14 @@ function openExamDetailModal(examOrId, opts = {}) {
     const sub = SUBJECTS[subKey] || SUBJECTS.toan;
     const setNode = eCtx?.setNode || null;
     const duration = eCtx?.duration || sub.defaultTime || 50;
+    const maxScore = Number(eCtx?.maxScore) || Number(node.examMaxScore) || Number(setNode?.scoringTemplate?.maxScore) || sub.maxScore;
     const catId = eCtx?.categoryId || setNode?.examCategoryId || getDefaultCategoryIdForSubject(subKey);
     const cat = getExamCategoryObj(catId);
     const foundDepth = eCtx?.found?.depth || 2;
     const focusSec = M ? M.getNodeMetrics(node, foundDepth).totalSeconds : (Number(node.directSeconds) || 0);
     const safeLink = node.link ? normalizeUrl(node.link) : '';
     const pathLabels = eCtx?.found?.path ? eCtx.found.path.slice(0, -1).map(n => n.name) : (setNode ? [setNode.name] : []);
+    const hsgUi = buildEdHsgSyncUi(node.hsgSyncRef);
 
     activeExamDetailContext = {
       mode: 'unattempted',
@@ -3851,8 +3972,10 @@ function openExamDetailModal(examOrId, opts = {}) {
     metaRowEl.innerHTML = `
       <span class="subject-badge ${subKey}">${escapeHtml(sub.name)}</span>
       <span class="cat-badge-sm" style="margin-top:0;"><span class="cat-dot" style="background:${cat.color};"></span>${escapeHtml(cat.name)}</span>
+      ${hsgUi.badgeHtml}
       ${setNode ? `<button type="button" class="exam-mastery-ref-badge" id="btn-ed-jump-mastery" title="Xem đề này trong tab Chuyên đề">📘 ${escapeHtml(setNode.name)}</button>` : ''}
       <span class="ed-meta-pill">⏱ ${duration} phút chuẩn</span>
+      ${hsgUi.pagesPillHtml}
       ${focusSec > 0 ? `<span class="ed-meta-pill is-focus">🎯 Focus: ${escapeHtml(formatEdFocusSeconds(focusSec))}</span>` : ''}
       ${safeLink ? `<a class="ed-link-pill" href="${escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer">🔗 Mở đề / tài liệu ↗</a>` : ''}
     `;
@@ -3864,9 +3987,11 @@ function openExamDetailModal(examOrId, opts = {}) {
           <div class="ed-hero-sub">Đề thi này nằm trong Bộ đề và chưa có bài làm hoặc điểm số. Bạn có thể bấm <strong>⏱ Thi thật</strong> để bấm giờ trực tiếp hoặc <strong>✎ Nhập điểm ngay</strong> nếu đã làm xong.</div>
         </div>
         <div class="ed-hero-score-wrap">
-          <div class="ed-hero-score is-todo">— <small>/ ${sub.maxScore}</small></div>
+          <div class="ed-hero-score is-todo">— <small>/ ${maxScore}</small></div>
         </div>
       </div>
+
+      ${hsgUi.actionsBarHtml}
 
       ${pathLabels.length ? `
         <div class="ed-section">
@@ -3912,6 +4037,8 @@ function openExamDetailModal(examOrId, opts = {}) {
   const node = opts.node || nodeHit?.node || null;
   const setLabel = setHit?.node?.name || (nodeHit?.path?.length > 1 ? nodeHit.path[nodeHit.path.length - 2].name : 'Bộ đề');
   const safeLink = node?.link ? normalizeUrl(node.link) : '';
+  const hsgSyncRef = exam.hsgSyncRef || node?.hsgSyncRef || null;
+  const hsgUi = buildEdHsgSyncUi(hsgSyncRef);
 
   let focusSec = 0;
   if (nodeHit && M) {
@@ -3933,9 +4060,11 @@ function openExamDetailModal(examOrId, opts = {}) {
   metaRowEl.innerHTML = `
     <span class="subject-badge ${exam.subject}">${escapeHtml(sub.name)}</span>
     <span class="cat-badge-sm" style="margin-top:0;"><span class="cat-dot" style="background:${cat.color};"></span>${escapeHtml(cat.name)}</span>
+    ${hsgUi.badgeHtml}
     ${ref?.nodeId ? `<button type="button" class="exam-mastery-ref-badge" id="btn-ed-jump-mastery" title="Xem đề này trong tab Chuyên đề">📘 ${escapeHtml(setLabel)}</button>` : ''}
     ${exam.date ? `<span class="ed-meta-pill">📅 ${formatDateVN(exam.date)}</span>` : ''}
     <span class="ed-meta-pill">⏱ ${exam.duration || sub.defaultTime} phút</span>
+    ${hsgUi.pagesPillHtml}
     ${focusSec > 0 ? `<span class="ed-meta-pill is-focus">🎯 Focus chữa đề: ${escapeHtml(formatEdFocusSeconds(focusSec))}</span>` : ''}
     ${safeLink ? `<a class="ed-link-pill" href="${escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer">🔗 Mở đề / tài liệu ↗</a>` : ''}
   `;
@@ -3956,7 +4085,8 @@ function openExamDetailModal(examOrId, opts = {}) {
             ? `<div class="ed-est-label">Tự ước lượng</div><div class="ed-hero-score is-ok">${Number(exam.estimatedScore).toFixed(2)} <small>/ ${exam.maxScore}</small></div>`
             : `<div class="ed-hero-score is-pending">⏳ <small>/ ${exam.maxScore}</small></div>`}
         </div>
-      </div>`;
+      </div>
+      ${hsgUi.actionsBarHtml}`;
   } else {
     const tier = getEdScoreTier(exam.totalScore, exam.maxScore, exam.subject);
     let estDiffHtml = '';
@@ -3969,12 +4099,13 @@ function openExamDetailModal(examOrId, opts = {}) {
       <div class="ed-hero-card ${tier.cls}">
         <div class="ed-hero-left">
           <span class="ed-status-pill ${tier.cls}">${tier.label}</span>
-          ${estDiffHtml || `<div class="ed-hero-sub">Tổng điểm chính thức (${escapeHtml(sub.name)})</div>`}
+          ${estDiffHtml || `<div class="ed-hero-sub">Tổng điểm chính thức (${escapeHtml(sub.name)} · Thang ${exam.maxScore}đ)</div>`}
         </div>
         <div class="ed-hero-score-wrap">
           <div class="ed-hero-score ${tier.cls}">${Number(exam.totalScore).toFixed(2)} <small>/ ${exam.maxScore}</small></div>
         </div>
-      </div>`;
+      </div>
+      ${hsgUi.actionsBarHtml}`;
   }
 
   let partsHtml = '';
@@ -3982,17 +4113,18 @@ function openExamDetailModal(examOrId, opts = {}) {
     if (exam.subject === 'hsg' && Array.isArray(exam.scoring?.questions)) {
       partsHtml = `
         <div class="ed-section">
-          <div class="ed-section-title">Điểm từng câu tự luận (${exam.scoring.questions.length} câu)</div>
+          <div class="ed-section-title">Điểm từng câu/phần (${exam.scoring.questions.length} câu · Tổng ${exam.maxScore}đ)</div>
           <div class="ed-hsg-grid">
             ${exam.scoring.questions.map(q => {
               const qMax = Number(q.max) || 3;
               const qScore = Number(q.score) || 0;
+              const qLabel = q.label || `Câu ${q.num}`;
               const pct = Math.max(0, Math.min(100, Math.round((qScore / qMax) * 100)));
               const qTier = pct >= 99.5 ? 'is-strong' : (pct >= 50 ? 'is-ok' : 'is-weak');
               return `
                 <div class="ed-hsg-q-card ${qTier}">
                   <div class="ed-hsg-q-top">
-                    <strong>Câu ${q.num}</strong>
+                    <strong>${escapeHtml(qLabel)}</strong>
                     <span class="ed-q-score ${qTier}">${qScore} / ${qMax}đ</span>
                   </div>
                   <div class="ed-mini-bar"><div class="ed-mini-fill ${qTier}" style="width:${pct}%;"></div></div>
@@ -4282,7 +4414,17 @@ function renderAnalytics() {
   };
 
   document.getElementById('kpi-avg-tn').textContent = `${avgBy('toan')} / ${avgBy('ly')} / ${avgBy('hoa')}`;
-  document.getElementById('kpi-avg-hsg').textContent = avgBy('hsg') === '—' ? '—' : `${avgBy('hsg')} / 20`;
+  const hsgGraded = gradedExams.filter(e => e.subject === 'hsg');
+  const hsgMaxSet = new Set(hsgGraded.map(e => Number(e.maxScore) || 20));
+  if (!hsgGraded.length) {
+    document.getElementById('kpi-avg-hsg').textContent = '—';
+  } else if (hsgMaxSet.size === 1) {
+    const commonMax = [...hsgMaxSet][0];
+    document.getElementById('kpi-avg-hsg').textContent = `${avgBy('hsg')} / ${commonMax}`;
+  } else {
+    const avgPct = Math.round((hsgGraded.reduce((s, e) => s + (Number(e.totalScore) / (Number(e.maxScore) || 20)), 0) / hsgGraded.length) * 100);
+    document.getElementById('kpi-avg-hsg').textContent = `${avgPct}% (đa thang)`;
+  }
 
   const totalMins = allExams.reduce((s, e) => s + (Number(e.duration) || 0), 0);
   document.getElementById('kpi-total-time').textContent = `${Math.floor(totalMins / 60)}g ${totalMins % 60}p`;
@@ -4315,11 +4457,12 @@ function renderAnalytics() {
     });
     const groups = [...groupsMap.values()];
 
-    // Plugin vẽ trực tiếp số điểm trên đỉnh mỗi cột
+    // Plugin vẽ trực tiếp số điểm (hoặc %) trên đỉnh mỗi cột
     const barValueLabelPlugin = {
       id: 'barValueLabelPlugin',
       afterDatasetsDraw(chart) {
         const { ctx } = chart;
+        const isPct = Boolean(chart.config?.options?._isNormalizedPct);
         ctx.save();
         ctx.font = "600 11px 'JetBrains Mono', monospace";
         ctx.fillStyle = '#eef0f6';
@@ -4331,7 +4474,8 @@ function renderAnalytics() {
           meta.data.forEach((barEl, idx) => {
             const val = ds.data[idx];
             if (val === null || val === undefined || Number.isNaN(Number(val))) return;
-            ctx.fillText(Number(val).toFixed(2), barEl.x, barEl.y - 5);
+            const txt = isPct ? `${Math.round(Number(val))}%` : Number(val).toFixed(2);
+            ctx.fillText(txt, barEl.x, barEl.y - 5);
           });
         });
         ctx.restore();
@@ -4342,8 +4486,11 @@ function renderAnalytics() {
       trendGrid.classList.toggle('single-col', groups.length === 1);
       trendGrid.innerHTML = groups.map((g, i) => {
         const scores = g.exams.map(e => Number(e.totalScore));
+        const maxes = [...new Set(g.exams.map(e => Number(e.maxScore) || subInfo.maxScore))];
         const avg = (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(2);
         const maxVal = Math.max(...scores).toFixed(2);
+        const avgPct = Math.round((g.exams.reduce((s, e) => s + (Number(e.totalScore) / (Number(e.maxScore) || subInfo.maxScore)), 0) / g.exams.length) * 100);
+        const scaleChip = maxes.length === 1 ? `Thang ${maxes[0]}đ` : 'Đa thang';
         return `
           <div class="chart-card" data-analytics-cat-id="${escapeHtml(g.cat.id)}">
             <div class="chart-header">
@@ -4352,8 +4499,9 @@ function renderAnalytics() {
                 <h3>${subInfo.name} · ${escapeHtml(g.cat.name)}</h3>
               </div>
               <div class="trend-stats-row">
+                <span class="trend-stat-chip">${scaleChip}</span>
                 <span class="trend-stat-chip"><strong>${g.exams.length}</strong> đề</span>
-                <span class="trend-stat-chip">TB: <strong>${avg}</strong></span>
+                <span class="trend-stat-chip">TB: <strong>${avg}</strong> (${avgPct}%)</span>
                 <span class="trend-stat-chip">Cao nhất: <strong>${maxVal}</strong></span>
               </div>
             </div>
@@ -4366,6 +4514,7 @@ function renderAnalytics() {
       groups.forEach((g, i) => {
         const ctx = document.getElementById(`trend-canvas-${i}`);
         if (!ctx) return;
+        const groupMax = Math.max(...g.exams.map(e => Number(e.maxScore) || subInfo.maxScore), 1);
         const chart = new Chart(ctx, {
           type: 'bar',
           data: {
@@ -4393,13 +4542,17 @@ function renderAnalytics() {
               tooltip: {
                 callbacks: {
                   title: (items) => g.exams[items[0]?.dataIndex]?.name || '',
-                  label: (item) => `Điểm: ${Number(item.raw).toFixed(2)} / ${subInfo.maxScore}`
+                  label: (item) => {
+                    const exMax = Number(g.exams[item.dataIndex]?.maxScore) || groupMax;
+                    const pct = exMax > 0 ? Math.round((Number(item.raw) / exMax) * 100) : 0;
+                    return `Điểm: ${Number(item.raw).toFixed(2)} / ${exMax} (${pct}%)`;
+                  }
                 }
               }
             },
             scales: {
               x: { ticks: { color: '#9398a8' }, grid: { display: false } },
-              y: { min: 0, max: subInfo.maxScore, ticks: { color: '#9398a8' }, grid: { color: '#242632' } }
+              y: { min: 0, max: Math.ceil(groupMax), ticks: { color: '#9398a8' }, grid: { color: '#242632' } }
             }
           },
           plugins: [barValueLabelPlugin]
@@ -4411,12 +4564,16 @@ function renderAnalytics() {
       trendGrid.classList.add('single-col');
       const maxLen = Math.max(...groups.map(g => g.exams.length));
       const labels = Array.from({ length: maxLen }, (_, i) => `Đề #${i + 1}`);
+      const uniqueMaxes = new Set(subExams.map(e => Number(e.maxScore) || subInfo.maxScore));
+      const isNormalizedPct = uniqueMaxes.size > 1;
+      const yMax = isNormalizedPct ? 100 : Math.ceil([...uniqueMaxes][0] || subInfo.maxScore);
 
       trendGrid.innerHTML = `
         <div class="chart-card">
           <div class="chart-header">
             <h3>So sánh phong độ ${subInfo.name} giữa các loại đề</h3>
             <div class="trend-stats-row">
+              ${isNormalizedPct ? `<span class="trend-stat-chip is-pct-note">Đã chuẩn hóa % giữa các thang điểm</span>` : ''}
               <span class="trend-stat-chip"><strong>${groups.length}</strong> loại đề</span>
               <span class="trend-stat-chip">Tổng <strong>${subExams.length}</strong> đề đã chấm</span>
             </div>
@@ -4434,7 +4591,11 @@ function renderAnalytics() {
             labels,
             datasets: groups.map(g => ({
               label: `${g.cat.name} (${g.exams.length})`,
-              data: g.exams.map(e => Number(e.totalScore)),
+              data: g.exams.map(e => {
+                const exMax = Number(e.maxScore) || subInfo.maxScore;
+                const sc = Number(e.totalScore) || 0;
+                return isNormalizedPct ? Math.round((sc / exMax) * 1000) / 10 : sc;
+              }),
               backgroundColor: g.cat.color + 'cc',
               hoverBackgroundColor: g.cat.color,
               borderColor: g.cat.color,
@@ -4447,6 +4608,7 @@ function renderAnalytics() {
           options: {
             responsive: true,
             maintainAspectRatio: false,
+            _isNormalizedPct: isNormalizedPct,
             layout: { padding: { top: 20 } },
             plugins: {
               legend: { labels: { color: '#eef0f6' } },
@@ -4457,13 +4619,29 @@ function renderAnalytics() {
                     const ptIdx = items[0]?.dataIndex;
                     return groups[dsIdx]?.exams[ptIdx]?.name || '';
                   },
-                  label: (item) => `${item.dataset.label}: ${Number(item.raw).toFixed(2)} / ${subInfo.maxScore}`
+                  label: (item) => {
+                    const ex = groups[item.datasetIndex]?.exams[item.dataIndex];
+                    const exMax = Number(ex?.maxScore) || subInfo.maxScore;
+                    const exScore = Number(ex?.totalScore) || 0;
+                    if (isNormalizedPct) {
+                      return `${item.dataset.label}: ${exScore.toFixed(2)}/${exMax}đ · ${Number(item.raw).toFixed(1)}%`;
+                    }
+                    return `${item.dataset.label}: ${Number(item.raw).toFixed(2)} / ${exMax}`;
+                  }
                 }
               }
             },
             scales: {
               x: { ticks: { color: '#9398a8' }, grid: { display: false } },
-              y: { min: 0, max: subInfo.maxScore, ticks: { color: '#9398a8' }, grid: { color: '#242632' } }
+              y: {
+                min: 0,
+                max: yMax,
+                ticks: {
+                  color: '#9398a8',
+                  callback: isNormalizedPct ? (v) => `${v}%` : undefined
+                },
+                grid: { color: '#242632' }
+              }
             }
           },
           plugins: [barValueLabelPlugin]
@@ -5645,23 +5823,90 @@ function bindEvents() {
 
     if (e.target.id === 'btn-hsg-add-q') {
       const nextNum = draftScoring.questions.length + 1;
-      draftScoring.questions.push({ num: nextNum, max: 3, score: 3, note: '' });
+      draftScoring.questions.push({ num: nextNum, label: `Câu ${nextNum}`, max: 3, score: 3, note: '' });
+      draftScoring.presetKey = 'custom';
       renderScoringEditor();
+      return;
+    }
+
+    if (e.target.id === 'btn-hsg-save-set-template') {
+      const M = window.StudyOSMastery;
+      const syncApi = window.StudyOSHsgSetsSync;
+      const setNodeId = activeExamMasteryRef?.setNodeId;
+      const subId = activeExamMasteryRef?.subjectId || 'hsg';
+      if (!M || !setNodeId) {
+        showToast('Chỉ lưu được mẫu khi đề thuộc một Bộ đề cụ thể.');
+        return;
+      }
+      const setHit = M.findNode(setNodeId, subId);
+      if (!setHit?.node) {
+        showToast('Không tìm thấy Bộ đề để lưu mẫu.');
+        return;
+      }
+      const rawTpl = {
+        presetKey: draftScoring.presetKey || 'custom',
+        questions: (draftScoring.questions || []).map((q, i) => ({
+          num: i + 1,
+          label: (q.label || `Câu ${i + 1}`).trim() || `Câu ${i + 1}`,
+          max: Number(q.max) || 1
+        }))
+      };
+      const normalizedTpl = syncApi && typeof syncApi.normalizeScoringTemplate === 'function'
+        ? syncApi.normalizeScoringTemplate(rawTpl)
+        : rawTpl;
+      M.updateNode(subId, setNodeId, {
+        scoringTemplate: normalizedTpl,
+        examMaxScore: normalizedTpl.maxScore
+      }, { source: 'mastery-ui' });
+      syncApi?.recordStudyOSNodeChange?.(setHit.node);
+      showToast(`✓ Đã lưu mẫu "${normalizedTpl.maxScore}đ (${normalizedTpl.questions.length} câu)" cho Bộ đề "${setHit.node.name}"!`);
       return;
     }
 
     const hsgDel = e.target.closest('[data-hsg-del]');
     if (hsgDel) {
       const idx = Number(hsgDel.dataset.hsgDel);
+      const qLbl = draftScoring.questions[idx]?.label || `Câu ${idx + 1}`;
       const ok = await askConfirm({
-        title: `Xóa Câu ${idx + 1}?`,
-        message: 'Câu này sẽ bị xóa khỏi bảng điểm tự luận của đề.',
+        title: `Xóa ${qLbl}?`,
+        message: 'Câu/phần này sẽ bị xóa khỏi bảng điểm của đề.',
         confirmText: 'Xóa câu',
         danger: true
       });
       if (!ok) return;
       draftScoring.questions.splice(idx, 1);
       draftScoring.questions.forEach((q, i) => { q.num = i + 1; });
+      draftScoring.presetKey = 'custom';
+      renderScoringEditor();
+    }
+  });
+
+  scoringWrap.addEventListener('change', async (e) => {
+    const presetSel = e.target.closest('#hsg-scoring-preset-select');
+    if (presetSel) {
+      const val = presetSel.value;
+      if (val === 'custom') {
+        draftScoring.presetKey = 'custom';
+        return;
+      }
+      const presetsObj = window.StudyOSHsgSetsSync?.SCORING_PRESETS;
+      const preset = presetsObj?.[val];
+      if (!preset) return;
+      const hasEdits = (draftScoring.questions || []).some(q =>
+        Number(q.score) !== Number(q.max) || (q.note && q.note.trim())
+      );
+      if (hasEdits) {
+        const ok = await askConfirm({
+          title: 'Đổi mẫu thang điểm?',
+          message: `Áp dụng mẫu "${preset.label}" sẽ đặt lại điểm các câu hiện tại của đề này.`,
+          confirmText: 'Áp dụng mẫu'
+        });
+        if (!ok) {
+          presetSel.value = draftScoring.presetKey || 'custom';
+          return;
+        }
+      }
+      draftScoring = createEmptyScoring('hsg', preset);
       renderScoringEditor();
     }
   });
@@ -5689,6 +5934,16 @@ function bindEvents() {
       return;
     }
 
+    const hsgLabel = e.target.closest('[data-hsg-label]');
+    if (hsgLabel) {
+      const idx = Number(hsgLabel.dataset.hsgLabel);
+      if (draftScoring.questions[idx]) {
+        draftScoring.questions[idx].label = hsgLabel.value;
+        draftScoring.presetKey = 'custom';
+      }
+      return;
+    }
+
     const hsgScore = e.target.closest('[data-hsg-score]');
     if (hsgScore) {
       const idx = Number(hsgScore.dataset.hsgScore);
@@ -5703,8 +5958,19 @@ function bindEvents() {
 
     const hsgMax = e.target.closest('[data-hsg-max]');
     if (hsgMax) {
-      draftScoring.questions[Number(hsgMax.dataset.hsgMax)].max = round2(hsgMax.value);
-      updateExamTotalBanner();
+      const idx = Number(hsgMax.dataset.hsgMax);
+      const q = draftScoring.questions[idx];
+      if (q) {
+        const newMax = round2(Math.max(0.25, Number(hsgMax.value) || 0.25));
+        const wasLost = Number(q.score) < Number(q.max);
+        q.max = newMax;
+        draftScoring.presetKey = 'custom';
+        const scoreEl = scoringWrap.querySelector(`[data-hsg-score="${idx}"]`);
+        if (scoreEl) scoreEl.max = String(newMax);
+        const nowLost = Number(q.score) < Number(q.max);
+        updateExamTotalBanner();
+        if (wasLost !== nowLost) renderScoringEditor();
+      }
       return;
     }
 
@@ -5738,6 +6004,16 @@ function bindEvents() {
 
     const cleanScoring = JSON.parse(JSON.stringify(draftScoring));
     if (cleanScoring.parts) ['p1', 'p2', 'p3'].forEach(k => { cleanScoring.parts[k].open = false; });
+    if (subject === 'hsg') {
+      cleanScoring.maxScore = max;
+      if (Array.isArray(cleanScoring.questions)) {
+        cleanScoring.questions.forEach((q, idx) => {
+          q.num = idx + 1;
+          q.label = String(q.label || `Câu ${idx + 1}`).trim() || `Câu ${idx + 1}`;
+          q.max = round2(Math.max(0.25, Number(q.max) || 0.25));
+        });
+      }
+    }
 
     const payload = {
       id: id || uid(),
@@ -5749,13 +6025,14 @@ function bindEvents() {
       pending: isPending,
       estimatedScore,
       totalScore: isPending ? null : total,
-      maxScore: isPending ? SUBJECTS[subject].maxScore : max,
+      maxScore: isPending ? (subject === 'hsg' ? max : SUBJECTS[subject].maxScore) : max,
       scoring: cleanScoring,
       topics: document.getElementById('exam-topics').value.trim(),
       reasons: selectedReasons,
       mistakes: document.getElementById('exam-mistakes').value.trim(),
       comment: document.getElementById('exam-comment').value.trim(),
-      createdAt: existingExam?.createdAt || Date.now()
+      createdAt: existingExam?.createdAt || Date.now(),
+      updatedAt: Date.now()
     };
 
     if (existingExam?.hsgInboxId) {
@@ -5774,7 +6051,8 @@ function bindEvents() {
             name: payload.name || 'Đề thi mới',
             nodeKind: 'exam',
             examDuration: duration,
-            examSubject: subject
+            examSubject: subject,
+            examMaxScore: payload.maxScore
           },
           { skipSave: true, source: 'exam-modal-quick-add' }
         );
@@ -5790,6 +6068,21 @@ function bindEvents() {
       payload.masteryRef = refToKeep;
     }
 
+    // Bảo toàn hsgSyncRef từ existingExam, activeExamHsgSyncRef hoặc từ node masteryRef
+    let hsgRefToKeep = existingExam?.hsgSyncRef
+      ? { ...existingExam.hsgSyncRef }
+      : (activeExamHsgSyncRef ? { ...activeExamHsgSyncRef } : null);
+    if (!hsgRefToKeep && payload.masteryRef?.nodeId && window.StudyOSMastery?.findNode) {
+      const hit = window.StudyOSMastery.findNode(payload.masteryRef.nodeId, payload.masteryRef.subjectId);
+      if (hit?.node?.hsgSyncRef) {
+        hsgRefToKeep = { ...hit.node.hsgSyncRef };
+      }
+    }
+    if (hsgRefToKeep) {
+      payload.hsgSyncRef = hsgRefToKeep;
+      delete payload.hsgDetached;
+    }
+
     if (id) {
       const idx = state.exams.findIndex(x => x.id === id);
       if (idx !== -1) state.exams[idx] = payload;
@@ -5799,6 +6092,7 @@ function bindEvents() {
 
     saveState();
     activeExamMasteryRef = null;
+    activeExamHsgSyncRef = null;
     activeExamPresetCategoryId = '';
     document.getElementById('modal-exam').classList.add('hidden');
     renderExamsTable();
@@ -5807,6 +6101,7 @@ function bindEvents() {
     window.dispatchEvent(new CustomEvent('studyos:exam-saved', {
       detail: { exam: payload, prevTotalScore, prevPending }
     }));
+    window.StudyOSHsgSetsSync?.recordStudyOSExamChange?.(payload);
     showToast(isPending
       ? 'Đã lưu đề ở trạng thái Chờ chấm!'
       : `Đã lưu kết quả: ${payload.totalScore}/${payload.maxScore} điểm!`

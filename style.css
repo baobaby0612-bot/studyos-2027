@@ -3788,3 +3788,103 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   flex-wrap: wrap;
 }
 
+
+/* ===== Phase 2 (HSG Exam Sets Sync): Flexible Scoring, Badges & Multi-scale Analytics ===== */
+.hsg-scoring-header {
+  flex-direction: column;
+  align-items: stretch !important;
+  gap: 10px;
+}
+.hsg-scoring-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.hsg-preset-select {
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  background: var(--bg-input, #14151c);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.hsg-label-input {
+  width: 112px;
+  min-width: 84px;
+  flex: 0 0 auto;
+  padding: 5px 8px !important;
+  font-size: 12.5px !important;
+  font-weight: 600;
+}
+.hsg-score-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.hsg-max-reached {
+  font-size: 12px;
+  color: var(--sub-hoa, #81c995);
+  margin-left: 6px;
+}
+.hsg-q-del-btn {
+  margin-left: auto;
+}
+.hsg-source-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(242, 139, 130, 0.14);
+  color: #f6a59e;
+  border: 1px solid rgba(242, 139, 130, 0.35);
+  white-space: nowrap;
+}
+.hsg-source-badge.is-sm {
+  padding: 1px 6px;
+  font-size: 10.5px;
+}
+.hsg-detached-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  background: rgba(253, 214, 99, 0.12);
+  color: #fdd663;
+  border: 1px solid rgba(253, 214, 99, 0.3);
+}
+.ed-hsg-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.hsg-deeplink-btn {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-color: rgba(159, 133, 247, 0.35) !important;
+  color: var(--accent-hover, #b8a3ff) !important;
+}
+.hsg-deeplink-btn:hover {
+  background: rgba(159, 133, 247, 0.14) !important;
+}
+.hsg-deeplink-btn.is-compact {
+  padding: 3px 7px;
+  font-size: 11.5px;
+}
+.trend-stat-chip.is-pct-note {
+  background: rgba(159, 133, 247, 0.15);
+  color: var(--accent-hover, #c4b5fd);
+  border-color: rgba(159, 133, 247, 0.35);
+}

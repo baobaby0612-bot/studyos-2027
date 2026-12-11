@@ -2590,3 +2590,68 @@ body.mastery-is-dragging * {
     max-width: calc(100% - 16px);
   }
 }
+
+/* ===== Phase 2 (HSG Exam Sets Sync): Kho HSG Panel Bar, Scale Pill & Deep-link Grid ===== */
+.mastery-hsg-sets-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+}
+.mastery-hsg-sets-bar.has-top-border {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.mastery-hsg-sets-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.mastery-hsg-sets-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mastery-restore-hsg-btn {
+  border-color: rgba(253, 214, 99, 0.38) !important;
+  color: #fdd663 !important;
+}
+.mastery-scale-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(138, 180, 248, 0.12);
+  color: #8ab4f8;
+  border: 1px solid rgba(138, 180, 248, 0.28);
+  white-space: nowrap;
+}
+.batch-hsg-sync-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-main);
+  cursor: pointer;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(242, 139, 130, 0.08);
+  border: 1px solid rgba(242, 139, 130, 0.25);
+}
+.batch-hsg-sync-check input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent, #9f85f7);
+}
+.mastery-grid-sel-actions {
+  flex-wrap: wrap;
+}

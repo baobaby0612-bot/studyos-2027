@@ -911,6 +911,16 @@
                     <input type="number" id="edit-mn-set-dur" min="0" max="360" placeholder="0 = mặc định môn" />
                   </div>
                 </div>
+                <div class="form-row-2" id="edit-mn-scoring-tpl-row" style="margin-top:8px;">
+                  <div class="form-group" style="margin:0;">
+                    <label for="edit-mn-scoring-preset">Thang điểm mặc định</label>
+                    <select id="edit-mn-scoring-preset"></select>
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label for="edit-mn-scoring-maxes">Điểm từng câu/phần <small id="edit-mn-scoring-total-hint" style="color:var(--accent);">(Tổng 20đ)</small></label>
+                    <input type="text" id="edit-mn-scoring-maxes" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="VD: 4, 4, 3, 3, 3, 3" />
+                  </div>
+                </div>
                 <div class="mastery-auto-level-controls">
                   <button type="button" class="btn-ghost btn-sm" id="btn-mn-apply-cat-to-exams">Áp dụng Loại đề này cho các đề đã chấm bên trong</button>
                 </div>
@@ -1059,6 +1069,14 @@
               <div class="form-group">
                 <label for="batch-ex-category">Loại đề (phân tách biểu đồ &amp; bảng luyện đề)</label>
                 <select id="batch-ex-category"></select>
+              </div>
+              <div class="form-group hidden" id="batch-ex-hsg-options">
+                <label for="batch-ex-scoring-preset">Thang điểm mặc định (HSG Toán)</label>
+                <select id="batch-ex-scoring-preset"></select>
+                <label class="batch-hsg-sync-check" id="batch-ex-sync-hsg-wrap" style="margin-top:8px;">
+                  <input type="checkbox" id="batch-ex-sync-hsg" />
+                  <span>🔗 Đồng bộ Bộ đề này sang Kho Bộ Đề Riêng (HSG)</span>
+                </label>
               </div>
               <div class="outline-live-preview has-data" id="batch-ex-preview"></div>
               <div class="modal-footer">
@@ -1537,6 +1555,45 @@
     catSel.value = selectedCatId && cats.some(c => c.id === selectedCatId) ? selectedCatId : '';
   }
 
+  function populateScoringPresetSelect(selEl, selectedKey) {
+    if (!selEl) return;
+    const presetsObj = window.StudyOSHsgSetsSync?.SCORING_PRESETS || {
+      hsg_tphcm_6: { key: 'hsg_tphcm_6', label: 'HSG TP.HCM 6 câu (4-4-3-3-3-3 = 20đ)' }
+    };
+    const key = selectedKey || 'hsg_tphcm_6';
+    selEl.innerHTML = Object.values(presetsObj).map(p =>
+      `<option value="${escapeHtml(p.key)}" ${key === p.key ? 'selected' : ''}>${escapeHtml(p.label)}</option>`
+    ).join('') + `<option value="custom" ${!presetsObj[key] ? 'selected' : ''}>Tùy chỉnh cấu trúc</option>`;
+  }
+
+  function parseScoringMaxesInput(str, existingTpl = null) {
+    const nums = String(str || '')
+      .split(/[,;\s+/]+/)
+      .map(s => Number(s.replace(/đ/gi, '').trim()))
+      .filter(n => Number.isFinite(n) && n > 0);
+    if (!nums.length) return null;
+    const oldQs = Array.isArray(existingTpl?.questions) ? existingTpl.questions : [];
+    const questions = nums.map((mx, idx) => ({
+      num: idx + 1,
+      label: oldQs[idx]?.label || `Câu ${idx + 1}`,
+      max: Math.round(Math.min(100, Math.max(0.25, mx)) * 100) / 100
+    }));
+    const syncApi = window.StudyOSHsgSetsSync;
+    return syncApi && typeof syncApi.normalizeScoringTemplate === 'function'
+      ? syncApi.normalizeScoringTemplate({ presetKey: 'custom', questions })
+      : { presetKey: 'custom', maxScore: questions.reduce((s, q) => s + q.max, 0), questions };
+  }
+
+  function updateEditScoringHint() {
+    const maxInp = document.getElementById('edit-mn-scoring-maxes');
+    const hintEl = document.getElementById('edit-mn-scoring-total-hint');
+    if (!maxInp || !hintEl) return;
+    const parsed = parseScoringMaxesInput(maxInp.value);
+    hintEl.textContent = parsed
+      ? `(Tổng ${parsed.maxScore}đ · ${parsed.questions.length} câu)`
+      : '(Nhập số, cách nhau dấu phẩy)';
+  }
+
   function updateNodeEditKindUI() {
     const kindSel = document.getElementById('edit-mn-kind');
     if (!kindSel) return;
@@ -1594,6 +1651,18 @@
     if (setDurInp) setDurInp.value = node.examDuration > 0 ? String(node.examDuration) : '';
     const examDurInp = document.getElementById('edit-mn-exam-dur');
     if (examDurInp) examDurInp.value = node.examDuration > 0 ? String(node.examDuration) : '';
+
+    const scoringPresetSel = document.getElementById('edit-mn-scoring-preset');
+    const scoringMaxesInp = document.getElementById('edit-mn-scoring-maxes');
+    if (scoringPresetSel && scoringMaxesInp) {
+      const syncApi = window.StudyOSHsgSetsSync;
+      const defMax = (typeof SUBJECTS !== 'undefined' && SUBJECTS[subject.id]?.maxScore) || 20;
+      const rawTpl = node.scoringTemplate || (subject.id === 'hsg' ? null : { presetKey: 'essay_10_5q', questions: [{ num: 1, label: 'Câu 1', max: 2 }, { num: 2, label: 'Câu 2', max: 2 }, { num: 3, label: 'Câu 3', max: 2 }, { num: 4, label: 'Câu 4', max: 2 }, { num: 5, label: 'Câu 5', max: 2 }] });
+      const tpl = syncApi?.normalizeScoringTemplate ? syncApi.normalizeScoringTemplate(rawTpl) : { presetKey: 'hsg_tphcm_6', maxScore: defMax, questions: [{ max: 4 }, { max: 4 }, { max: 3 }, { max: 3 }, { max: 3 }, { max: 3 }] };
+      populateScoringPresetSelect(scoringPresetSel, tpl.presetKey);
+      scoringMaxesInp.value = tpl.questions.map(q => q.max).join(', ');
+      updateEditScoringHint();
+    }
 
     const examResultEl = document.getElementById('edit-mn-exam-result-info');
     if (examResultEl && M && typeof M.resolveExamContext === 'function') {
@@ -1767,6 +1836,27 @@
         populateBatchCategoryOptions(found.node.examCategoryId || '__auto__');
       }
     }
+
+    const hsgOptsBox = document.getElementById('batch-ex-hsg-options');
+    const syncWrap = document.getElementById('batch-ex-sync-hsg-wrap');
+    const syncCb = document.getElementById('batch-ex-sync-hsg');
+    const presetSel = document.getElementById('batch-ex-scoring-preset');
+    if (hsgOptsBox) {
+      const isHsg = subId === 'hsg';
+      hsgOptsBox.classList.toggle('hidden', !isHsg);
+      if (isHsg) {
+        if (syncWrap) syncWrap.classList.toggle('hidden', Boolean(parentId));
+        if (syncCb && !parentId) syncCb.checked = false;
+        if (presetSel) {
+          const presetsObj = window.StudyOSHsgSetsSync?.SCORING_PRESETS || {
+            hsg_tphcm_6: { key: 'hsg_tphcm_6', label: 'HSG TP.HCM 6 câu (4-4-3-3-3-3 = 20đ)' }
+          };
+          presetSel.innerHTML = Object.values(presetsObj).map(p =>
+            `<option value="${escapeHtml(p.key)}" ${p.key === 'hsg_tphcm_6' ? 'selected' : ''}>${escapeHtml(p.label)}</option>`
+          ).join('');
+        }
+      }
+    }
     updateBatchExamsPreview();
   }
 
@@ -1892,37 +1982,64 @@
   function renderMasteryHsgPanel(curSub) {
     const panelWrap = document.getElementById('mastery-hsg-sync-panel');
     if (!panelWrap) return;
-    const hsg = getHsgTopicSummary();
-    if (!curSub || curSub.id !== 'hsg' || !hsg || !Array.isArray(hsg.topics) || !hsg.topics.length) {
+    if (!curSub || curSub.id !== 'hsg') {
       panelWrap.innerHTML = '';
       return;
     }
 
-    const done = Number(hsg.totalDone) || 0;
-    const review = Number(hsg.totalReview) || 0;
-    const total = Number(hsg.totalProblems) || 0;
-    const pct = total ? Math.round((done / total) * 100) : 0;
+    const M = window.StudyOSMastery;
+    const syncApi = window.StudyOSHsgSetsSync;
+    let syncedSetsCount = 0;
+    let syncedExamsTotal = 0;
+    let syncedExamsDone = 0;
+    if (M && typeof M.walkSubject === 'function') {
+      M.walkSubject(curSub, (node) => {
+        if (node.nodeKind === 'exam_set' && (node.hsgSyncRef?.setId || node.syncToHsg)) {
+          syncedSetsCount++;
+          const m = M.getNodeMetrics(node, 1);
+          syncedExamsTotal += Number(m.examCount) || 0;
+          syncedExamsDone += Number(m.examDoneCount) || 0;
+        }
+      });
+    }
+    const dismissedKeys = Array.isArray(state?.settings?.hsgDismissedSyncKeys)
+      ? state.settings.hsgDismissedSyncKeys
+      : [];
+    const hsg = getHsgTopicSummary();
+    const hasBank = Boolean(hsg && Array.isArray(hsg.topics) && hsg.topics.length);
+    const hasSetsBar = syncedSetsCount > 0 || dismissedKeys.length > 0;
 
-    const itemsHtml = hsg.topics.map((t) => {
-      const tDone = Number(t.done) || 0;
-      const tRev = Number(t.review) || 0;
-      const tTot = Number(t.total) || 0;
-      const tPct = tTot ? Math.round((tDone / tTot) * 100) : 0;
-      return `
-        <div class="mastery-hsg-item">
-          <div class="mastery-hsg-item-top">
-            <span class="mastery-hsg-item-name" title="${escapeHtml(t.shortName || t.id)}">${escapeHtml(t.shortName || t.id)}</span>
-            <span class="mastery-hsg-item-meta">${tDone}/${tTot}${tRev > 0 ? ` · <span class="mastery-hsg-review-tag">${tRev} ôn</span>` : ''}</span>
-          </div>
-          <div class="mastery-hsg-bar-track">
-            <div class="mastery-hsg-bar-fill" style="width:${tPct}%;"></div>
-          </div>
-        </div>
-      `;
-    }).join('');
+    if (!hasBank && !hasSetsBar) {
+      panelWrap.innerHTML = '';
+      return;
+    }
 
-    panelWrap.innerHTML = `
-      <div class="mastery-hsg-panel">
+    let bankHtml = '';
+    if (hasBank) {
+      const done = Number(hsg.totalDone) || 0;
+      const review = Number(hsg.totalReview) || 0;
+      const total = Number(hsg.totalProblems) || 0;
+      const pct = total ? Math.round((done / total) * 100) : 0;
+
+      const itemsHtml = hsg.topics.map((t) => {
+        const tDone = Number(t.done) || 0;
+        const tRev = Number(t.review) || 0;
+        const tTot = Number(t.total) || 0;
+        const tPct = tTot ? Math.round((tDone / tTot) * 100) : 0;
+        return `
+          <div class="mastery-hsg-item">
+            <div class="mastery-hsg-item-top">
+              <span class="mastery-hsg-item-name" title="${escapeHtml(t.shortName || t.id)}">${escapeHtml(t.shortName || t.id)}</span>
+              <span class="mastery-hsg-item-meta">${tDone}/${tTot}${tRev > 0 ? ` · <span class="mastery-hsg-review-tag">${tRev} ôn</span>` : ''}</span>
+            </div>
+            <div class="mastery-hsg-bar-track">
+              <div class="mastery-hsg-bar-fill" style="width:${tPct}%;"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      bankHtml = `
         <div class="mastery-hsg-head">
           <div class="mastery-hsg-head-info">
             <div class="mastery-hsg-head-title">📐 Tiến độ đồng bộ từ Ngân hàng đề HSG Toán (${pct}%)</div>
@@ -1934,6 +2051,32 @@
           </div>
         </div>
         <div class="mastery-hsg-grid">${itemsHtml}</div>
+      `;
+    }
+
+    let setsBarHtml = '';
+    if (hasSetsBar) {
+      const hsgSetsUrl = syncApi && typeof syncApi.buildExamDeepLink === 'function'
+        ? normalizeUrl(syncApi.buildExamDeepLink('', '', {}))
+        : HSG_BANK_URL;
+      setsBarHtml = `
+        <div class="mastery-hsg-sets-bar ${hasBank ? 'has-top-border' : ''}">
+          <div class="mastery-hsg-sets-info">
+            <span class="hsg-source-badge">🔗 Kho Bộ Đề Riêng HSG</span>
+            <span><strong>${syncedSetsCount}</strong> bộ đề · <strong>${syncedExamsDone}/${syncedExamsTotal}</strong> đề xong</span>
+          </div>
+          <div class="mastery-hsg-sets-actions">
+            ${dismissedKeys.length > 0 ? `<button type="button" class="btn-ghost btn-sm mastery-restore-hsg-btn" id="btn-restore-hsg-dismissed">↻ Khôi phục bộ đề HSG đã ẩn (${dismissedKeys.length})</button>` : ''}
+            ${hsgSetsUrl ? `<a class="btn-ghost btn-sm" href="${escapeHtml(hsgSetsUrl)}" target="_blank" rel="noopener noreferrer">↗ Mở Kho Bộ Đề HSG</a>` : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    panelWrap.innerHTML = `
+      <div class="mastery-hsg-panel">
+        ${bankHtml}
+        ${setsBarHtml}
       </div>
     `;
   }
@@ -2081,6 +2224,28 @@
     return parts.join('');
   }
 
+  function buildHsgExamQuickLinksHtml(hsgSyncRef, compact = false) {
+    if (!hsgSyncRef || !hsgSyncRef.setId || !hsgSyncRef.examId) return '';
+    const syncApi = window.StudyOSHsgSetsSync;
+    if (!syncApi || typeof syncApi.buildExamDeepLink !== 'function') return '';
+    const examUrl = normalizeUrl(syncApi.buildExamDeepLink(hsgSyncRef.setId, hsgSyncRef.examId, { tab: 'exam' }));
+    const hasAnswer = Boolean(hsgSyncRef.answerPages?.start || hsgSyncRef.mode === 'katex' || hsgSyncRef.mode === 'hybrid');
+    const ansUrl = hasAnswer ? normalizeUrl(syncApi.buildExamDeepLink(hsgSyncRef.setId, hsgSyncRef.examId, { tab: 'answer' })) : '';
+    const printUrl = normalizeUrl(syncApi.buildExamDeepLink(hsgSyncRef.setId, hsgSyncRef.examId, { tab: 'exam', action: 'print' }));
+
+    if (compact) {
+      return `
+        ${examUrl ? `<a class="btn-ghost btn-sm hsg-deeplink-btn is-compact" href="${escapeHtml(examUrl)}" target="_blank" rel="noopener noreferrer" title="Mở đề bên Kho HSG" data-stop-prop="1">📄 Đề ↗</a>` : ''}
+        ${ansUrl ? `<a class="btn-ghost btn-sm hsg-deeplink-btn is-compact" href="${escapeHtml(ansUrl)}" target="_blank" rel="noopener noreferrer" title="Mở đáp án bên Kho HSG" data-stop-prop="1">🔑 ĐÁ ↗</a>` : ''}
+      `;
+    }
+    return `
+      ${examUrl ? `<a class="btn-ghost btn-sm hsg-deeplink-btn" href="${escapeHtml(examUrl)}" target="_blank" rel="noopener noreferrer" data-stop-prop="1">📄 Mở đề ↗</a>` : ''}
+      ${ansUrl ? `<a class="btn-ghost btn-sm hsg-deeplink-btn" href="${escapeHtml(ansUrl)}" target="_blank" rel="noopener noreferrer" data-stop-prop="1">🔑 Đáp án ↗</a>` : ''}
+      ${printUrl ? `<a class="btn-ghost btn-sm hsg-deeplink-btn" href="${escapeHtml(printUrl)}" target="_blank" rel="noopener noreferrer" data-stop-prop="1">🖨 In</a>` : ''}
+    `;
+  }
+
   function renderGridSelectedCardHtml(sub, setNode, examNode) {
     if (!examNode) {
       return `<div class="mastery-sub-empty">Chưa có đề nào trong lưới. Bấm <strong>+ Sinh thêm đề</strong> để tạo nhanh!</div>`;
@@ -2089,13 +2254,14 @@
     const eCtx = M && typeof M.resolveExamContext === 'function' ? M.resolveExamContext(sub.id, examNode.id) : null;
     const linkedExam = eCtx?.linkedExam || (M ? M.getLinkedExam(examNode) : null);
     const duration = eCtx?.duration || 50;
+    const maxScoreHint = Number(eCtx?.maxScore) || Number(examNode.examMaxScore) || Number(setNode?.scoringTemplate?.maxScore) || (typeof SUBJECTS !== 'undefined' && SUBJECTS[sub.id]?.maxScore) || 20;
     const scoreCls = getExamScoreLevelClass(linkedExam);
     const m = M ? M.getNodeMetrics(examNode, 2) : getTopicMetrics(examNode);
 
     let resultHtml = '';
     let chipsBlock = '';
     if (!linkedExam) {
-      resultHtml = `<span class="mastery-exam-score-pill is-todo">Chưa làm · ${duration}p</span>`;
+      resultHtml = `<span class="mastery-exam-score-pill is-todo">Chưa làm · ${duration}p · ${maxScoreHint}đ</span>`;
     } else if (linkedExam.pending) {
       const estHtml = (linkedExam.estimatedScore !== null && linkedExam.estimatedScore !== undefined)
         ? `<span class="mastery-exam-date">Ước lượng: ${Number(linkedExam.estimatedScore).toFixed(2)}đ</span>`
@@ -2126,6 +2292,7 @@
       : '';
     const noteText = examNode.note || linkedExam?.mistakes || '';
     const safeLink = examNode.link ? normalizeUrl(examNode.link) : '';
+    const hsgLinksHtml = buildHsgExamQuickLinksHtml(examNode.hsgSyncRef, false);
 
     return `
       <div class="mastery-grid-selected-card ${scoreCls}" data-selected-exam-id="${examNode.id}">
@@ -2140,6 +2307,7 @@
         ${chipsBlock ? `<div class="is-detail-clickable" data-mn-exam-detail="${examNode.id}">${chipsBlock}</div>` : ''}
         ${noteText ? `<div class="mastery-sub-note is-detail-clickable" data-mn-exam-detail="${examNode.id}">${escapeHtml(noteText)}</div>` : ''}
         <div class="mastery-grid-sel-actions">
+          ${hsgLinksHtml}
           <button type="button" class="btn-ghost btn-sm" data-mn-exam-detail="${examNode.id}">🔍 Chi tiết</button>
           <button type="button" class="btn-ghost btn-sm mastery-exam-timer-btn" data-mn-exam-timer="${examNode.id}">⏱ Thi thật</button>
           <button type="button" class="btn-primary btn-sm mastery-exam-grade-btn" data-mn-exam-grade="${examNode.id}">${linkedExam && !linkedExam.pending ? '✎ Sửa điểm' : '✎ Nhập điểm'}</button>
@@ -2158,6 +2326,7 @@
     const eCtx = M && typeof M.resolveExamContext === 'function' ? M.resolveExamContext(sub.id, node.id) : null;
     const linkedExam = eCtx?.linkedExam || (M ? M.getLinkedExam(node) : null);
     const duration = eCtx?.duration || 50;
+    const maxScoreHint = Number(eCtx?.maxScore) || Number(node.examMaxScore) || (typeof SUBJECTS !== 'undefined' && SUBJECTS[sub.id]?.maxScore) || 20;
     const scoreCls = getExamScoreLevelClass(linkedExam);
 
     const statusKey = m.derivedStatus || 'todo';
@@ -2172,7 +2341,7 @@
     let resultMetaHtml = '';
     let detailChipsHtml = '';
     if (!linkedExam) {
-      resultMetaHtml = `<span class="mastery-exam-score-pill is-todo">Chưa làm · ${duration}p</span>`;
+      resultMetaHtml = `<span class="mastery-exam-score-pill is-todo">Chưa làm · ${duration}p · ${maxScoreHint}đ</span>`;
     } else if (linkedExam.pending) {
       const estTag = (linkedExam.estimatedScore !== null && linkedExam.estimatedScore !== undefined)
         ? `<span class="mastery-exam-date">Ước lượng: ${Number(linkedExam.estimatedScore).toFixed(2)}đ</span>`
@@ -2196,12 +2365,14 @@
     const prioHtml = (node.priority && PRIORITY_META[node.priority])
       ? `<span class="mastery-prio-badge ${PRIORITY_META[node.priority].cls}">${PRIORITY_META[node.priority].label}</span>`
       : '';
+    const hsgQuickLinksHtml = buildHsgExamQuickLinksHtml(node.hsgSyncRef, true);
 
     const notePreview = node.note || (linkedExam && !linkedExam.pending ? (linkedExam.mistakes || '') : '');
     const statusDotHtml = `<button type="button" class="status-dot mastery-node-status-dot ${statusKey}" data-mn-status="${node.id}" title="Trạng thái: ${escapeHtml(statusLabel)} (nhấn để đổi)">${statusSym}</button>`;
     const gradeLabel = linkedExam && !linkedExam.pending ? '✎ Sửa điểm' : '✎ Nhập điểm';
     const actionsHtml = `
       <div class="exam-action-group">
+        ${hsgQuickLinksHtml}
         <button type="button" class="btn-ghost btn-sm mastery-exam-timer-btn" data-mn-exam-timer="${node.id}" title="Bấm giờ Thi thật cho đề này">⏱ Thi</button>
         <button type="button" class="btn-ghost btn-sm accent-outline mastery-exam-grade-btn" data-mn-exam-grade="${node.id}">${gradeLabel}</button>
         <button type="button" class="mastery-focus-btn" data-mn-focus="${node.id}" title="Bắt đầu Focus chữa đề bên Pomodoro">▶ Focus</button>
@@ -2274,11 +2445,30 @@
     const catChipHtml = catObj
       ? `<span class="mastery-cat-chip" title="Loại đề liên kết"><span class="cat-dot" style="background:${catObj.color};"></span>${escapeHtml(catObj.name)}</span>`
       : '';
+    let hsgSetBadgeHtml = '';
+    if (isExamSet && (node.hsgSyncRef?.setId || node.syncToHsg)) {
+      const syncApi = window.StudyOSHsgSetsSync;
+      const modeMap = { pdf: 'PDF', katex: 'KaTeX', hybrid: 'Hybrid' };
+      const modeTxt = modeMap[node.hsgSyncRef?.mode] || '';
+      const setId = node.hsgSyncRef?.setId || node.id;
+      const setUrl = syncApi && typeof syncApi.buildExamDeepLink === 'function'
+        ? normalizeUrl(syncApi.buildExamDeepLink(setId, '', {}))
+        : '';
+      hsgSetBadgeHtml = `<span class="hsg-source-badge" title="Đồng bộ 2 chiều với Kho Bộ Đề Riêng HSG">🔗 Kho HSG${modeTxt ? ` · ${modeTxt}` : ''}</span>`;
+      if (setUrl) {
+        hsgSetBadgeHtml += `<a class="btn-ghost btn-sm hsg-deeplink-btn is-compact" href="${escapeHtml(setUrl)}" target="_blank" rel="noopener noreferrer" title="Mở bộ đề này bên Kho Bộ Đề HSG" data-stop-prop="1">↗ Kho HSG</a>`;
+      }
+    }
+    const setTplMax = Number(node.scoringTemplate?.maxScore) || Number(node.examMaxScore) || 0;
+    const scalePillHtml = isExamSet && setTplMax > 0
+      ? `<span class="mastery-scale-pill" title="Thang điểm mặc định của bộ đề">Thang ${setTplMax}đ</span>`
+      : '';
+
     let kindBadgeHtml = '';
     if (m.isHybrid) {
-      kindBadgeHtml = `<span class="mastery-hybrid-badge" title="Sách vừa có Chuyên đề vừa có Đề thi">📚+📝 Sách lai</span>${catChipHtml}`;
+      kindBadgeHtml = `<span class="mastery-hybrid-badge" title="Sách vừa có Chuyên đề vừa có Đề thi">📚+📝 Sách lai</span>${catChipHtml}${hsgSetBadgeHtml}${scalePillHtml}`;
     } else if (isExamSet) {
-      kindBadgeHtml = `<span class="mastery-exam-set-badge">🗂 Bộ đề</span>${catChipHtml}`;
+      kindBadgeHtml = `<span class="mastery-exam-set-badge">🗂 Bộ đề</span>${catChipHtml}${hsgSetBadgeHtml}${scalePillHtml}`;
     }
 
     const highlightCls = [
@@ -2286,11 +2476,12 @@
       (!ctx.hasSearch && ctx.isLevelFiltered && !m.hasChildren && evalInfo.selfFilterMatch) ? 'is-filter-match' : ''
     ].filter(Boolean).join(' ');
 
+    const eSub = M && typeof M.resolveExamSubject === 'function' ? M.resolveExamSubject(sub.id, node, []) : sub.id;
+    const maxHint = setTplMax || (typeof SUBJECTS !== 'undefined' && SUBJECTS[eSub]?.maxScore) || 10;
+
     let subMetaHtml = '';
     if (isPureExamSet) {
       const donePct = m.examCount > 0 ? Math.round((m.examDoneCount / m.examCount) * 100) : 0;
-      const eSub = M && typeof M.resolveExamSubject === 'function' ? M.resolveExamSubject(sub.id, node, []) : sub.id;
-      const maxHint = (typeof SUBJECTS !== 'undefined' && SUBJECTS[eSub]?.maxScore) || 10;
       const avgLvlKey = m.examAvgScore !== null && M
         ? (MASTERY_LEVELS[M.suggestLevelFromScore(m.examAvgScore, maxHint, eSub)]?.key || 'ok')
         : (m.examPendingCount > 0 ? 'ok' : 'none');
@@ -2332,8 +2523,6 @@
     const pillCls = depth === 1 ? 'mastery-lvl-pill' : 'mastery-lvl-pill mastery-lvl-pill-sm';
     let pillHtml = '';
     if (isPureExamSet) {
-      const eSub = M && typeof M.resolveExamSubject === 'function' ? M.resolveExamSubject(sub.id, node, []) : sub.id;
-      const maxHint = (typeof SUBJECTS !== 'undefined' && SUBJECTS[eSub]?.maxScore) || 10;
       const avgLvlKey = m.examAvgScore !== null && M
         ? (MASTERY_LEVELS[M.suggestLevelFromScore(m.examAvgScore, maxHint, eSub)]?.key || 'ok')
         : (m.examPendingCount > 0 ? 'ok' : 'none');
@@ -2917,6 +3106,8 @@
         <div class="mh-meta-row">
           ${catSelectHtml}
           ${opts.hideRefBadge ? '' : refBadgeHtml}
+          ${ex.hsgSyncRef?.setId ? `<span class="hsg-source-badge is-sm">🔗 Kho HSG</span>` : ''}
+          ${ex.hsgDetached ? `<span class="hsg-detached-badge" title="Đề gốc đã xóa bên HSG, lịch sử điểm vẫn được giữ lại">Đã tách HSG</span>` : ''}
         </div>
 
         ${(partsHtml || levelBadgesHtml || reasonsHtml) ? `
@@ -4253,6 +4444,8 @@
       const padDigits = Math.max(1, Math.min(4, parseInt(document.getElementById('batch-ex-pad')?.value, 10) || 2));
       const duration = Math.max(1, parseInt(document.getElementById('batch-ex-duration')?.value, 10) || 50);
       const catVal = document.getElementById('batch-ex-category')?.value || '__auto__';
+      const syncHsg = subId === 'hsg' && !parentId && Boolean(document.getElementById('batch-ex-sync-hsg')?.checked);
+      const presetKey = subId === 'hsg' ? (document.getElementById('batch-ex-scoring-preset')?.value || 'hsg_tphcm_6') : '';
 
       if (!parentId && !setName) {
         showToast('Vui lòng nhập Tên Bộ đề / Sách luyện đề.');
@@ -4276,6 +4469,26 @@
         return;
       }
 
+      if (res.setNode && subId === 'hsg') {
+        const syncApi = window.StudyOSHsgSetsSync;
+        const rawPreset = syncApi?.SCORING_PRESETS?.[presetKey];
+        const tpl = syncApi?.normalizeScoringTemplate ? syncApi.normalizeScoringTemplate(rawPreset) : null;
+        const setPatch = {};
+        if (tpl && !res.setNode.scoringTemplate) {
+          setPatch.scoringTemplate = tpl;
+          setPatch.examMaxScore = tpl.maxScore;
+        }
+        if (syncHsg) {
+          setPatch.syncToHsg = true;
+        }
+        if (Object.keys(setPatch).length) {
+          M.updateNode(subId, res.setNode.id, setPatch, { source: 'mastery-ui' });
+          if (syncHsg) {
+            syncApi?.recordStudyOSNodeChange?.(res.setNode);
+          }
+        }
+      }
+
       activeMasterySubId = subId;
       if (res.setNode?.id) expandedNodeIds.add(res.setNode.id);
       if (parentId) {
@@ -4284,7 +4497,7 @@
       }
       closeBatchModal();
       renderMastery();
-      showToast(`✓ Đã tạo ${res.createdCount} đề trong "${res.setNode?.name || setName}"${res.skippedCount ? ` (bỏ qua ${res.skippedCount} đề trùng)` : ''}!`);
+      showToast(`✓ Đã tạo ${res.createdCount} đề trong "${res.setNode?.name || setName}"${res.skippedCount ? ` (bỏ qua ${res.skippedCount} đề trùng)` : ''}${syncHsg ? ' & đồng bộ sang Kho HSG' : ''}!`);
     });
 
     // Tìm kiếm IME-safe + Mở rộng / Thu gọn hết
@@ -4553,18 +4766,23 @@
       const found = M.findNode(nid, subId);
       if (!found) return false;
       const m = M.getNodeMetrics(found.node, found.depth);
+      const isHsgSynced = Boolean(found.node.hsgSyncRef?.setId);
       const hasLinkedExamData = found.node.nodeKind === 'exam'
         ? Boolean(M.getLinkedExam(found.node))
         : (m.examDoneCount + m.examPendingCount > 0);
-      const safeExamNote = hasLinkedExamData
-        ? ' Điểm đã lưu bên Bảng luyện đề vẫn được giữ lại an toàn.'
-        : '';
+      const safeExamNote = isHsgSynced
+        ? ' Mục này được đồng bộ từ Kho Bộ Đề Riêng HSG. Xóa ở đây chỉ ẩn khỏi StudyOS (không xóa file PDF/dữ liệu bên trang HSG và vẫn giữ lại lịch sử điểm đã chấm).'
+        : (hasLinkedExamData
+          ? ' Điểm đã lưu bên Bảng luyện đề vẫn được giữ lại an toàn.'
+          : '');
       const ok = await askConfirm({
-        title: `Xóa ${found.node.nodeKind === 'exam_set' ? 'bộ đề' : (found.node.nodeKind === 'exam' ? 'đề thi' : getDepthLabel(found.depth - 1).toLowerCase())}?`,
+        title: isHsgSynced
+          ? `Ẩn ${found.node.nodeKind === 'exam_set' ? 'bộ đề HSG' : 'đề HSG'} khỏi StudyOS?`
+          : `Xóa ${found.node.nodeKind === 'exam_set' ? 'bộ đề' : (found.node.nodeKind === 'exam' ? 'đề thi' : getDepthLabel(found.depth - 1).toLowerCase())}?`,
         message: (m.hasChildren
-          ? `"${found.node.name || ''}" đang có ${m.leafCount} mục con bên trong. Bạn có chắc muốn xóa toàn bộ nhánh này không?`
-          : `Bạn có chắc muốn xóa "${found.node.name || ''}" không?`) + safeExamNote,
-        confirmText: 'Xóa',
+          ? `"${found.node.name || ''}" đang có ${m.leafCount} mục con bên trong.${isHsgSynced ? '' : ' Bạn có chắc muốn xóa toàn bộ nhánh này không?'}`
+          : `Bạn có chắc muốn ${isHsgSynced ? 'ẩn' : 'xóa'} "${found.node.name || ''}" không?`) + safeExamNote,
+        confirmText: isHsgSynced ? 'Ẩn khỏi StudyOS' : 'Xóa',
         danger: true
       });
       if (!ok) return false;
@@ -5364,6 +5582,23 @@
       showToast(`Đã đặt trạng thái toàn bộ mục con sang "${stLbl}".`);
     });
 
+    document.getElementById('edit-mn-scoring-preset')?.addEventListener('change', (e) => {
+      const val = e.target.value;
+      const presetsObj = window.StudyOSHsgSetsSync?.SCORING_PRESETS;
+      const preset = presetsObj?.[val];
+      const maxInp = document.getElementById('edit-mn-scoring-maxes');
+      if (preset && maxInp) {
+        maxInp.value = preset.questions.map(q => q.max).join(', ');
+        updateEditScoringHint();
+      }
+    });
+
+    document.getElementById('edit-mn-scoring-maxes')?.addEventListener('input', () => {
+      const presetSel = document.getElementById('edit-mn-scoring-preset');
+      if (presetSel) presetSel.value = 'custom';
+      updateEditScoringHint();
+    });
+
     document.getElementById('form-mastery-node-edit')?.addEventListener('submit', (e) => {
       e.preventDefault();
       if (!editingNodeRef || !window.StudyOSMastery) {
@@ -5400,6 +5635,20 @@
         } else {
           patch.examCategoryId = catChoice;
         }
+        const presetKey = document.getElementById('edit-mn-scoring-preset')?.value || 'custom';
+        const maxesStr = document.getElementById('edit-mn-scoring-maxes')?.value || '';
+        const syncApi = window.StudyOSHsgSetsSync;
+        if (presetKey !== 'custom' && syncApi?.SCORING_PRESETS?.[presetKey]) {
+          const tpl = syncApi.normalizeScoringTemplate(syncApi.SCORING_PRESETS[presetKey]);
+          patch.scoringTemplate = tpl;
+          patch.examMaxScore = tpl.maxScore;
+        } else {
+          const parsedTpl = parseScoringMaxesInput(maxesStr, found.node.scoringTemplate);
+          if (parsedTpl) {
+            patch.scoringTemplate = parsedTpl;
+            patch.examMaxScore = parsedTpl.maxScore;
+          }
+        }
       } else if (newKind === 'exam') {
         const exDur = Math.max(0, parseInt(document.getElementById('edit-mn-exam-dur')?.value, 10) || 0);
         patch.examDuration = exDur;
@@ -5421,6 +5670,7 @@
       if (autoCreateCatForSet) {
         M.ensureExamCategoryForNode(found.subject.id, found.node.id);
       }
+      window.StudyOSHsgSetsSync?.recordStudyOSNodeChange?.(found.node);
 
       const targetSubId = document.getElementById('edit-mn-subject')?.value || found.subject.id;
       const targetParentId = document.getElementById('edit-mn-parent')?.value || '';
@@ -5676,9 +5926,25 @@
     document.getElementById('btn-bridge-grade-now')?.addEventListener('click', () => launchExamFromBridge(false));
     document.getElementById('btn-bridge-pending')?.addEventListener('click', () => launchExamFromBridge(true));
 
-    document.getElementById('mastery-hsg-sync-panel')?.addEventListener('click', (e) => {
+    document.getElementById('mastery-hsg-sync-panel')?.addEventListener('click', async (e) => {
       if (e.target.closest('#btn-sync-hsg-topics')) {
         syncHsgTopicsToMastery();
+        return;
+      }
+      if (e.target.closest('#btn-restore-hsg-dismissed')) {
+        const cnt = Array.isArray(state?.settings?.hsgDismissedSyncKeys) ? state.settings.hsgDismissedSyncKeys.length : 0;
+        const ok = await askConfirm({
+          title: 'Khôi phục bộ đề HSG đã ẩn?',
+          message: `Hệ thống sẽ khôi phục ${cnt} mục từ Kho Bộ Đề Riêng HSG trở lại Cây Chuyên đề.`,
+          confirmText: 'Khôi phục tất cả'
+        });
+        if (!ok) return;
+        const syncApi = window.StudyOSHsgSetsSync;
+        if (syncApi && typeof syncApi.restoreDismissedSyncKey === 'function') {
+          syncApi.restoreDismissedSyncKey();
+          renderMastery();
+          showToast('✓ Đã khôi phục các bộ đề HSG đã ẩn!');
+        }
       }
     });
 
