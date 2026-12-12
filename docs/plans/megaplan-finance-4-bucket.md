@@ -16,9 +16,12 @@ Quyết định đã chốt với chủ dự án: tab mới `💰 Chi tiêu` tro
 ## Các Phase
 - [x] Phase 1 — `fin-phase-1-finance-store.md`: lõi dữ liệu + unit test.
 - [x] Phase 2 — `fin-phase-2-finance-ui.md`: giao diện tab Chi tiêu.
-- [ ] Phase 3 — `fin-phase-3-sync-qa.md`: đồng bộ Firestore + QA tổng toàn diện.
+- [x] Phase 3 — `fin-phase-3-sync-qa.md`: đồng bộ Firestore + QA tổng toàn diện.
 
 ## Hợp đồng bất biến
 - Không đưa dữ liệu tài chính vào `state` / `studyos_2027_v1` / file xuất `.json` cũ.
 - Không ghi đè doc Firestore của module khác; mỗi doc ≤ 700 KB (chia mảnh `_c*`).
 - Tăng `?v=` mọi asset sửa; `node --check`; tự commit/push `main`.
+
+
+> ✅ Megaplan hoàn tất 3/3 Phase.

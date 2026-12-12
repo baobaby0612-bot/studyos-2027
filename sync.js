@@ -89,6 +89,7 @@ function injectSyncPanel() {
   document.getElementById('btn-sync-now').addEventListener('click', () => {
     if (!currentUser) return;
     pushAllToCloud(true);
+    pushFinanceToCloud();
   });
 }
 
@@ -424,6 +425,12 @@ async function startCloudSync() {
       unsubHsgMeta
     );
 
+    try {
+      await startFinanceSync();
+    } catch (err) {
+      console.error('Finance sync start error:', err);
+    }
+
     setSyncStatus('● Đã đồng bộ', 'ok');
   } catch (err) {
     console.error('Start sync error:', err);
@@ -602,6 +609,146 @@ function hookSaveState() {
     if (!isApplyingRemote) scheduleCloudPush();
   };
 }
+
+// ================= ĐỒNG BỘ CHI TIÊU 4 NGĂN (finance_*) =================
+const FIN_CHUNK_BYTES = 700 * 1024;
+let finPushTimer = null;
+let finApplying = false;
+const finLastStamp = { finance_settings: 0, finance_incomes: 0, finance_expenses: 0 };
+
+function finBytes(v) { return new Blob([JSON.stringify(v)]).size; }
+
+function finChunkItems(items) {
+  const chunks = [];
+  let cur = [];
+  let size = 200;
+  items.forEach(it => {
+    const b = finBytes(it) + 2;
+    if (cur.length && size + b > FIN_CHUNK_BYTES) { chunks.push(cur); cur = []; size = 200; }
+    cur.push(it);
+    size += b;
+  });
+  chunks.push(cur);
+  return chunks;
+}
+
+async function finPushList(name, items) {
+  const stamp = Date.now();
+  const chunks = finChunkItems(items.map(sanitizeBridgePayload));
+  const ops = chunks.map((arr, idx) => setDoc(
+    getUserDocRef(idx === 0 ? name : `${name}_c${idx}`),
+    { items: arr, chunkCount: chunks.length, updatedAt: stamp, clientId: CLIENT_ID }
+  ));
+  finLastStamp[name] = stamp;
+  await Promise.all(ops);
+}
+
+async function pushFinanceToCloud() {
+  const fin = window.StudyOSFinance;
+  if (!currentUser || !db || !fin || typeof fin.getSyncSnapshot !== 'function') return;
+  const snap = fin.getSyncSnapshot();
+  const stamp = Date.now();
+  finLastStamp.finance_settings = stamp;
+  try {
+    await Promise.all([
+      setDoc(getUserDocRef('finance_settings'), sanitizeBridgePayload({
+        settings: snap.settings,
+        settingsUpdatedAt: snap.settingsUpdatedAt,
+        tombstones: snap.tombstones,
+        updatedAt: stamp,
+        clientId: CLIENT_ID
+      })),
+      finPushList('finance_incomes', snap.incomes),
+      finPushList('finance_expenses', snap.expenses)
+    ]);
+  } catch (err) {
+    console.error('Finance push error:', err);
+  }
+}
+
+function scheduleFinancePush() {
+  if (!currentUser || !db || finApplying) return;
+  clearTimeout(finPushTimer);
+  finPushTimer = setTimeout(pushFinanceToCloud, 900);
+}
+
+async function finReadList(name, mainData) {
+  let items = Array.isArray(mainData?.items) ? mainData.items.slice() : [];
+  const count = Math.min(Number(mainData?.chunkCount) || 1, 200);
+  if (count > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: count - 1 }, (_, i) => getDoc(getUserDocRef(`${name}_c${i + 1}`)))
+    );
+    rest.forEach(sn => { if (sn.exists() && Array.isArray(sn.data().items)) items = items.concat(sn.data().items); });
+  }
+  return items;
+}
+
+async function applyRemoteFinance(parts) {
+  const fin = window.StudyOSFinance;
+  if (!fin || typeof fin.mergeRemote !== 'function') return false;
+  finApplying = true;
+  try {
+    return fin.mergeRemote(parts);
+  } finally {
+    finApplying = false;
+  }
+}
+
+async function startFinanceSync() {
+  const fin = window.StudyOSFinance;
+  if (!fin || typeof fin.mergeRemote !== 'function') return;
+  const [setSnap, incSnap, expSnap] = await Promise.all([
+    getDoc(getUserDocRef('finance_settings')),
+    getDoc(getUserDocRef('finance_incomes')),
+    getDoc(getUserDocRef('finance_expenses'))
+  ]);
+  const parts = {};
+  if (setSnap.exists()) {
+    const d = setSnap.data();
+    finLastStamp.finance_settings = Number(d.updatedAt) || 0;
+    parts.settings = d.settings; parts.settingsUpdatedAt = d.settingsUpdatedAt; parts.tombstones = d.tombstones;
+  }
+  if (incSnap.exists()) {
+    finLastStamp.finance_incomes = Number(incSnap.data().updatedAt) || 0;
+    parts.incomes = await finReadList('finance_incomes', incSnap.data());
+  }
+  if (expSnap.exists()) {
+    finLastStamp.finance_expenses = Number(expSnap.data().updatedAt) || 0;
+    parts.expenses = await finReadList('finance_expenses', expSnap.data());
+  }
+  await applyRemoteFinance(parts);
+  const snap = fin.getSyncSnapshot();
+  if (snap.incomes.length || snap.expenses.length || snap.settingsUpdatedAt || Object.keys(snap.tombstones).length) {
+    pushFinanceToCloud();
+  }
+
+  const listen = (name) => onSnapshot(getUserDocRef(name), async (sn) => {
+    if (!sn.exists()) return;
+    const d = sn.data();
+    if (!d || d.clientId === CLIENT_ID) return;
+    const stamp = Number(d.updatedAt) || 0;
+    if (stamp > 0 && stamp <= finLastStamp[name]) return;
+    finLastStamp[name] = stamp || Date.now();
+    try {
+      if (name === 'finance_settings') {
+        await applyRemoteFinance({ settings: d.settings, settingsUpdatedAt: d.settingsUpdatedAt, tombstones: d.tombstones });
+      } else {
+        const items = await finReadList(name, d);
+        await applyRemoteFinance(name === 'finance_incomes' ? { incomes: items } : { expenses: items });
+      }
+      setSyncStatus('● Đã đồng bộ', 'ok');
+    } catch (err) {
+      console.error('Finance listen error:', err);
+    }
+  });
+  unsubscribers.push(listen('finance_settings'), listen('finance_incomes'), listen('finance_expenses'));
+}
+
+window.addEventListener('studyos:finance-changed', (e) => {
+  if (e?.detail?.kind === 'remote') return;
+  scheduleFinancePush();
+});
 
 // ================= GIAO DIỆN MOBILE: CHỈ DÙNG NÚT ☰ GÓC TRÊN TRÁI =================
 function initMobileNavigation() {

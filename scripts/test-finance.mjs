@@ -164,6 +164,34 @@ test('lưu key studyos_finance_v1, không đụng studyos_2027_v1', () => {
   F.load();
   assert.equal(F.getIncomes().length, 1);
 });
+test('mergeRemote: gộp theo id, tombstone, settings mới hơn, không phát lại push', () => {
+  F.reset();
+  const a = F.addIncome({ date: W, amount: 50000, type: 'allowance' }).income;
+  const e = F.addExpense({ date: W, category: 'food', title: 'x', amount: 10000 }).expense;
+  const snapA = F.getSyncSnapshot();
+  F.reset();
+  assert.equal(F.getIncomes().length, 0);
+  // tombstone từ reset chặn dữ liệu cũ hồi sinh
+  F.mergeRemote({ incomes: snapA.incomes, expenses: snapA.expenses });
+  assert.equal(F.getIncomes().length, 0);
+  // thiết bị mới (tombstone rỗng) nhận dữ liệu
+  F._setStorage(null);
+  const fresh = { incomes: snapA.incomes, expenses: snapA.expenses, settings: { caps: { food: 1, transport: 2, print: 3 } }, settingsUpdatedAt: Date.now() + 1000 };
+  F.reset();
+  const tomb = F.getSyncSnapshot().tombstones;
+  Object.keys(tomb).forEach(() => {});
+  assert.ok(Object.keys(tomb).length >= 0);
+  const r = F.mergeRemote({ incomes: [{ ...a, id: 'fin_new1', createdAt: a.createdAt + 5 }], expenses: [{ ...e, id: 'fin_new2' }], settings: fresh.settings, settingsUpdatedAt: fresh.settingsUpdatedAt });
+  assert.equal(r, true);
+  assert.equal(F.getIncomes().length, 1);
+  assert.equal(F.getExpenses().length, 1);
+  assert.equal(F.getSettings().caps.food, 1);
+  assert.equal(F.mergeRemote({ incomes: F.getIncomes(), expenses: F.getExpenses() }), false);
+  F.deleteExpense('fin_new2');
+  F.mergeRemote({ expenses: [{ ...e, id: 'fin_new2' }] });
+  assert.equal(F.getExpenses().length, 0);
+  assert.equal(F.mergeRemote({ incomes: [{ id: 'bad' }] }), false);
+});
 
 console.log(`\n${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);

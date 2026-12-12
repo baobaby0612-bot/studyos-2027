@@ -14,7 +14,7 @@
     return { caps: { food: 140000, transport: 70000, print: 20000 }, lnRatio: 0.4, mbFloor: 300000, lnTarget: 135000 };
   }
   function defaultData() {
-    return { version: 1, settings: defaultSettings(), incomes: [], expenses: [] };
+    return { version: 1, settings: defaultSettings(), settingsUpdatedAt: 0, tombstones: {}, incomes: [], expenses: [] };
   }
 
   let data = defaultData();
@@ -73,6 +73,8 @@
         data = {
           version: 1,
           settings: normalizeSettings(p.settings),
+          settingsUpdatedAt: num(p.settingsUpdatedAt),
+          tombstones: (p.tombstones && typeof p.tombstones === 'object') ? p.tombstones : {},
           incomes: Array.isArray(p.incomes) ? p.incomes : [],
           expenses: Array.isArray(p.expenses) ? p.expenses : []
         };
@@ -166,6 +168,7 @@
     }
     if (patch.type != null) inc.type = patch.type === 'dedicated' ? 'dedicated' : 'allowance';
     if (patch.note != null) inc.note = String(patch.note);
+    inc.updatedAt = Date.now();
     if (inc.type === 'dedicated') inc.split = calculateSplit(inc.amount, 'dedicated', 0, data.settings);
     recomputeWeekSplits(inc.weekKey);
     if (oldWeek !== inc.weekKey) recomputeWeekSplits(oldWeek);
@@ -177,6 +180,7 @@
     if (i < 0) return { ok: false, error: 'Không tìm thấy khoản thu' };
     const wk = data.incomes[i].weekKey;
     data.incomes.splice(i, 1);
+    data.tombstones[id] = Date.now();
     recomputeWeekSplits(wk);
     save({ kind: 'income-delete', id });
     return { ok: true };
@@ -217,6 +221,7 @@
       e.bucket = categoryToBucket(e.category);
     }
     if (patch.bucket != null && BUCKETS.indexOf(patch.bucket) >= 0) e.bucket = patch.bucket;
+    e.updatedAt = Date.now();
     save({ kind: 'expense-update', id });
     return { ok: true, expense: clone(e) };
   }
@@ -224,6 +229,7 @@
     const i = data.expenses.findIndex(x => x.id === id);
     if (i < 0) return { ok: false, error: 'Không tìm thấy khoản chi' };
     data.expenses.splice(i, 1);
+    data.tombstones[id] = Date.now();
     save({ kind: 'expense-delete', id });
     return { ok: true };
   }
@@ -236,6 +242,7 @@
     if (patch.caps) Object.keys(patch.caps).forEach(k => { merged.caps[k] = patch.caps[k]; });
     ['lnRatio', 'mbFloor', 'lnTarget'].forEach(k => { if (patch[k] != null) merged[k] = patch[k]; });
     data.settings = normalizeSettings(merged);
+    data.settingsUpdatedAt = Date.now();
     save({ kind: 'settings' });
     return clone(data.settings);
   }
@@ -324,13 +331,77 @@
       if (!e || !e.id || !getWeekKey(e.date) || !(num(e.amount) > 0) || CATEGORIES.indexOf(e.category) < 0 || BUCKETS.indexOf(e.bucket) < 0) return { ok: false, error: 'Khoản chi #' + (k + 1) + ' không hợp lệ' };
       expenses.push({ id: String(e.id), date: e.date, weekKey: getWeekKey(e.date), title: String(e.title || ''), category: e.category, bucket: e.bucket, amount: Math.round(num(e.amount)), createdAt: num(e.createdAt) });
     }
-    data = { version: 1, settings: normalizeSettings(p.settings), incomes, expenses };
+    const keep = {}; incomes.concat(expenses).forEach(x => { keep[x.id] = 1; });
+    const tomb = data.tombstones || {};
+    data.incomes.concat(data.expenses).forEach(x => { if (!keep[x.id]) tomb[x.id] = Date.now(); });
+    incomes.forEach(x => { delete tomb[x.id]; x.updatedAt = Date.now(); }); expenses.forEach(x => { delete tomb[x.id]; x.updatedAt = Date.now(); });
+    data = { version: 1, settings: normalizeSettings(p.settings), settingsUpdatedAt: Date.now(), tombstones: tomb, incomes, expenses };
     save({ kind: 'import' });
     return { ok: true, incomes: incomes.length, expenses: expenses.length };
   }
 
   function getData() { return clone(data); }
-  function reset() { data = defaultData(); save({ kind: 'reset' }); }
+  function reset() {
+    const tomb = data.tombstones || {};
+    data.incomes.concat(data.expenses).forEach(x => { tomb[x.id] = Date.now(); });
+    data = defaultData(); data.tombstones = tomb; data.settingsUpdatedAt = Date.now();
+    save({ kind: 'reset' });
+  }
+
+  // ---------- Cloud sync helpers (Phase 3) ----------
+  function itemStamp(x) { return Math.max(num(x && x.updatedAt), 0); }
+  function pickNewer(a, b) {
+    if (!a) return b; if (!b) return a;
+    const sa = itemStamp(a), sb = itemStamp(b);
+    if (sa !== sb) return sa > sb ? a : b;
+    return num(a.createdAt) >= num(b.createdAt) ? a : b;
+  }
+  function isDead(tomb, x) { const t = num(tomb[x.id]); return t > 0 && t >= Math.max(itemStamp(x), Math.floor(num(x.createdAt) / 1000)); }
+  function sanitizeIncome(i) {
+    if (!i || !i.id || !getWeekKey(i.date) || !(num(i.amount) > 0) || (i.type !== 'allowance' && i.type !== 'dedicated') || !validSplit(i.split)) return null;
+    return { id: String(i.id), date: i.date, weekKey: getWeekKey(i.date), type: i.type, note: String(i.note || ''), amount: Math.round(num(i.amount)), split: { momo: num(i.split.momo), ln: num(i.split.ln), mb: num(i.split.mb), dedicated: num(i.split.dedicated) }, createdAt: num(i.createdAt), updatedAt: num(i.updatedAt) };
+  }
+  function sanitizeExpense(e) {
+    if (!e || !e.id || !getWeekKey(e.date) || !(num(e.amount) > 0) || CATEGORIES.indexOf(e.category) < 0 || BUCKETS.indexOf(e.bucket) < 0) return null;
+    return { id: String(e.id), date: e.date, weekKey: getWeekKey(e.date), title: String(e.title || ''), category: e.category, bucket: e.bucket, amount: Math.round(num(e.amount)), createdAt: num(e.createdAt), updatedAt: num(e.updatedAt) };
+  }
+  /** Gộp dữ liệu từ cloud theo id (+updatedAt/createdAt), tôn trọng tombstones; không hồi tố split. Không phát event để tránh vòng lặp. */
+  function mergeRemote(remote) {
+    remote = remote || {};
+    let changed = false;
+    const tomb = data.tombstones || (data.tombstones = {});
+    const rt = remote.tombstones && typeof remote.tombstones === 'object' ? remote.tombstones : {};
+    Object.keys(rt).forEach(id => { const t = num(rt[id]); if (t > num(tomb[id])) { tomb[id] = t; changed = true; } });
+    const mergeList = (localList, remoteList, san) => {
+      const map = {};
+      localList.forEach(x => { map[x.id] = x; });
+      (Array.isArray(remoteList) ? remoteList : []).forEach(r => {
+        const x = san(r); if (!x) return;
+        const cur = map[x.id];
+        if (isDead(tomb, x)) return;
+        const win = pickNewer(cur, x);
+        if (win !== cur) { map[x.id] = win; changed = true; }
+      });
+      const out = Object.keys(map).map(id => map[id]).filter(x => !(isDead(tomb, x)));
+      if (out.length !== localList.length) changed = true;
+      return out.sort((a, b) => num(a.createdAt) - num(b.createdAt));
+    };
+    data.incomes = mergeList(data.incomes, remote.incomes, sanitizeIncome);
+    data.expenses = mergeList(data.expenses, remote.expenses, sanitizeExpense);
+    if (remote.settings && num(remote.settingsUpdatedAt) > num(data.settingsUpdatedAt)) {
+      data.settings = normalizeSettings(remote.settings);
+      data.settingsUpdatedAt = num(remote.settingsUpdatedAt);
+      changed = true;
+    }
+    if (changed) {
+      try { getStorage().setItem(FINANCE_KEY, JSON.stringify(data)); } catch (e) { /* ignore */ }
+      notify({ kind: 'remote' });
+    }
+    return changed;
+  }
+  function getSyncSnapshot() {
+    return { settings: clone(data.settings), settingsUpdatedAt: num(data.settingsUpdatedAt), tombstones: clone(data.tombstones || {}), incomes: clone(data.incomes), expenses: clone(data.expenses) };
+  }
   function setStorage(st) { memStore = st; }
 
   load();
@@ -342,7 +413,7 @@
     addIncome, updateIncome, deleteIncome, addExpense, updateExpense, deleteExpense,
     getIncomes: () => clone(data.incomes), getExpenses: () => clone(data.expenses), getData,
     getBalances, getWeeklyReport, listWeekKeys, getCurrentWeekProgress, formatMoney,
-    exportJSON, exportCSV, importJSON, load, reset, _setStorage: setStorage
+    exportJSON, exportCSV, importJSON, load, reset, mergeRemote, getSyncSnapshot, _setStorage: setStorage
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.StudyOSFinance = api;
