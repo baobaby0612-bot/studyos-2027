@@ -14,7 +14,7 @@ Quyết định đã chốt với chủ dự án: tab mới `💰 Chi tiêu` tro
 - Tiền tố `finance_*` cho mọi biến/đường dẫn DB.
 
 ## Các Phase
-- [ ] Phase 1 — `fin-phase-1-finance-store.md`: lõi dữ liệu + unit test.
+- [x] Phase 1 — `fin-phase-1-finance-store.md`: lõi dữ liệu + unit test.
 - [ ] Phase 2 — `fin-phase-2-finance-ui.md`: giao diện tab Chi tiêu.
 - [ ] Phase 3 — `fin-phase-3-sync-qa.md`: đồng bộ Firestore + QA tổng toàn diện.
 
