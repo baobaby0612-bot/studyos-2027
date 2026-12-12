@@ -1796,6 +1796,7 @@ function switchTab(tabName) {
   });
   if (tabName === 'calendar') renderCalendar();
   if (tabName === 'analytics') renderAnalytics();
+  if (tabName === 'finance' && window.StudyOSFinanceUI) window.StudyOSFinanceUI.render();
 }
 
 function jumpCalendarToDate(isoDate) {
