@@ -1494,13 +1494,14 @@
         const slotTasks = state.schoolDayTasks?.[`${todayISO}_${p.id}`] || [];
         const hasSubject = cfg && cfg.name && cfg.name.trim();
         if (!hasSubject && !slotTasks.length) return;
-        const st = hasSubject ? getSchoolSubjectStyle(cfg.name) : { accent: '#9aa0a6' };
+        const st = hasSubject ? getSchoolSubjectStyle(cfg.name) : { accent: '#9aa0a6', isCustom: false };
+        const isSelfStudy = Boolean(hasSubject && (cfg.kind === 'self_study' || st.isCustom));
         schoolItems.push({
           kind: 'school',
           startMin: p.startMin,
           endMin: p.endMin,
           title: hasSubject ? cfg.name : p.label,
-          subLabel: p.label,
+          subLabel: isSelfStudy ? `${p.label} · Giờ khác / Tự học` : p.label,
           accent: st.accent,
           slotTasks,
           slotCfg: cfg || null,

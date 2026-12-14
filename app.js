@@ -51,6 +51,16 @@ const SCHOOL_SUBJECTS_CATALOG = [
   { name: 'Chào cờ',              code: 'CC',     accent: '#90a4ae', bg: 'rgba(144, 164, 174, 0.26)', border: 'rgba(144, 164, 174, 0.58)' }
 ];
 
+const SCHOOL_CUSTOM_SUBJECT_STYLE = {
+  name: 'Giờ khác / Tự học',
+  code: 'TỰ HỌC',
+  isCustom: true,
+  kind: 'self_study',
+  accent: '#78dce8',
+  bg: 'rgba(120, 220, 232, 0.22)',
+  border: 'rgba(120, 220, 232, 0.56)'
+};
+
 const SCHOOL_PERIODS = [
   { id: 'cc', label: 'Chào cờ',     short: 'Chào cờ', session: 'Sáng',  startMin: 6 * 60 + 45,  endMin: 7 * 60 + 5,   onlyMonday: true },
   { id: 's1', label: 'Sáng Tiết 1', short: 'S-T1',    session: 'Sáng',  startMin: 7 * 60 + 5,   endMin: 7 * 60 + 50 },
@@ -1615,14 +1625,12 @@ function parseFlexibleTime(str) {
 }
 
 function getSchoolSubjectStyle(name = '') {
-  const clean = name.trim().toLowerCase();
+  const clean = String(name || '').trim().toLowerCase();
   const found = SCHOOL_SUBJECTS_CATALOG.find(
     s => s.name.toLowerCase() === clean || s.code.toLowerCase() === clean
   );
-  if (found) return found;
-  const partial = SCHOOL_SUBJECTS_CATALOG.find(s => clean.includes(s.name.toLowerCase()));
-  if (partial) return partial;
-  return { accent: '#78dce8', bg: 'rgba(120, 220, 232, 0.24)', border: 'rgba(120, 220, 232, 0.56)' };
+  if (found) return { ...found, isCustom: false, kind: 'default' };
+  return { ...SCHOOL_CUSTOM_SUBJECT_STYLE };
 }
 
 function showToast(msg) {
@@ -1720,6 +1728,25 @@ function initTimeCombos() {
   });
 }
 
+function updateSchoolSlotSubjectHint(rawValue = '') {
+  const hintEl = document.getElementById('school-slot-subject-hint');
+  if (!hintEl) return;
+  const val = String(rawValue || '').trim();
+  if (!val) {
+    hintEl.className = 'school-subject-kind-hint';
+    hintEl.innerHTML = 'Chọn môn từ danh sách hoặc nhập tên bất kỳ (VD: Tự học, Ôn HSG...) — tên khác môn mặc định sẽ lưu là <strong>Giờ khác / Tự học</strong>.';
+    return;
+  }
+  const st = getSchoolSubjectStyle(val);
+  if (st.isCustom) {
+    hintEl.className = 'school-subject-kind-hint is-custom';
+    hintEl.innerHTML = `<span class="subject-combo-swatch" style="background:${st.accent};"></span><span>Phân loại: <strong>Giờ khác / Tự học</strong> · Lưu giữ nguyên tên "<strong>${escapeHtml(val)}</strong>"</span>`;
+  } else {
+    hintEl.className = 'school-subject-kind-hint is-default';
+    hintEl.innerHTML = `<span class="subject-combo-swatch" style="background:${st.accent};"></span><span>Môn mặc định: <strong>${escapeHtml(st.name)}</strong> (${escapeHtml(st.code)})</span>`;
+  }
+}
+
 function initSchoolSubjectPicker() {
   const dl = document.getElementById('school-subjects-datalist');
   dl.innerHTML = SCHOOL_SUBJECTS_CATALOG
@@ -1730,27 +1757,60 @@ function initSchoolSubjectPicker() {
   const dropdown = document.getElementById('school-subject-dropdown');
 
   function renderDropdown(filter = '') {
-    const q = filter.trim().toLowerCase();
+    const raw = String(filter || '').trim();
+    const q = raw.toLowerCase();
     const matched = SCHOOL_SUBJECTS_CATALOG.filter(s =>
       !q || s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q)
     );
-    if (!matched.length) {
-      dropdown.classList.add('hidden');
-      return;
-    }
-    dropdown.innerHTML = matched.map(s => `
+    const hasExactDefault = Boolean(q && SCHOOL_SUBJECTS_CATALOG.some(
+      s => s.name.toLowerCase() === q || s.code.toLowerCase() === q
+    ));
+
+    const parts = matched.map(s => `
       <div class="subject-combo-opt" data-sub-pick="${escapeHtml(s.name)}">
         <span class="subject-combo-swatch" style="background:${s.accent};"></span>
         <span>${escapeHtml(s.name)}</span>
         <span class="subject-combo-code">${escapeHtml(s.code)}</span>
       </div>
-    `).join('');
+    `);
+
+    if (raw && !hasExactDefault) {
+      parts.push(`
+        <div class="subject-combo-opt is-custom-opt" data-sub-pick="${escapeHtml(raw)}">
+          <span class="subject-combo-swatch" style="background:${SCHOOL_CUSTOM_SUBJECT_STYLE.accent};"></span>
+          <span>Giữ nguyên "<strong>${escapeHtml(raw)}</strong>"</span>
+          <span class="subject-combo-code is-custom-code">Giờ khác / Tự học</span>
+        </div>
+      `);
+    }
+
+    if (!parts.length) {
+      dropdown.classList.add('hidden');
+      return;
+    }
+    dropdown.innerHTML = parts.join('');
     dropdown.classList.remove('hidden');
   }
 
-  input.addEventListener('focus', () => renderDropdown(''));
-  input.addEventListener('click', () => renderDropdown(''));
-  bindImeSafeInput(input, () => renderDropdown(input.value), 120);
+  input.addEventListener('focus', () => renderDropdown(input.value));
+  input.addEventListener('click', () => renderDropdown(input.value));
+  bindImeSafeInput(input, () => {
+    renderDropdown(input.value);
+    updateSchoolSlotSubjectHint(input.value);
+  }, 120);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      dropdown.classList.add('hidden');
+      updateSchoolSlotSubjectHint(input.value);
+      document.getElementById('btn-save-school-slot')?.click();
+    } else if (e.key === 'Escape') {
+      if (!dropdown.classList.contains('hidden')) {
+        dropdown.classList.add('hidden');
+        e.stopPropagation();
+      }
+    }
+  });
   input.addEventListener('blur', () => setTimeout(() => dropdown.classList.add('hidden'), 140));
 
   dropdown.addEventListener('mousedown', (e) => {
@@ -1759,6 +1819,7 @@ function initSchoolSubjectPicker() {
     e.preventDefault();
     input.value = opt.dataset.subPick;
     dropdown.classList.add('hidden');
+    updateSchoolSlotSubjectHint(input.value);
   });
 }
 
@@ -2355,23 +2416,24 @@ function renderCalendar(options = {}) {
           ? `<span class="cal-rem-badge ${remBadge === '🔕' ? 'is-off' : ''}" title="${escapeHtml(remRead)}">${escapeHtml(remBadge)}</span>`
           : '';
 
-        const styleVars = hasSubject
-          ? (() => {
-              const st = getSchoolSubjectStyle(slotCfg.name);
-              return `--slot-accent:${st.accent};--slot-bg:${st.bg};--slot-border:${st.border};`;
-            })()
+        const slotStyle = hasSubject ? getSchoolSubjectStyle(slotCfg.name) : null;
+        const isSelfStudy = Boolean(hasSubject && (slotCfg.kind === 'self_study' || slotStyle?.isCustom));
+        const styleVars = slotStyle
+          ? `--slot-accent:${slotStyle.accent};--slot-bg:${slotStyle.bg};--slot-border:${slotStyle.border};`
           : '';
 
         const displayTitle = hasSubject ? escapeHtml(slotCfg.name) : `${p.short} · + Điền môn`;
         const tooltipLines = [
           `${p.label} (${minToTimeStr(p.startMin)}–${minToTimeStr(p.endMin)})`,
-          hasSubject ? `Môn: ${slotCfg.name}` : 'Nhấn để điền môn & thêm BTVN/Kiểm tra',
+          hasSubject
+            ? `${isSelfStudy ? 'Giờ khác / Tự học' : 'Môn'}: ${slotCfg.name}`
+            : 'Nhấn để điền môn & thêm BTVN/Kiểm tra',
           ...(remBadge && remRead ? [`Nhắc lịch: ${remRead}`] : []),
           ...slotTasks.map(t => `${t.done ? '✓' : '○'} [${t.tag}] ${t.text}`)
         ];
 
         eventsHtml += `
-          <div class="cal-event school-slot ${hasSubject ? 'filled-slot' : 'empty-slot'}"
+          <div class="cal-event school-slot ${hasSubject ? 'filled-slot' : 'empty-slot'}${isSelfStudy ? ' is-self-study' : ''}"
                data-school-slot="${iso}|${dow}|${p.id}"
                style="top:${top}px; height:${height}px; ${styleVars}"
                title="${escapeHtml(tooltipLines.join('\n'))}">
@@ -3174,6 +3236,7 @@ function openSchoolSlotModal(isoDate, dayOfWeek, periodId) {
     `Khung giờ cố định: ${minToTimeStr(period.startMin)} – ${minToTimeStr(period.endMin)}`;
 
   document.getElementById('school-slot-subject-name').value = slotCfg.name || '';
+  updateSchoolSlotSubjectHint(slotCfg.name || '');
   const R = window.StudyOSReminders;
   if (R && typeof R.syncPickerDom === 'function') {
     R.syncPickerDom(
@@ -5563,18 +5626,32 @@ function bindEvents() {
         )
       : state.schoolSchedule[schedKey]?.reminder;
 
+    let savedCustom = false;
     if (name) {
-      state.schoolSchedule[schedKey] = reminderVal ? { name, reminder: reminderVal } : { name };
+      const subMeta = getSchoolSubjectStyle(name);
+      savedCustom = Boolean(subMeta.isCustom);
+      const nextEntry = { name };
+      if (savedCustom) nextEntry.kind = 'self_study';
+      if (reminderVal) nextEntry.reminder = reminderVal;
+      state.schoolSchedule[schedKey] = nextEntry;
     } else if (reminderVal && reminderVal.enabled) {
       showToast('Hãy nhập tên môn học trước khi bật nhắc cho tiết này!');
       return;
     } else {
       delete state.schoolSchedule[schedKey];
     }
+    document.getElementById('school-subject-dropdown')?.classList.add('hidden');
+    updateSchoolSlotSubjectHint(name);
     saveState();
     renderCalendar();
     notifyRemindersUpdated();
-    showToast('Đã lưu tiết học vào TKB trường.');
+    showToast(
+      !name
+        ? 'Đã cập nhật tiết học trống trong TKB trường.'
+        : (savedCustom
+            ? `Đã lưu "${name}" (Giờ khác / Tự học) vào TKB trường.`
+            : `Đã lưu môn "${name}" vào TKB trường.`)
+    );
   });
 
   document.getElementById('btn-clear-school-slot').addEventListener('click', async () => {
@@ -5589,6 +5666,7 @@ function bindEvents() {
     const schedKey = `${activeSchoolSlot.dayOfWeek}_${activeSchoolSlot.periodId}`;
     delete state.schoolSchedule[schedKey];
     document.getElementById('school-slot-subject-name').value = '';
+    updateSchoolSlotSubjectHint('');
     const R = window.StudyOSReminders;
     if (R && typeof R.syncPickerDom === 'function') {
       R.syncPickerDom(
@@ -5665,9 +5743,11 @@ function bindEvents() {
       const val = inp.value.trim();
       const prev = state.schoolSchedule[key];
       if (val) {
-        state.schoolSchedule[key] = prev?.reminder
-          ? { name: val, reminder: prev.reminder }
-          : { name: val };
+        const subMeta = getSchoolSubjectStyle(val);
+        const nextEntry = { name: val };
+        if (subMeta.isCustom) nextEntry.kind = 'self_study';
+        if (prev?.reminder) nextEntry.reminder = prev.reminder;
+        state.schoolSchedule[key] = nextEntry;
       } else {
         delete state.schoolSchedule[key];
       }

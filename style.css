@@ -352,8 +352,24 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 
 .subject-combo-opt { display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: 6px; font-size: 13px; color: var(--text-main); cursor: pointer; }
 .subject-combo-opt:hover { background: var(--bg-hover); }
+.subject-combo-opt.is-custom-opt { background: rgba(120, 220, 232, 0.10); border: 1px dashed rgba(120, 220, 232, 0.36); margin-top: 2px; }
+.subject-combo-opt.is-custom-opt:hover { background: rgba(120, 220, 232, 0.20); }
 .subject-combo-swatch { width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0; }
 .subject-combo-code { margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-dim); }
+.subject-combo-code.is-custom-code { color: #78dce8; font-weight: 600; font-family: inherit; }
+.school-subject-kind-hint {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-dim);
+}
+.school-subject-kind-hint.is-default { color: var(--text-muted); }
+.school-subject-kind-hint.is-custom { color: #78dce8; }
+.school-subject-kind-hint strong { color: var(--text-main); font-weight: 600; }
+.school-subject-kind-hint.is-custom strong { color: #c4f3f9; }
 
 /* ===================== TASK VIEW CARD (GOOGLE CALENDAR STYLE) ===================== */
 .modal-task-view-card {
@@ -776,6 +792,10 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   background: var(--slot-bg, rgba(120, 220, 232, 0.24));
   border: 1px solid var(--slot-border, rgba(120, 220, 232, 0.48));
   border-left: 4px solid var(--slot-accent, #78dce8);
+}
+.cal-event.school-slot.filled-slot.is-self-study {
+  border-style: dashed;
+  border-left-style: solid;
 }
 
 .school-slot-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }

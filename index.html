@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="style.css?v=28" />
+  <link rel="stylesheet" href="style.css?v=29" />
   <link rel="stylesheet" href="pomodoro.css?v=15" />
   <link rel="stylesheet" href="mobile.css?v=29" />
   <link rel="stylesheet" href="mastery.css?v=23" />
@@ -485,11 +485,12 @@
         <div class="tkb-add-box">
           <div style="font-size:12px;color:var(--accent-hover);font-weight:600;">Môn học cố định của tiết này (lặp mỗi tuần)</div>
           <div class="form-group">
-            <label>Tên môn học (gõ để tìm hoặc nhấn để chọn từ danh sách)</label>
+            <label>Tên môn học hoặc giờ tự học (chọn từ danh sách hoặc tự nhập)</label>
             <div class="subject-combo" id="school-subject-combo">
-              <input type="text" id="school-slot-subject-name" autocomplete="off" placeholder="Chọn hoặc nhập tên môn..." />
+              <input type="text" id="school-slot-subject-name" autocomplete="off" placeholder="Chọn môn hoặc nhập tên giờ tự học..." />
               <div class="subject-combo-dropdown hidden" id="school-subject-dropdown"></div>
             </div>
+            <div class="school-subject-kind-hint" id="school-slot-subject-hint"></div>
           </div>
           <div class="form-group">
             <label for="school-slot-reminder-mode">Nhắc lịch cho tiết này (mặc định Tắt)</label>
@@ -533,7 +534,7 @@
       <div class="modal-header">
         <div>
           <h2>Thời khóa biểu trên trường — Lớp 12A2 (Thứ 2 – Thứ 6)</h2>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Nhấn vào ô để chọn môn gợi ý hoặc gõ tên môn · Tự động tô màu riêng cho từng môn</div>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Nhấn vào ô để chọn môn gợi ý hoặc gõ tên bất kỳ (tên khác môn mặc định sẽ lưu là Giờ khác / Tự học)</div>
         </div>
         <button class="btn-icon" data-close-modal="modal-school-matrix">✕</button>
       </div>
@@ -664,7 +665,7 @@
   <div class="toast hidden" id="toast"></div>
 
   <script src="calendar-layout.js?v=2"></script>
-  <script src="app.js?v=31"></script>
+  <script src="app.js?v=32"></script>
   <script src="mastery-store.js?v=8"></script>
   <script src="hsg-sets-sync.js?v=3"></script>
   <script src="resources.js?v=4"></script>
@@ -672,7 +673,7 @@
   <script src="tenschool.js?v=2"></script>
   <script src="pomodoro.js?v=15"></script>
   <script src="music.js?v=12"></script>
-  <script src="mastery.js?v=28"></script>
+  <script src="mastery.js?v=29"></script>
   <script src="finance-store.js?v=2"></script>
   <script src="finance.js?v=3"></script>
   <script src="reminders.js?v=2"></script>
