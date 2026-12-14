@@ -2,289 +2,228 @@
   "title": "Thời khóa biểu — TENS Toán 2K9",
   "weeks": [
     {
-      "label": "Tuần 7/12/2026-13/12/2026",
-      "range": "7/12/2026-13/12/2026",
+      "label": "Tuần 14/12/2026-20/12/2026",
+      "range": "14/12/2026-20/12/2026",
       "subtitle": "THỜI KHÓA BIỂU - THÁNG 12, 12 NĂM 2026 · KHÓA TENS MÔN TOÁN 2K9",
       "days": [
         {
           "day": "Thứ 2",
-          "date": "2026-12-07",
+          "date": "2026-12-14",
           "isRest": false,
           "sessions": [
             {
-              "time": "12:00",
-              "title": "TEST: Đấu trường thi HK1 | Đề số 01",
-              "type": "test",
-              "location": "Page",
-              "teacher": null
-            },
-            {
               "time": "21:30",
-              "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 01",
-              "type": "live",
-              "location": "Live page",
+              "title": "BOOK2F1 - Xác suất có điều kiện",
+              "type": "session",
+              "location": null,
               "teacher": null
             }
           ]
         },
         {
           "day": "Thứ 3",
-          "date": "2026-12-08",
+          "date": "2026-12-15",
           "isRest": false,
           "sessions": [
             {
-              "time": "12:00",
-              "title": "TEST: Đấu trường thi HK1 | Đề số 02",
-              "type": "test",
-              "location": "Page",
-              "teacher": null
-            },
-            {
               "time": "21:30",
-              "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 02",
-              "type": "live",
-              "location": "Live page",
+              "title": "BOOK2F2 - Công thức xác suất toàn phần, công thức Bayes",
+              "type": "session",
+              "location": null,
               "teacher": null
             }
           ]
         },
         {
           "day": "Thứ 4",
-          "date": "2026-12-09",
+          "date": "2026-12-16",
           "isRest": false,
           "sessions": [
             {
-              "time": "12:00",
-              "title": "TEST: Đấu trường thi HK1 | Đề số 03",
-              "type": "test",
-              "location": "Page",
-              "teacher": null
-            },
-            {
               "time": "21:30",
-              "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 03 (Thầy Vinh)",
-              "type": "live",
-              "location": "Live page",
-              "teacher": "Thầy Vinh"
+              "title": "BOOK2F3 - Biến ngẫu nhiên rời rạc và các số đặc trưng",
+              "type": "session",
+              "location": null,
+              "teacher": null
             }
           ]
         },
         {
           "day": "Thứ 5",
-          "date": "2026-12-10",
+          "date": "2026-12-17",
           "isRest": false,
           "sessions": [
             {
-              "time": "12:00",
-              "title": "TEST: Đấu trường thi HK1 | Đề số 04",
-              "type": "test",
-              "location": "Page",
-              "teacher": null
-            },
-            {
               "time": "21:30",
-              "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 04 (Thầy Vinh)",
-              "type": "live",
-              "location": "Live page",
-              "teacher": "Thầy Vinh"
+              "title": "54A2.3 và 54A2.4 - Phương trình đường thẳng và phương trình đường tròn",
+              "type": "session",
+              "location": null,
+              "teacher": null
             }
           ]
         },
         {
           "day": "Thứ 6",
-          "date": "2026-12-11",
+          "date": "2026-12-18",
           "isRest": false,
           "sessions": [
             {
-              "time": "12:00",
-              "title": "TEST: Đấu trường thi HK1 | Đề số 05",
-              "type": "test",
-              "location": "Page",
-              "teacher": null
-            },
-            {
               "time": "21:30",
-              "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 05",
-              "type": "live",
-              "location": "Live page",
+              "title": "Khai giảng | Giai đoạn 2 khóa TENS 2027",
+              "type": "session",
+              "location": null,
               "teacher": null
             }
           ]
         },
         {
           "day": "Thứ 7",
-          "date": "2026-12-12",
-          "isRest": true,
-          "sessions": []
+          "date": "2026-12-19",
+          "isRest": false,
+          "sessions": [
+            {
+              "time": "21:30",
+              "title": "Live T2 | Oxyz - Các dạng toán và phương pháp giải (buổi 2)",
+              "type": "live",
+              "location": null,
+              "teacher": null
+            }
+          ]
         },
         {
           "day": "CN",
-          "date": "2026-12-13",
-          "isRest": true,
+          "date": "2026-12-20",
+          "isRest": false,
           "sessions": []
         }
       ],
-      "summary": "Tuần 7/12/2026-13/12/2026 — Thứ 2: 12:00 TEST: Đấu trường thi HK1 | Đề số 01; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 01 | Thứ 3: 12:00 TEST: Đấu trường thi HK1 | Đề số 02; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 02 | Thứ 4: 12:00 TEST: Đấu trường thi HK1 | Đề số 03; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 03 (Thầy Vinh) | Thứ 5: 12:00 TEST: Đấu trường thi HK1 | Đề số 04; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 04 (Thầy Vinh) | Thứ 6: 12:00 TEST: Đấu trường thi HK1 | Đề số 05; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 05 | Thứ 7: nghỉ | CN: nghỉ"
+      "summary": "Tuần 14/12/2026-20/12/2026 — Thứ 2: 21:30 BOOK2F1 - Xác suất có điều kiện | Thứ 3: 21:30 BOOK2F2 - Công thức xác suất toàn phần, công thức Bayes | Thứ 4: 21:30 BOOK2F3 - Biến ngẫu nhiên rời rạc và các số đặc trưng | Thứ 5: 21:30 54A2.3 và 54A2.4 - Phương trình đường thẳng và phương trình đường tròn | Thứ 6: 21:30 Khai giảng | Giai đoạn 2 khóa TENS 2027 | Thứ 7: 21:30 Live T2 | Oxyz - Các dạng toán và phương pháp giải (buổi 2) | CN: nghỉ"
     }
   ],
   "currentWeek": {
-    "label": "Tuần 7/12/2026-13/12/2026",
-    "range": "7/12/2026-13/12/2026",
+    "label": "Tuần 14/12/2026-20/12/2026",
+    "range": "14/12/2026-20/12/2026",
     "subtitle": "THỜI KHÓA BIỂU - THÁNG 12, 12 NĂM 2026 · KHÓA TENS MÔN TOÁN 2K9",
     "days": [
       {
         "day": "Thứ 2",
-        "date": "2026-12-07",
+        "date": "2026-12-14",
         "isRest": false,
         "sessions": [
           {
-            "time": "12:00",
-            "title": "TEST: Đấu trường thi HK1 | Đề số 01",
-            "type": "test",
-            "location": "Page",
-            "teacher": null
-          },
-          {
             "time": "21:30",
-            "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 01",
-            "type": "live",
-            "location": "Live page",
+            "title": "BOOK2F1 - Xác suất có điều kiện",
+            "type": "session",
+            "location": null,
             "teacher": null
           }
         ]
       },
       {
         "day": "Thứ 3",
-        "date": "2026-12-08",
+        "date": "2026-12-15",
         "isRest": false,
         "sessions": [
           {
-            "time": "12:00",
-            "title": "TEST: Đấu trường thi HK1 | Đề số 02",
-            "type": "test",
-            "location": "Page",
-            "teacher": null
-          },
-          {
             "time": "21:30",
-            "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 02",
-            "type": "live",
-            "location": "Live page",
+            "title": "BOOK2F2 - Công thức xác suất toàn phần, công thức Bayes",
+            "type": "session",
+            "location": null,
             "teacher": null
           }
         ]
       },
       {
         "day": "Thứ 4",
-        "date": "2026-12-09",
+        "date": "2026-12-16",
         "isRest": false,
         "sessions": [
           {
-            "time": "12:00",
-            "title": "TEST: Đấu trường thi HK1 | Đề số 03",
-            "type": "test",
-            "location": "Page",
-            "teacher": null
-          },
-          {
             "time": "21:30",
-            "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 03 (Thầy Vinh)",
-            "type": "live",
-            "location": "Live page",
-            "teacher": "Thầy Vinh"
+            "title": "BOOK2F3 - Biến ngẫu nhiên rời rạc và các số đặc trưng",
+            "type": "session",
+            "location": null,
+            "teacher": null
           }
         ]
       },
       {
         "day": "Thứ 5",
-        "date": "2026-12-10",
+        "date": "2026-12-17",
         "isRest": false,
         "sessions": [
           {
-            "time": "12:00",
-            "title": "TEST: Đấu trường thi HK1 | Đề số 04",
-            "type": "test",
-            "location": "Page",
-            "teacher": null
-          },
-          {
             "time": "21:30",
-            "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 04 (Thầy Vinh)",
-            "type": "live",
-            "location": "Live page",
-            "teacher": "Thầy Vinh"
+            "title": "54A2.3 và 54A2.4 - Phương trình đường thẳng và phương trình đường tròn",
+            "type": "session",
+            "location": null,
+            "teacher": null
           }
         ]
       },
       {
         "day": "Thứ 6",
-        "date": "2026-12-11",
+        "date": "2026-12-18",
         "isRest": false,
         "sessions": [
           {
-            "time": "12:00",
-            "title": "TEST: Đấu trường thi HK1 | Đề số 05",
-            "type": "test",
-            "location": "Page",
-            "teacher": null
-          },
-          {
             "time": "21:30",
-            "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 05",
-            "type": "live",
-            "location": "Live page",
+            "title": "Khai giảng | Giai đoạn 2 khóa TENS 2027",
+            "type": "session",
+            "location": null,
             "teacher": null
           }
         ]
       },
       {
         "day": "Thứ 7",
-        "date": "2026-12-12",
-        "isRest": true,
-        "sessions": []
+        "date": "2026-12-19",
+        "isRest": false,
+        "sessions": [
+          {
+            "time": "21:30",
+            "title": "Live T2 | Oxyz - Các dạng toán và phương pháp giải (buổi 2)",
+            "type": "live",
+            "location": null,
+            "teacher": null
+          }
+        ]
       },
       {
         "day": "CN",
-        "date": "2026-12-13",
-        "isRest": true,
+        "date": "2026-12-20",
+        "isRest": false,
         "sessions": []
       }
     ],
-    "summary": "Tuần 7/12/2026-13/12/2026 — Thứ 2: 12:00 TEST: Đấu trường thi HK1 | Đề số 01; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 01 | Thứ 3: 12:00 TEST: Đấu trường thi HK1 | Đề số 02; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 02 | Thứ 4: 12:00 TEST: Đấu trường thi HK1 | Đề số 03; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 03 (Thầy Vinh) | Thứ 5: 12:00 TEST: Đấu trường thi HK1 | Đề số 04; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 04 (Thầy Vinh) | Thứ 6: 12:00 TEST: Đấu trường thi HK1 | Đề số 05; 21:30 LIVE CHỮA: Đấu trường thi HK1 | Đề số 05 | Thứ 7: nghỉ | CN: nghỉ"
+    "summary": "Tuần 14/12/2026-20/12/2026 — Thứ 2: 21:30 BOOK2F1 - Xác suất có điều kiện | Thứ 3: 21:30 BOOK2F2 - Công thức xác suất toàn phần, công thức Bayes | Thứ 4: 21:30 BOOK2F3 - Biến ngẫu nhiên rời rạc và các số đặc trưng | Thứ 5: 21:30 54A2.3 và 54A2.4 - Phương trình đường thẳng và phương trình đường tròn | Thứ 6: 21:30 Khai giảng | Giai đoạn 2 khóa TENS 2027 | Thứ 7: 21:30 Live T2 | Oxyz - Các dạng toán và phương pháp giải (buổi 2) | CN: nghỉ"
   },
   "sourceUrl": "https://lotrinh2k9.tenschool.vn/thoi-khoa-bieu",
-  "contentHash": "4db7b0c",
+  "contentHash": "7d9d2040",
   "todayAndNext": {
     "today": {
-      "day": "Thứ 5",
-      "date": "2026-12-10",
+      "day": "Thứ 2",
+      "date": "2026-12-14",
       "isRest": false,
       "sessions": [
         {
-          "time": "12:00",
-          "title": "TEST: Đấu trường thi HK1 | Đề số 04",
-          "type": "test",
-          "location": "Page",
-          "teacher": null
-        },
-        {
           "time": "21:30",
-          "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 04 (Thầy Vinh)",
-          "type": "live",
-          "location": "Live page",
-          "teacher": "Thầy Vinh"
+          "title": "BOOK2F1 - Xác suất có điều kiện",
+          "type": "session",
+          "location": null,
+          "teacher": null
         }
       ]
     },
     "next": {
-      "date": "2026-12-10",
-      "day": "Thứ 5",
+      "date": "2026-12-14",
+      "day": "Thứ 2",
       "time": "21:30",
-      "title": "LIVE CHỮA: Đấu trường thi HK1 | Đề số 04 (Thầy Vinh)",
-      "type": "live",
-      "location": "Live page",
-      "teacher": "Thầy Vinh"
+      "title": "BOOK2F1 - Xác suất có điều kiện",
+      "type": "session",
+      "location": null,
+      "teacher": null
     }
   },
-  "lastChecked": "2026-12-10T13:05:18.997Z"
+  "lastChecked": "2026-12-14T02:47:30.687Z"
 }
