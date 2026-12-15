@@ -2281,6 +2281,433 @@
     return candidate;
   }
 
+  function stripDiacritics(str) {
+    return String(str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D');
+  }
+
+  function cloneTopicsSnapshot(topics) {
+    try {
+      return JSON.parse(JSON.stringify(Array.isArray(topics) ? topics : []));
+    } catch {
+      return [];
+    }
+  }
+
+  function hasLockedExamScore(node) {
+    if (!node || node.nodeKind !== 'exam') return false;
+    const linked = getLinkedExam(node);
+    return Boolean(
+      linked &&
+      !linked.pending &&
+      linked.totalScore !== null &&
+      linked.totalScore !== undefined &&
+      Number.isFinite(Number(linked.totalScore))
+    );
+  }
+
+  function getHeatmapGroups(subOrId, filters = {}) {
+    ensureState();
+    const sub = typeof subOrId === 'string' ? getSubject(subOrId) : subOrId;
+    if (!sub || !Array.isArray(sub.topics)) return [];
+
+    const f = (filters && typeof filters === 'object') ? filters : {};
+    const kind = (f.kind === 'topic' || f.kind === 'exam') ? f.kind : 'all';
+    const levelRaw = f.level;
+    const hasLevelFilter = levelRaw !== undefined && levelRaw !== null && levelRaw !== '' && levelRaw !== 'all';
+    const levelVal = hasLevelFilter ? clampLevel(levelRaw) : -1;
+    const normQuery = String(f.query || '').normalize('NFC').trim().toLowerCase();
+    const foldQuery = normQuery ? stripDiacritics(normQuery).toLowerCase() : '';
+    const hasQuery = Boolean(normQuery);
+    const hasFilter = (kind !== 'all') || hasLevelFilter || hasQuery;
+
+    const st = getGlobalState();
+    const catsById = new Map();
+    if (Array.isArray(st?.examCategories)) {
+      st.examCategories.forEach(c => {
+        if (c && c.id) catsById.set(c.id, c);
+      });
+    }
+
+    const groups = [];
+    for (let i = 0; i < sub.topics.length; i++) {
+      const topNode = sub.topics[i];
+      if (!topNode || typeof topNode !== 'object') continue;
+
+      const metrics = getNodeMetrics(topNode, 1);
+      const topChildren = Array.isArray(topNode.subtopics) ? topNode.subtopics : [];
+      const allLeaves = [];
+
+      if (topChildren.length === 0) {
+        if (topNode.nodeKind !== 'exam_set') {
+          allLeaves.push({
+            node: topNode,
+            depth: 1,
+            parent: null,
+            path: [topNode]
+          });
+        }
+      } else {
+        walkNode(topNode, 1, null, (node, depth, parent, path) => {
+          const subs = Array.isArray(node.subtopics) ? node.subtopics : [];
+          if (subs.length === 0) {
+            allLeaves.push({ node, depth, parent, path });
+          }
+        }, []);
+      }
+
+      const cells = [];
+      for (let j = 0; j < allLeaves.length; j++) {
+        const entry = allLeaves[j];
+        const leaf = entry.node;
+        const leafKind = leaf.nodeKind || 'topic';
+        const leafLevel = clampLevel(leaf.level);
+
+        if (kind === 'topic') {
+          if (leafKind === 'exam' || leafKind === 'exam_set') continue;
+        } else if (kind === 'exam') {
+          if (leafKind !== 'exam' && leafKind !== 'exam_set') continue;
+        }
+
+        if (hasLevelFilter && leafLevel !== levelVal) continue;
+
+        const ancestorsBetween = entry.path.slice(1, -1);
+        const pathText = ancestorsBetween.map(n => n?.name || '').filter(Boolean).join(' › ');
+        const fullPathText = entry.path.map(n => n?.name || '').filter(Boolean).join(' › ');
+
+        if (hasQuery) {
+          const catParts = [];
+          entry.path.forEach(p => {
+            if (p?.examCategoryId && catsById.has(p.examCategoryId)) {
+              catParts.push(catsById.get(p.examCategoryId).name || '');
+            }
+          });
+          const rawCorpus = [
+            leaf.name || '',
+            leaf.note || '',
+            pathText,
+            topNode.name || '',
+            ...catParts
+          ].join(' ').normalize('NFC').toLowerCase();
+          const matchedQ = rawCorpus.includes(normQuery) || (foldQuery && stripDiacritics(rawCorpus).includes(foldQuery));
+          if (!matchedQ) continue;
+        }
+
+        const isExam = leafKind === 'exam';
+        const linkedExam = isExam ? getLinkedExam(leaf) : null;
+        cells.push({
+          id: leaf.id,
+          node: leaf,
+          name: leaf.name || '',
+          nodeKind: leafKind,
+          level: leafLevel,
+          status: normalizeStatus(leaf.status, leafLevel),
+          priority: normalizePriority(leaf.priority),
+          dueDate: leaf.dueDate || '',
+          note: leaf.note || '',
+          link: leaf.link || '',
+          depth: entry.depth,
+          parentId: entry.parent ? entry.parent.id : null,
+          pathText,
+          fullPathText,
+          directSeconds: Math.max(0, Number(leaf.directSeconds) || 0),
+          totalSeconds: Math.max(0, Number(leaf.directSeconds) || 0),
+          examId: leaf.examId || '',
+          linkedExam,
+          hsgSyncRef: leaf.hsgSyncRef || null
+        });
+      }
+
+      if (cells.length > 0 || (!hasFilter && allLeaves.length === 0)) {
+        groups.push({
+          id: topNode.id,
+          topNode,
+          name: topNode.name || '',
+          nodeKind: topNode.nodeKind || 'topic',
+          metrics,
+          pct: metrics.pct,
+          strongCount: metrics.strongLeafCount,
+          totalLeafCount: allLeaves.length,
+          cells
+        });
+      }
+    }
+
+    return groups;
+  }
+
+  function bulkUpdateNodes(subId, nodeIds, patch = {}, opts = {}) {
+    ensureState();
+    const sub = getSubject(subId);
+    if (!sub) {
+      return { ok: false, reason: 'SUBJECT_NOT_FOUND', updatedCount: 0, skippedCount: 0, previousSnapshot: null };
+    }
+
+    const previousSnapshot = cloneTopicsSnapshot(sub.topics);
+    const rawIds = Array.isArray(nodeIds) ? nodeIds : (nodeIds instanceof Set ? Array.from(nodeIds) : []);
+    const idSet = new Set(rawIds.map(id => String(id || '').trim()).filter(Boolean));
+    if (idSet.size === 0) {
+      return { ok: true, updatedCount: 0, skippedCount: 0, previousSnapshot };
+    }
+
+    const p = (patch && typeof patch === 'object') ? patch : {};
+    let updatedCount = 0;
+    let skippedCount = 0;
+    const updatedIds = [];
+
+    walkSubject(sub, (node) => {
+      if (!idSet.has(node.id)) return;
+      const subs = Array.isArray(node.subtopics) ? node.subtopics : [];
+      let nodeTouched = false;
+      let nodeSkipped = false;
+
+      if (p.dueDate !== undefined) {
+        node.dueDate = typeof p.dueDate === 'string' ? p.dueDate.trim() : '';
+        nodeTouched = true;
+      }
+      if (p.priority !== undefined) {
+        node.priority = normalizePriority(p.priority);
+        nodeTouched = true;
+      }
+
+      if (p.level !== undefined) {
+        const lvl = clampLevel(p.level);
+        if (subs.length === 0) {
+          if (hasLockedExamScore(node)) {
+            nodeSkipped = true;
+          } else {
+            node.level = lvl;
+            node.status = inferStatusFromLevel(lvl);
+            nodeTouched = true;
+          }
+        } else {
+          let leafUpdated = 0;
+          let leafSkipped = 0;
+          walkNode(node, 1, null, (desc) => {
+            const dc = Array.isArray(desc.subtopics) ? desc.subtopics : [];
+            if (dc.length > 0) return;
+            if (hasLockedExamScore(desc)) {
+              leafSkipped++;
+              return;
+            }
+            desc.level = lvl;
+            desc.status = inferStatusFromLevel(lvl);
+            leafUpdated++;
+          }, []);
+          if (leafUpdated > 0) nodeTouched = true;
+          else if (leafSkipped > 0) nodeSkipped = true;
+        }
+      }
+
+      if (p.status !== undefined && VALID_STATUS_SET.has(p.status)) {
+        if (subs.length === 0) {
+          if (hasLockedExamScore(node) && p.level === undefined) {
+            nodeSkipped = true;
+          } else {
+            applyStatusToLeaf(node, p.status);
+            nodeTouched = true;
+          }
+        } else {
+          let leafUpdated = 0;
+          walkNode(node, 1, null, (desc) => {
+            const dc = Array.isArray(desc.subtopics) ? desc.subtopics : [];
+            if (dc.length > 0) return;
+            if (hasLockedExamScore(desc)) return;
+            applyStatusToLeaf(desc, p.status);
+            leafUpdated++;
+          }, []);
+          if (leafUpdated > 0) nodeTouched = true;
+          else nodeSkipped = true;
+        }
+      }
+
+      if (nodeTouched) {
+        updatedCount++;
+        updatedIds.push(node.id);
+      } else if (nodeSkipped) {
+        skippedCount++;
+      }
+    });
+
+    if (updatedCount > 0) {
+      commitMutation({
+        action: 'bulk-update',
+        subjectId: sub.id,
+        count: updatedCount,
+        nodeIds: updatedIds
+      }, opts);
+    }
+
+    return {
+      ok: true,
+      updatedCount,
+      skippedCount,
+      previousSnapshot
+    };
+  }
+
+  function bulkMoveNodes(subId, nodeIds, targetParentId, opts = {}) {
+    ensureState();
+    const sub = getSubject(subId);
+    if (!sub) {
+      return { ok: false, reason: 'SUBJECT_NOT_FOUND', movedCount: 0, skippedCount: 0, previousSnapshot: null };
+    }
+
+    const previousSnapshot = cloneTopicsSnapshot(sub.topics);
+    const rawIds = Array.isArray(nodeIds) ? nodeIds : (nodeIds instanceof Set ? Array.from(nodeIds) : []);
+    const uniqueIds = [];
+    const seen = new Set();
+    for (let i = 0; i < rawIds.length; i++) {
+      const id = String(rawIds[i] || '').trim();
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        uniqueIds.push(id);
+      }
+    }
+
+    const foundMap = new Map();
+    const descendantIds = new Set();
+    uniqueIds.forEach(id => {
+      const f = findNode(id, sub.id);
+      if (f && f.subject.id === sub.id) {
+        foundMap.set(id, f);
+        collectSubtreeIds(f.node).forEach(sid => {
+          if (sid !== id) descendantIds.add(sid);
+        });
+      }
+    });
+
+    const topIdSet = new Set(uniqueIds.filter(id => foundMap.has(id) && !descendantIds.has(id)));
+    const orderedTopIds = [];
+    walkSubject(sub, (n) => {
+      if (topIdSet.has(n.id)) orderedTopIds.push(n.id);
+    });
+
+    if (orderedTopIds.length === 0) {
+      return { ok: true, movedCount: 0, skippedCount: 0, previousSnapshot };
+    }
+
+    const normParentId = (typeof targetParentId === 'string' && targetParentId.trim()) ? targetParentId.trim() : null;
+    let targetArr = sub.topics;
+    let targetChildDepth = 1;
+    let dst = null;
+
+    if (normParentId) {
+      for (let i = 0; i < orderedTopIds.length; i++) {
+        const f = foundMap.get(orderedTopIds[i]);
+        if (f && collectSubtreeIds(f.node).has(normParentId)) {
+          return {
+            ok: false,
+            reason: 'CONTAINS_SELF',
+            movedCount: 0,
+            skippedCount: orderedTopIds.length,
+            previousSnapshot
+          };
+        }
+      }
+
+      dst = findNode(normParentId, sub.id);
+      if (!dst || dst.subject.id !== sub.id) {
+        return {
+          ok: false,
+          reason: 'TARGET_PARENT_NOT_FOUND',
+          movedCount: 0,
+          skippedCount: orderedTopIds.length,
+          previousSnapshot
+        };
+      }
+      if (dst.node.nodeKind === 'exam') {
+        return {
+          ok: false,
+          reason: 'INVALID_TARGET_KIND',
+          movedCount: 0,
+          skippedCount: orderedTopIds.length,
+          previousSnapshot
+        };
+      }
+      if (dst.depth >= MAX_DEPTH) {
+        return {
+          ok: false,
+          reason: 'DEPTH_EXCEEDED',
+          movedCount: 0,
+          skippedCount: orderedTopIds.length,
+          previousSnapshot
+        };
+      }
+
+      targetChildDepth = dst.depth + 1;
+      if (!Array.isArray(dst.node.subtopics)) dst.node.subtopics = [];
+      targetArr = dst.node.subtopics;
+    }
+
+    let movedCount = 0;
+    let skippedCount = 0;
+    const movedIds = [];
+
+    for (let i = 0; i < orderedTopIds.length; i++) {
+      const nid = orderedTopIds[i];
+      const src = findNode(nid, sub.id);
+      if (!src || src.subject.id !== sub.id) {
+        skippedCount++;
+        continue;
+      }
+      const curParentId = src.parent ? src.parent.id : null;
+      if (curParentId === normParentId) {
+        continue;
+      }
+      const subtreeHeight = getSubtreeHeight(src.node);
+      if (targetChildDepth + subtreeHeight - 1 > MAX_DEPTH) {
+        skippedCount++;
+        continue;
+      }
+      const [moved] = src.siblings.splice(src.index, 1);
+      targetArr.push(moved);
+      syncMovedExamRefs(sub.id, moved, targetChildDepth, dst ? dst.path : []);
+      movedCount++;
+      movedIds.push(moved.id);
+    }
+
+    if (movedCount > 0) {
+      commitMutation({
+        action: 'bulk-move',
+        subjectId: sub.id,
+        targetParentId: normParentId,
+        movedCount,
+        skippedCount,
+        nodeIds: movedIds
+      }, opts);
+    }
+
+    return {
+      ok: true,
+      movedCount,
+      skippedCount,
+      previousSnapshot
+    };
+  }
+
+  function restoreSubjectSnapshot(subId, topicsSnapshot, opts = {}) {
+    ensureState();
+    const sub = getSubject(subId);
+    if (!sub) return { ok: false, reason: 'SUBJECT_NOT_FOUND' };
+
+    sub.topics = cloneTopicsSnapshot(topicsSnapshot);
+    ensureState();
+    for (let i = 0; i < sub.topics.length; i++) {
+      syncMovedExamRefs(sub.id, sub.topics[i], 1, []);
+    }
+
+    commitMutation({
+      action: 'undo-restore',
+      subjectId: sub.id
+    }, opts);
+
+    return { ok: true };
+  }
+
   const api = {
     MAX_DEPTH,
     SUBJECT_COLORS,
@@ -2304,6 +2731,7 @@
     walkNode,
     walkSubject,
     getAllLeaves,
+    getHeatmapGroups,
     getLinkedExam,
     getNodeMetrics,
     getSubjectMetrics,
@@ -2321,6 +2749,9 @@
     addNode,
     updateNode,
     deleteNode,
+    bulkUpdateNodes,
+    bulkMoveNodes,
+    restoreSubjectSnapshot,
     moveNodeOrder,
     moveNodeToPosition,
     reparentNode,

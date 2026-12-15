@@ -79,11 +79,23 @@
     ];
   }
 
+  const MASTERY_LAYOUT_STORAGE_KEY = 'studyos_mastery_layout_v1';
   let activeMasterySubId = 'toan';
   let activeMasteryLevelFilter = 'all';
   let activeMasteryKindFilter = 'all'; // 'all' | 'topic' | 'exam'
   let masterySearchQuery = '';
   let activeMasterySubView = 'tree'; // 'tree' | 'history'
+  let treeLayoutMode = 'tree'; // 'tree' | 'heatmap'
+  try {
+    const savedLayout = window.sessionStorage?.getItem(MASTERY_LAYOUT_STORAGE_KEY);
+    if (savedLayout === 'heatmap' || savedLayout === 'tree') {
+      treeLayoutMode = savedLayout;
+    }
+  } catch {}
+  let bulkMode = false;
+  const selectedBulkIds = new Set();
+  let lastHeatmapGroups = [];
+  let activeHeatmapPopoverCleanup = null;
   let mhSubjectFilter = 'all';
   let mhCategoryFilter = 'all';
   let mhReasonFilter = 'all';
@@ -893,6 +905,13 @@
                 <button type="button" class="btn-ghost btn-sm accent-outline" id="btn-mastery-batch-exams" title="Tạo nhanh Bộ đề / Sách luyện đề N câu (VD: 40 đề)">+ Bộ đề nhanh</button>
               </div>
             </form>
+            <div class="ms-layout-bulk-bar">
+              <div class="ms-layout-switch mastery-view-switcher" id="ms-layout-switch" role="tablist" aria-label="Kiểu hiển thị Chuyên đề">
+                <button type="button" class="ms-layout-btn mastery-view-btn active" data-ms-layout="tree" role="tab" aria-selected="true">🌳 Cây</button>
+                <button type="button" class="ms-layout-btn mastery-view-btn" data-ms-layout="heatmap" role="tab" aria-selected="false">🟩 Bản đồ nhiệt</button>
+              </div>
+              <button type="button" class="btn-ghost btn-sm ms-bulk-toggle-btn" id="btn-mastery-bulk-toggle" aria-pressed="false">☑ Chọn nhiều</button>
+            </div>
             <div class="mastery-toolbar-row">
               <div class="mastery-filter-groups">
                 <div class="filter-bar compact" id="mastery-kind-filters">
@@ -917,6 +936,7 @@
               </div>
             </div>
             <div class="mastery-topic-list" id="mastery-topic-list"></div>
+            <div class="hm-groups-list hidden" id="mastery-heatmap-list"></div>
             <div class="mastery-standalone-wrap" id="mastery-standalone-exams-block"></div>
           </div>
 
@@ -1466,6 +1486,82 @@
       chipWrap.id = 'exam-mastery-chips';
       chipWrap.className = 'exam-mastery-chips';
       topicsInp.insertAdjacentElement('afterend', chipWrap);
+    }
+
+    if (!document.getElementById('ms-bulk-bar')) {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = `
+        <div class="ms-bulk-bar hidden" id="ms-bulk-bar" role="region" aria-label="Thao tác hàng loạt">
+          <div class="ms-bulk-bar-info">
+            <span class="ms-bulk-count" id="ms-bulk-count">Đã chọn 0</span>
+            <button type="button" class="btn-ghost btn-sm ms-bulk-clear-btn" id="btn-bulk-clear">Bỏ chọn</button>
+          </div>
+          <div class="ms-bulk-bar-actions">
+            <div class="ms-bulk-lvl-group" role="group" aria-label="Đổi mức độ hàng loạt">
+              <button type="button" class="ms-bulk-lvl-btn lvl-0" data-bulk-level="0" title="Đặt Chưa ôn">0</button>
+              <button type="button" class="ms-bulk-lvl-btn lvl-1" data-bulk-level="1" title="Đặt Còn yếu">1</button>
+              <button type="button" class="ms-bulk-lvl-btn lvl-2" data-bulk-level="2" title="Đặt Tạm ổn">2</button>
+              <button type="button" class="ms-bulk-lvl-btn lvl-3" data-bulk-level="3" title="Đặt Vững">3</button>
+            </div>
+            <button type="button" class="btn-ghost btn-sm ms-bulk-act-btn" id="btn-bulk-due">📅 Hạn</button>
+            <button type="button" class="btn-primary btn-sm ms-bulk-act-btn" id="btn-bulk-move">↪ Chuyển</button>
+          </div>
+        </div>`;
+      document.body.appendChild(wrap.firstElementChild);
+    }
+
+    if (!document.getElementById('modal-bulk-due')) {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = `
+        <div class="modal-backdrop hidden" id="modal-bulk-due">
+          <div class="modal-box" style="max-width:390px;">
+            <div class="modal-header">
+              <h2>📅 Gắn hạn ôn hàng loạt</h2>
+              <button type="button" class="btn-icon" data-close-modal="modal-bulk-due">✕</button>
+            </div>
+            <form class="modal-body" id="form-bulk-due">
+              <div class="form-group">
+                <label for="bulk-due-input">Ngày hạn ôn tập cho <strong id="bulk-due-count-lbl">0</strong> mục đã chọn</label>
+                <input type="date" id="bulk-due-input" />
+              </div>
+              <div class="modal-footer">
+                <button type="button" class="btn-ghost btn-sm" id="btn-bulk-due-clear">Xóa hạn</button>
+                <div class="modal-footer-right">
+                  <button type="button" class="btn-ghost" data-close-modal="modal-bulk-due">Hủy</button>
+                  <button type="submit" class="btn-primary">Áp dụng</button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>`;
+      document.body.appendChild(wrap.firstElementChild);
+    }
+
+    if (!document.getElementById('modal-bulk-move')) {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = `
+        <div class="modal-backdrop hidden" id="modal-bulk-move">
+          <div class="modal-box" style="max-width:460px;">
+            <div class="modal-header">
+              <h2>↪ Chuyển nhánh hàng loạt</h2>
+              <button type="button" class="btn-icon" data-close-modal="modal-bulk-move">✕</button>
+            </div>
+            <form class="modal-body" id="form-bulk-move">
+              <div class="ms-bulk-move-hint" id="bulk-move-hint"></div>
+              <div class="form-group">
+                <label for="bulk-move-target">Chọn mục cha đích</label>
+                <select id="bulk-move-target"></select>
+              </div>
+              <div class="modal-footer">
+                <div class="modal-footer-right">
+                  <button type="button" class="btn-ghost" data-close-modal="modal-bulk-move">Hủy</button>
+                  <button type="submit" class="btn-primary">Chuyển nhánh</button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>`;
+      document.body.appendChild(wrap.firstElementChild);
     }
   }
 
@@ -2163,9 +2259,17 @@
     }, 30);
   }
 
-  window.jumpToMasteryNode = function (subjectId, nodeId) {
+  function saveTreeLayoutMode(mode) {
+    treeLayoutMode = mode === 'heatmap' ? 'heatmap' : 'tree';
+    try {
+      window.sessionStorage?.setItem(MASTERY_LAYOUT_STORAGE_KEY, treeLayoutMode);
+    } catch {}
+  }
+
+  window.jumpToMasteryNode = function (subjectId, nodeId, opts) {
     ensureMasteryState();
     activeMasterySubView = 'tree';
+    saveTreeLayoutMode('tree');
     const M = window.StudyOSMastery;
     const found = M ? M.findNode(nodeId, subjectId) : null;
     if (!found) {
@@ -2184,6 +2288,9 @@
     if (searchInp) searchInp.value = '';
 
     found.path.slice(0, -1).forEach(a => expandedNodeIds.add(a.id));
+    if (opts && opts.expandSelf && Array.isArray(found.node.subtopics) && found.node.subtopics.length > 0) {
+      expandedNodeIds.add(found.node.id);
+    }
     if (found.parent && found.parent.viewMode === 'grid' && found.node.nodeKind === 'exam') {
       selectedGridExamBySet.set(found.parent.id, found.node.id);
     }
@@ -2651,6 +2758,37 @@
     `;
   }
 
+  function collectGroupLeafIds(node) {
+    const out = [];
+    if (!node || typeof node !== 'object') return out;
+    const M = window.StudyOSMastery;
+    if (M && typeof M.walkNode === 'function') {
+      M.walkNode(node, 1, null, (n) => {
+        const subs = Array.isArray(n.subtopics) ? n.subtopics : [];
+        if (subs.length === 0 && n.id) out.push(n.id);
+      }, []);
+    } else {
+      const rec = (n) => {
+        const subs = Array.isArray(n.subtopics) ? n.subtopics : [];
+        if (subs.length === 0) {
+          if (n.id) out.push(n.id);
+        } else {
+          subs.forEach(rec);
+        }
+      };
+      rec(node);
+    }
+    return out;
+  }
+
+  function renderLeadControlHtml(nodeId) {
+    if (bulkMode) {
+      const checked = selectedBulkIds.has(nodeId);
+      return `<button type="button" class="ms-bulk-chk ${checked ? 'is-checked' : ''}" data-mn-bulk-check="${nodeId}" aria-pressed="${checked ? 'true' : 'false'}" title="Chọn mục này">${checked ? '✓' : ''}</button>`;
+    }
+    return `<button type="button" class="mastery-drag-handle" data-mn-drag-handle="${nodeId}" title="Kéo thả để sắp xếp hoặc đổi nhánh (phím ↑/↓)" aria-label="Kéo thả sắp xếp">⋮⋮</button>`;
+  }
+
   function renderExamNodeRow(sub, node, depth, idx, siblingCount, ctx, evalInfo) {
     const M = window.StudyOSMastery;
     const m = evalInfo.metrics;
@@ -2664,10 +2802,12 @@
     const statusKey = m.derivedStatus || 'todo';
     const statusSym = (typeof STATUS_SYMBOL !== 'undefined' && STATUS_SYMBOL[statusKey]) || '';
     const statusLabel = (typeof STATUS_LABELS !== 'undefined' && STATUS_LABELS[statusKey]) || statusKey;
+    const isBulkSelected = bulkMode && selectedBulkIds.has(node.id);
 
     const highlightCls = [
       evalInfo.selfSearchMatch ? 'is-search-match' : '',
-      (!ctx.hasSearch && ctx.isLevelFiltered && evalInfo.selfFilterMatch) ? 'is-filter-match' : ''
+      (!ctx.hasSearch && ctx.isLevelFiltered && evalInfo.selfFilterMatch) ? 'is-filter-match' : '',
+      isBulkSelected ? 'is-bulk-selected' : ''
     ].filter(Boolean).join(' ');
 
     let resultMetaHtml = '';
@@ -2720,10 +2860,10 @@
 
     const bodyHtml = `
       <div class="mastery-node-main">
-        <button type="button" class="mastery-drag-handle" data-mn-drag-handle="${node.id}" title="Kéo thả để sắp xếp hoặc đổi nhánh (phím ↑/↓)" aria-label="Kéo thả sắp xếp">⋮⋮</button>
+        ${renderLeadControlHtml(node.id)}
         <span class="mastery-leaf-spacer" aria-hidden="true"></span>
         ${statusDotHtml}
-        <div class="mastery-sub-info" data-mn-exam-detail="${node.id}" title="Nhấn để xem chi tiết đề & lỗi sai">
+        <div class="mastery-sub-info" ${bulkMode ? `data-mn-bulk-check="${node.id}"` : `data-mn-exam-detail="${node.id}"`} title="${bulkMode ? 'Nhấn để chọn / bỏ chọn' : 'Nhấn để xem chi tiết đề & lỗi sai'}">
           <div class="mastery-sub-name-row">
             <span class="${depth === 1 ? 'mastery-topic-name' : 'mastery-sub-name'}">${escapeHtml(node.name)}</span>
             ${resultMetaHtml}
@@ -2809,9 +2949,11 @@
       kindBadgeHtml = `<span class="mastery-exam-set-badge">🗂 Bộ đề</span>${catChipHtml}${hsgSetBadgeHtml}${scalePillHtml}`;
     }
 
+    const isBulkSelected = bulkMode && selectedBulkIds.has(node.id);
     const highlightCls = [
       evalInfo.selfSearchMatch ? 'is-search-match' : '',
-      (!ctx.hasSearch && ctx.isLevelFiltered && !m.hasChildren && evalInfo.selfFilterMatch) ? 'is-filter-match' : ''
+      (!ctx.hasSearch && ctx.isLevelFiltered && !m.hasChildren && evalInfo.selfFilterMatch) ? 'is-filter-match' : '',
+      isBulkSelected ? 'is-bulk-selected' : ''
     ].filter(Boolean).join(' ');
 
     const eSub = M && typeof M.resolveExamSubject === 'function' ? M.resolveExamSubject(sub.id, node, []) : sub.id;
@@ -3034,12 +3176,20 @@
       `;
     }
 
+    const leadCtrlHtml = renderLeadControlHtml(node.id);
+    let bulkGroupBtnHtml = '';
+    if (bulkMode && m.hasChildren) {
+      const leafIds = collectGroupLeafIds(node);
+      const allGroupSel = leafIds.length > 0 && leafIds.every(id => selectedBulkIds.has(id));
+      bulkGroupBtnHtml = `<button type="button" class="btn-ghost btn-sm ms-tree-group-sel-btn ${allGroupSel ? 'is-active' : ''}" data-mn-bulk-group="${node.id}" title="Chọn / bỏ chọn toàn bộ mục con bên trong">${allGroupSel ? '☑ Bỏ nhóm' : '☑ Chọn nhóm'}</button>`;
+    }
+
     if (depth === 1) {
       return `
         <div class="mastery-topic-card lvl-${lvl.key} ${isExpanded ? 'is-expanded' : ''} ${isExamSet ? 'is-exam-set' : ''} ${m.isHybrid ? 'is-hybrid' : ''} ${highlightCls}" data-node-id="${node.id}" data-depth="1" data-kind="${escapeHtml(node.nodeKind || 'topic')}">
           <div class="mastery-topic-row">
             <div class="mastery-node-main">
-              <button type="button" class="mastery-drag-handle" data-mn-drag-handle="${node.id}" title="Kéo thả để sắp xếp hoặc đổi nhánh (phím ↑/↓)" aria-label="Kéo thả sắp xếp">⋮⋮</button>
+              ${leadCtrlHtml}
               ${expandBtnHtml}
               ${statusDotHtml}
               <div class="mastery-topic-info" data-mn-toggle="${node.id}" title="Chạm để mở/thu gọn các mục con">
@@ -3053,6 +3203,7 @@
               </div>
             </div>
             <div class="mastery-topic-actions">
+              ${bulkGroupBtnHtml}
               ${focusBtnHtml}
               ${quickSetExamBtnHtml}
               ${pillHtml}
@@ -3065,12 +3216,14 @@
       `;
     }
 
-    const infoClickAttr = canHaveChildren ? `data-mn-toggle="${node.id}"` : `data-mn-edit="${node.id}"`;
+    const infoClickAttr = canHaveChildren
+      ? `data-mn-toggle="${node.id}"`
+      : (bulkMode ? `data-mn-bulk-check="${node.id}"` : `data-mn-edit="${node.id}"`);
     return `
       <div class="mastery-node-branch depth-${depth} ${isExpanded ? 'is-expanded' : ''} ${isExamSet ? 'is-exam-set' : ''}" data-node-id="${node.id}" data-depth="${depth}" data-kind="${escapeHtml(node.nodeKind || 'topic')}">
         <div class="mastery-sub-row lvl-${lvl.key} ${highlightCls}">
           <div class="mastery-node-main">
-            <button type="button" class="mastery-drag-handle" data-mn-drag-handle="${node.id}" title="Kéo thả để sắp xếp hoặc đổi nhánh (phím ↑/↓)" aria-label="Kéo thả sắp xếp">⋮⋮</button>
+            ${leadCtrlHtml}
             ${expandBtnHtml}
             ${statusDotHtml}
             <div class="mastery-sub-info" ${infoClickAttr}>
@@ -3084,6 +3237,7 @@
             </div>
           </div>
           <div class="mastery-sub-actions">
+            ${bulkGroupBtnHtml}
             ${focusBtnHtml}
             ${quickSetExamBtnHtml}
             ${pillHtml}
@@ -3681,13 +3835,526 @@
     }).join('');
   }
 
+  function closeHeatmapPopover() {
+    if (typeof activeHeatmapPopoverCleanup === 'function') {
+      activeHeatmapPopoverCleanup();
+      activeHeatmapPopoverCleanup = null;
+    }
+    document.querySelectorAll('.hm-cell-popover').forEach(el => el.remove());
+  }
+
+  function pruneSelectedBulkIds(curSub) {
+    if (!curSub || selectedBulkIds.size === 0) return;
+    const M = window.StudyOSMastery;
+    const validIds = new Set();
+    if (M && typeof M.walkSubject === 'function') {
+      M.walkSubject(curSub, (n) => {
+        if (n && n.id) validIds.add(n.id);
+      });
+    }
+    Array.from(selectedBulkIds).forEach(id => {
+      if (!validIds.has(id)) selectedBulkIds.delete(id);
+    });
+  }
+
+  function syncBulkActionBar() {
+    const bar = document.getElementById('ms-bulk-bar');
+    if (!bar) return;
+    const show = Boolean(
+      isViewMasteryActive() &&
+      activeMasterySubView === 'tree' &&
+      bulkMode &&
+      selectedBulkIds.size > 0
+    );
+    bar.classList.toggle('hidden', !show);
+    const cntEl = document.getElementById('ms-bulk-count');
+    if (cntEl) cntEl.textContent = `Đã chọn ${selectedBulkIds.size}`;
+  }
+
+  function syncLayoutAndBulkToolbar() {
+    const sw = document.getElementById('ms-layout-switch');
+    if (sw) {
+      sw.querySelectorAll('[data-ms-layout]').forEach(btn => {
+        const active = btn.dataset.msLayout === treeLayoutMode;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+    }
+    const bulkBtn = document.getElementById('btn-mastery-bulk-toggle');
+    if (bulkBtn) {
+      bulkBtn.classList.toggle('active', bulkMode);
+      bulkBtn.setAttribute('aria-pressed', bulkMode ? 'true' : 'false');
+      bulkBtn.textContent = bulkMode ? '☑ Đang chọn nhiều' : '☑ Chọn nhiều';
+    }
+    const toggleAllBtn = document.getElementById('btn-mastery-toggle-all');
+    if (toggleAllBtn) {
+      toggleAllBtn.classList.toggle('hidden', treeLayoutMode === 'heatmap');
+    }
+    const treeListEl = document.getElementById('mastery-topic-list');
+    const heatmapListEl = document.getElementById('mastery-heatmap-list');
+    if (treeListEl) treeListEl.classList.toggle('hidden', treeLayoutMode !== 'tree');
+    if (heatmapListEl) heatmapListEl.classList.toggle('hidden', treeLayoutMode !== 'heatmap');
+
+    window.StudyOSMotion?.initSlidingPills?.('#ms-layout-switch', '.ms-layout-btn');
+  }
+
+  function refreshGroupSelectButtonsInDom() {
+    const heatmapListEl = document.getElementById('mastery-heatmap-list');
+    if (heatmapListEl && !heatmapListEl.classList.contains('hidden')) {
+      lastHeatmapGroups.forEach(g => {
+        const btn = heatmapListEl.querySelector(`[data-hm-select-group="${CSS.escape ? CSS.escape(g.id) : g.id}"]`);
+        if (!btn) return;
+        const allSel = g.cells.length > 0 && g.cells.every(c => selectedBulkIds.has(c.id));
+        btn.classList.toggle('is-active', allSel);
+        btn.textContent = allSel ? '☑ Bỏ nhóm' : '☑ Chọn nhóm';
+      });
+    }
+    const topicListEl = document.getElementById('mastery-topic-list');
+    const curSub = state.mastery?.find(s => s.id === activeMasterySubId);
+    const M = window.StudyOSMastery;
+    if (topicListEl && !topicListEl.classList.contains('hidden') && curSub && M) {
+      topicListEl.querySelectorAll('[data-mn-bulk-group]').forEach(btn => {
+        const nid = btn.dataset.mnBulkGroup;
+        const found = M.findNode(nid, curSub.id);
+        if (!found) return;
+        const leafIds = collectGroupLeafIds(found.node);
+        const allSel = leafIds.length > 0 && leafIds.every(id => selectedBulkIds.has(id));
+        btn.classList.toggle('is-active', allSel);
+        btn.textContent = allSel ? '☑ Bỏ nhóm' : '☑ Chọn nhóm';
+      });
+    }
+  }
+
+  function patchBulkSelectionInDom(nodeIds) {
+    const esc = (id) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+      ? CSS.escape(id)
+      : String(id).replace(/"/g, '\\"');
+    const ids = Array.isArray(nodeIds) ? nodeIds : [nodeIds];
+    ids.forEach(nid => {
+      const isSel = selectedBulkIds.has(nid);
+      document.querySelectorAll(`.hm-cell[data-hm-cell="${esc(nid)}"]`).forEach(cellEl => {
+        cellEl.classList.toggle('is-selected', isSel);
+        const chk = cellEl.querySelector('.hm-cell-chk');
+        if (chk) chk.textContent = isSel ? '✓' : '';
+      });
+      document.querySelectorAll(`#mastery-topic-list [data-mn-bulk-check="${esc(nid)}"]`).forEach(chkBtn => {
+        if (chkBtn.classList.contains('ms-bulk-chk')) {
+          chkBtn.classList.toggle('is-checked', isSel);
+          chkBtn.setAttribute('aria-pressed', isSel ? 'true' : 'false');
+          chkBtn.textContent = isSel ? '✓' : '';
+        }
+        const rowEl = chkBtn.closest('.mastery-topic-card, .mastery-sub-row');
+        if (rowEl) rowEl.classList.toggle('is-bulk-selected', isSel);
+      });
+    });
+    refreshGroupSelectButtonsInDom();
+    syncBulkActionBar();
+  }
+
+  function openHeatmapPopover(anchorEl, subId, cellId, point) {
+    closeHeatmapPopover();
+    const M = window.StudyOSMastery;
+    if (!M) return;
+    const found = M.findNode(cellId, subId);
+    if (!found || !found.node) return;
+    const node = found.node;
+    const isExam = node.nodeKind === 'exam';
+
+    const pop = document.createElement('div');
+    pop.className = 'pt-popover hm-cell-popover';
+    pop.setAttribute('role', 'menu');
+    pop.innerHTML = `
+      <div class="pt-pop-header-lbl" title="${escapeHtml(node.name || '')}">${escapeHtml((node.name || '').slice(0, 34))}${(node.name || '').length > 34 ? '…' : ''}</div>
+      ${isExam ? `<button type="button" class="pt-pop-item" data-hm-pop-act="detail">🔍 Chi tiết &amp; Lỗi sai</button>` : ''}
+      ${isExam ? `<button type="button" class="pt-pop-item" data-hm-pop-act="timer">⏱ Thi thật</button>` : ''}
+      <button type="button" class="pt-pop-item" data-hm-pop-act="focus">${isExam ? '▶ Focus chữa đề' : '⏱ Focus ngay'}</button>
+      <button type="button" class="pt-pop-item" data-hm-pop-act="edit">✎ Sửa chi tiết</button>
+      <button type="button" class="pt-pop-item" data-hm-pop-act="tree">🌳 Mở trên Cây</button>
+    `;
+    document.body.appendChild(pop);
+
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const rect = anchorEl && anchorEl.getBoundingClientRect ? anchorEl.getBoundingClientRect() : null;
+    const popW = pop.offsetWidth || 200;
+    const popH = pop.offsetHeight || 160;
+    let left = point ? point.x : (rect ? rect.right - popW : 16);
+    let top = point ? point.y + 6 : (rect ? rect.bottom + 6 : 16);
+    left = Math.max(8, Math.min(vw - popW - 8, left));
+    if (top + popH > vh - 8 && rect) {
+      top = Math.max(8, rect.top - popH - 6);
+    } else {
+      top = Math.max(8, Math.min(vh - popH - 8, top));
+    }
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+
+    const onAct = (e) => {
+      const itemBtn = e.target.closest('[data-hm-pop-act]');
+      if (!itemBtn) return;
+      const act = itemBtn.dataset.hmPopAct;
+      closeHeatmapPopover();
+      if (act === 'detail') {
+        window.openExamDetailForMasteryNode?.(subId, cellId);
+      } else if (act === 'timer') {
+        if (typeof window.startExamTimerForMasteryNode === 'function') {
+          window.startExamTimerForMasteryNode(subId, cellId);
+        } else {
+          showToast('Trình bấm giờ Thi thật chưa sẵn sàng.');
+        }
+      } else if (act === 'focus') {
+        if (typeof window.startFocusForMasteryNode === 'function') {
+          window.startFocusForMasteryNode(subId, cellId);
+        } else {
+          window.switchTab('pomodoro');
+        }
+      } else if (act === 'edit') {
+        window.openMasteryNodeEditModal?.(subId, cellId);
+      } else if (act === 'tree') {
+        window.jumpToMasteryNode?.(subId, cellId);
+      }
+    };
+
+    const onOutside = (e) => {
+      if (pop.contains(e.target)) return;
+      if (anchorEl && anchorEl.contains && anchorEl.contains(e.target) && e.target.closest('[data-hm-menu]')) return;
+      closeHeatmapPopover();
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') closeHeatmapPopover();
+    };
+    const onScroll = () => closeHeatmapPopover();
+
+    pop.addEventListener('click', onAct);
+    setTimeout(() => {
+      document.addEventListener('pointerdown', onOutside);
+      document.addEventListener('keydown', onKey);
+      window.addEventListener('scroll', onScroll, true);
+    }, 0);
+
+    activeHeatmapPopoverCleanup = () => {
+      pop.removeEventListener('click', onAct);
+      document.removeEventListener('pointerdown', onOutside);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }
+
+  function renderHeatmapView(curSub, ctx) {
+    const wrap = document.getElementById('mastery-heatmap-list');
+    if (!wrap || !curSub) return;
+    const M = window.StudyOSMastery;
+    if (!M || typeof M.getHeatmapGroups !== 'function') {
+      wrap.innerHTML = `<div class="empty-state">Trình Bản đồ nhiệt chưa sẵn sàng.</div>`;
+      return;
+    }
+
+    const groups = M.getHeatmapGroups(curSub, {
+      kind: ctx.filterKind,
+      level: ctx.filterLvl,
+      query: masterySearchQuery
+    });
+    lastHeatmapGroups = groups;
+
+    if (!groups.length) {
+      const msg = ctx.hasSearch
+        ? `Không tìm thấy mục lá nào khớp với "${escapeHtml(masterySearchQuery.trim())}".`
+        : (ctx.filterKind === 'exam'
+            ? 'Chưa có Bộ đề hay Đề thi nào trong môn này.'
+            : 'Không có mục lá nào khớp với bộ lọc hiện tại.');
+      wrap.innerHTML = `<div class="empty-state" style="padding:26px 12px;">${msg}</div>`;
+      return;
+    }
+
+    wrap.innerHTML = groups.map(g => {
+      const m = g.metrics;
+      const lvl = MASTERY_LEVELS[m.derivedLevel] || MASTERY_LEVELS[0];
+      const isExamSet = g.nodeKind === 'exam_set';
+      const isPureExamSet = isExamSet && m.examCount > 0 && m.topicLeafCount === 0;
+      const groupIcon = isExamSet ? '🗂' : '📚';
+      const statsText = isPureExamSet
+        ? `${m.examDoneCount}/${m.examCount} đề${m.examAvgScore !== null ? ` · TB ${m.examAvgScore}đ` : ''}`
+        : `${m.strongLeafCount}/${m.leafCount} vững · ${g.pct}%`;
+      const barPct = isPureExamSet && m.examCount > 0
+        ? Math.round((m.examDoneCount / m.examCount) * 100)
+        : g.pct;
+
+      const allGroupSel = bulkMode && g.cells.length > 0 && g.cells.every(c => selectedBulkIds.has(c.id));
+      const groupSelBtnHtml = bulkMode && g.cells.length > 0
+        ? `<button type="button" class="btn-ghost btn-sm hm-group-sel-btn ${allGroupSel ? 'is-active' : ''}" data-hm-select-group="${escapeHtml(g.id)}">${allGroupSel ? '☑ Bỏ nhóm' : '☑ Chọn nhóm'}</button>`
+        : '';
+
+      const cellsHtml = g.cells.length
+        ? g.cells.map(cell => {
+            const isExam = cell.nodeKind === 'exam';
+            const linked = cell.linkedExam;
+            const isPendingExam = Boolean(isExam && linked && linked.pending);
+            const isSelected = bulkMode && selectedBulkIds.has(cell.id);
+            const justPicked = justPickedLevelNodeId === cell.id;
+
+            let cellLvlCls = `hm-lvl-${cell.level}`;
+            if (isPendingExam) cellLvlCls = 'hm-lvl-pending';
+
+            let metaLeft = '';
+            if (isExam) {
+              const scoreText = linked
+                ? (linked.pending ? '⏳' : `${Number(linked.totalScore).toFixed(2).replace(/\.?0+$/, '')}đ`)
+                : '—';
+              metaLeft = `<span class="hm-cell-tag is-exam">📝 ${escapeHtml(scoreText)}</span>`;
+            } else {
+              const lvlMeta = MASTERY_LEVELS[cell.level] || MASTERY_LEVELS[0];
+              metaLeft = `<span class="hm-cell-tag">${escapeHtml(lvlMeta.label)}</span>`;
+            }
+
+            const timeTag = cell.directSeconds > 0
+              ? `<span class="hm-cell-time">⏱ ${escapeHtml(formatFocusTime(cell.directSeconds))}</span>`
+              : '';
+            const isOverdue = cell.dueDate && cell.dueDate < ctx.todayISO && cell.status !== 'done' && cell.status !== 'canceled';
+            const dueTag = cell.dueDate
+              ? `<span class="hm-cell-due ${isOverdue ? 'is-overdue' : ''}">📅 ${escapeHtml(formatDateVN(cell.dueDate).slice(0, 5))}</span>`
+              : '';
+
+            const cornerCtrl = bulkMode
+              ? `<span class="hm-cell-chk" aria-hidden="true">${isSelected ? '✓' : ''}</span>`
+              : `<button type="button" class="hm-cell-more-btn" data-hm-menu="${escapeHtml(cell.id)}" title="Thao tác nhanh" aria-label="Thao tác nhanh">⋯</button>`;
+
+            const titleTip = `${cell.fullPathText}${isExam ? ' · Bấm để xem chi tiết đề' : ' · Bấm để xoay mức độ'}`;
+            return `
+              <div class="hm-cell ${cellLvlCls} ${isExam ? 'hm-is-exam' : ''} ${isSelected ? 'is-selected' : ''} ${justPicked ? 'is-just-picked' : ''}"
+                   data-hm-cell="${escapeHtml(cell.id)}"
+                   data-hm-kind="${escapeHtml(cell.nodeKind)}"
+                   role="button"
+                   tabindex="0"
+                   title="${escapeHtml(titleTip)}">
+                ${cornerCtrl}
+                <div class="hm-cell-name">${escapeHtml(cell.name)}</div>
+                ${cell.pathText ? `<div class="hm-cell-path">${escapeHtml(cell.pathText)}</div>` : ''}
+                <div class="hm-cell-meta">
+                  ${metaLeft}
+                  ${timeTag}
+                  ${dueTag}
+                </div>
+              </div>
+            `;
+          }).join('')
+        : `<div class="hm-group-empty">Chưa chia mục con bên trong · Bấm <strong>🌳 Mở trên Cây</strong> để thêm mục.</div>`;
+
+      return `
+        <div class="hm-group-card lvl-${lvl.key}" data-hm-group="${escapeHtml(g.id)}">
+          <div class="hm-group-head">
+            <div class="hm-group-title-wrap">
+              <span class="hm-group-ico">${groupIcon}</span>
+              <div class="hm-group-title-col">
+                <strong class="hm-group-name">${escapeHtml(g.name)}</strong>
+                <span class="hm-group-stats">${escapeHtml(statsText)}</span>
+              </div>
+            </div>
+            <div class="hm-group-actions">
+              ${groupSelBtnHtml}
+              <button type="button" class="btn-ghost btn-sm hm-jump-btn" data-hm-jump-tree="${escapeHtml(g.id)}" title="Mở nhánh này ở chế độ Cây">🌳 Mở trên Cây</button>
+            </div>
+          </div>
+          <div class="hm-group-progress">
+            <div class="hm-group-fill lvl-${lvl.key}" style="width:${barPct}%;"></div>
+          </div>
+          <div class="hm-cells-grid">
+            ${cellsHtml}
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function applyBulkLevel(levelVal) {
+    const M = window.StudyOSMastery;
+    const curSub = state.mastery?.find(s => s.id === activeMasterySubId);
+    if (!M || !curSub || selectedBulkIds.size === 0) return;
+
+    const subIdSnap = curSub.id;
+    const res = M.bulkUpdateNodes(subIdSnap, Array.from(selectedBulkIds), { level: levelVal }, { source: 'mastery-ui' });
+    if (!res.ok) return;
+
+    renderMastery();
+    const lvlLabel = (MASTERY_LEVELS[levelVal] && MASTERY_LEVELS[levelVal].label) || String(levelVal);
+    if (res.updatedCount === 0 && res.skippedCount > 0) {
+      showToast(`Bỏ qua ${res.skippedCount} đề đã chấm điểm (mức độ khóa theo điểm).`, { type: 'warn' });
+      return;
+    }
+    if (levelVal === 3 && res.updatedCount > 0) {
+      const btn = document.querySelector('#ms-bulk-bar [data-bulk-level="3"]');
+      window.StudyOSMotion?.celebrate?.({ originEl: btn || undefined, title: 'Vững!' });
+    }
+    const skipTxt = res.skippedCount ? ` · bỏ qua ${res.skippedCount} đề đã chấm` : '';
+    showToast(`Đã đặt ${res.updatedCount} mục → ${lvlLabel}${skipTxt}`, {
+      type: levelVal === 3 ? 'success' : 'info',
+      durationMs: 5000,
+      undoLabel: 'Hoàn tác',
+      onUndo: () => {
+        M.restoreSubjectSnapshot(subIdSnap, res.previousSnapshot, { source: 'mastery-undo' });
+        if (isViewMasteryActive()) renderMastery();
+      }
+    });
+  }
+
+  function applyBulkDue(dueDateVal) {
+    const M = window.StudyOSMastery;
+    const curSub = state.mastery?.find(s => s.id === activeMasterySubId);
+    if (!M || !curSub || selectedBulkIds.size === 0) return;
+
+    const subIdSnap = curSub.id;
+    const cleanDue = String(dueDateVal || '').trim();
+    const res = M.bulkUpdateNodes(subIdSnap, Array.from(selectedBulkIds), { dueDate: cleanDue }, { source: 'mastery-ui' });
+    if (!res.ok) return;
+
+    document.getElementById('modal-bulk-due')?.classList.add('hidden');
+    renderMastery();
+    const msg = cleanDue
+      ? `Đã gắn hạn ${formatDateVN(cleanDue)} cho ${res.updatedCount} mục`
+      : `Đã xóa hạn của ${res.updatedCount} mục`;
+    showToast(msg, {
+      type: 'success',
+      durationMs: 5000,
+      undoLabel: 'Hoàn tác',
+      onUndo: () => {
+        M.restoreSubjectSnapshot(subIdSnap, res.previousSnapshot, { source: 'mastery-undo' });
+        if (isViewMasteryActive()) renderMastery();
+      }
+    });
+  }
+
+  function openBulkDueModal() {
+    if (selectedBulkIds.size === 0) return;
+    const modal = document.getElementById('modal-bulk-due');
+    if (!modal) return;
+    const lbl = document.getElementById('bulk-due-count-lbl');
+    if (lbl) lbl.textContent = String(selectedBulkIds.size);
+    const inp = document.getElementById('bulk-due-input');
+    if (inp) inp.value = formatDateISO(new Date());
+    modal.classList.remove('hidden');
+    setTimeout(() => inp?.focus(), 30);
+  }
+
+  function openBulkMoveModal() {
+    const M = window.StudyOSMastery;
+    const curSub = state.mastery?.find(s => s.id === activeMasterySubId);
+    if (!M || !curSub || selectedBulkIds.size === 0) return;
+
+    const modal = document.getElementById('modal-bulk-move');
+    const sel = document.getElementById('bulk-move-target');
+    const hint = document.getElementById('bulk-move-hint');
+    if (!modal || !sel) return;
+
+    const maxDepth = getMaxDepth();
+    const rawSelected = Array.from(selectedBulkIds);
+    const foundMap = new Map();
+    const descSet = new Set();
+    rawSelected.forEach(id => {
+      const f = M.findNode(id, curSub.id);
+      if (f && f.subject.id === curSub.id) {
+        foundMap.set(id, f);
+        M.collectSubtreeIds(f.node).forEach(sid => {
+          if (sid !== id) descSet.add(sid);
+        });
+      }
+    });
+    const topIds = rawSelected.filter(id => foundMap.has(id) && !descSet.has(id));
+    if (!topIds.length) return;
+
+    const excludedIds = new Set();
+    let maxH = 1;
+    let minH = maxDepth;
+    topIds.forEach(id => {
+      const f = foundMap.get(id);
+      M.collectSubtreeIds(f.node).forEach(sid => excludedIds.add(sid));
+      const h = M.getSubtreeHeight(f.node);
+      if (h > maxH) maxH = h;
+      if (h < minH) minH = h;
+    });
+
+    if (hint) {
+      hint.innerHTML = `Đang chọn <strong>${selectedBulkIds.size}</strong> mục${topIds.length < selectedBulkIds.size ? ` (gộp thành <strong>${topIds.length}</strong> nhánh gốc)` : ''} · Chiều cao nhánh lớn nhất: <strong>${maxH}</strong> tầng (tối đa ${maxDepth} cấp).`;
+    }
+
+    const opts = [`<option value="">(Gốc môn học — Cấp 1 · nhận tối đa ${maxDepth} cấp)</option>`];
+    M.walkSubject(curSub, (node, depth) => {
+      if (depth >= maxDepth) return;
+      if (excludedIds.has(node.id)) return;
+      if (node.nodeKind === 'exam') return;
+      const remain = maxDepth - depth;
+      const noneFit = minH > remain;
+      const partial = !noneFit && maxH > remain;
+      const indent = '— '.repeat(depth - 1);
+      const suffix = noneFit
+        ? ' [Quá 4 cấp]'
+        : (partial ? ` [Còn ${remain} cấp · một phần quá 4 cấp]` : ` [Nhận tối đa ${remain} cấp]`);
+      opts.push(`<option value="${escapeHtml(node.id)}" ${noneFit ? 'disabled' : ''}>${escapeHtml(indent + (node.name || 'Mục') + suffix)}</option>`);
+    });
+
+    sel.innerHTML = opts.join('');
+    sel.value = '';
+    modal.classList.remove('hidden');
+    setTimeout(() => sel.focus(), 30);
+  }
+
+  function applyBulkMove(targetParentId) {
+    const M = window.StudyOSMastery;
+    const curSub = state.mastery?.find(s => s.id === activeMasterySubId);
+    if (!M || !curSub || selectedBulkIds.size === 0) return;
+
+    const subIdSnap = curSub.id;
+    const normParentId = (typeof targetParentId === 'string' && targetParentId.trim()) ? targetParentId.trim() : null;
+    const res = M.bulkMoveNodes(subIdSnap, Array.from(selectedBulkIds), normParentId, { source: 'mastery-ui' });
+
+    if (!res.ok) {
+      const msg = res.reason === 'CONTAINS_SELF'
+        ? 'Không thể chuyển vào chính nó hoặc mục con bên trong!'
+        : (res.reason === 'INVALID_TARGET_KIND'
+            ? 'Không thể chuyển vào bên trong một đề thi!'
+            : (res.reason === 'DEPTH_EXCEEDED' ? 'Nhánh đích đã đạt giới hạn 4 cấp!' : 'Không thể chuyển nhánh.'));
+      showToast(msg, { type: 'warn' });
+      return;
+    }
+
+    document.getElementById('modal-bulk-move')?.classList.add('hidden');
+    if (normParentId && res.movedCount > 0) {
+      const pPath = M.getNodePath(normParentId, subIdSnap);
+      pPath?.ancestors?.forEach(a => expandedNodeIds.add(a.id));
+      expandedNodeIds.add(normParentId);
+    }
+
+    renderMastery();
+
+    if (res.movedCount === 0 && res.skippedCount > 0) {
+      showToast(`Không thể chuyển ${res.skippedCount} mục vì sẽ vượt quá 4 cấp!`, { type: 'warn' });
+      return;
+    }
+    if (res.movedCount === 0) {
+      showToast('Các mục đã nằm trong nhánh đích rồi.');
+      return;
+    }
+
+    const targetName = normParentId ? (M.findNode(normParentId, subIdSnap)?.node?.name || 'nhánh mới') : 'Gốc môn học';
+    const skipTxt = res.skippedCount ? ` (bỏ qua ${res.skippedCount} mục vượt 4 cấp)` : '';
+    showToast(`Đã chuyển ${res.movedCount} mục vào "${targetName}"${skipTxt}`, {
+      type: 'success',
+      durationMs: 5000,
+      undoLabel: 'Hoàn tác',
+      onUndo: () => {
+        M.restoreSubjectSnapshot(subIdSnap, res.previousSnapshot, { source: 'mastery-undo' });
+        if (isViewMasteryActive()) renderMastery();
+      }
+    });
+  }
+
   function renderActiveMasterySubView() {
+    closeHeatmapPopover();
     syncSubviewButtonsUI();
     syncPendingPillBadge();
     window.StudyOSMotion?.initSlidingPills?.('#mastery-subview-switch', '.ms-subview-btn');
     window.StudyOSMotion?.initSlidingPills?.('#mh-group-mode-switch', '.mastery-view-btn');
     if (activeMasterySubView === 'history') {
       renderExamHistoryView();
+      syncBulkActionBar();
     } else {
       renderMastery();
     }
@@ -3722,9 +4389,11 @@
   };
 
   function renderMastery() {
+    closeHeatmapPopover();
     ensureMasteryState();
     syncSubviewButtonsUI();
     syncPendingPillBadge();
+    syncLayoutAndBulkToolbar();
     const tabsWrap = document.getElementById('mastery-subject-tabs');
     const summaryWrap = document.getElementById('mastery-summary-card');
     const listWrap = document.getElementById('mastery-topic-list');
@@ -3740,6 +4409,7 @@
     `).join('');
 
     const curSub = state.mastery.find(s => s.id === activeMasterySubId) || state.mastery[0];
+    pruneSelectedBulkIds(curSub);
     const topics = curSub.topics || [];
     const M = window.StudyOSMastery;
     const subMetrics = M && typeof M.getSubjectMetrics === 'function'
@@ -3825,7 +4495,9 @@
       todayISO: formatDateISO(new Date())
     };
 
-    if (!visibleTop.length) {
+    if (treeLayoutMode === 'heatmap') {
+      renderHeatmapView(curSub, ctx);
+    } else if (!visibleTop.length) {
       renderStandaloneExamsBlock(curSub, ctx);
       const standaloneBlock = document.getElementById('mastery-standalone-exams-block');
       const hasStandaloneShown = Boolean(standaloneBlock && standaloneBlock.innerHTML.trim());
@@ -3839,18 +4511,20 @@
               : 'Không có mục nào khớp với bộ lọc hiện tại.');
         listWrap.innerHTML = `<div class="empty-state" style="padding:26px 12px;">${msg}</div>`;
       }
+      syncBulkActionBar();
       if (scrollWrap) scrollWrap.scrollTop = prevScrollTop;
       justExpandedNodeIds.clear();
       justPickedLevelNodeId = null;
       return;
+    } else {
+      listWrap.innerHTML = visibleTop.map(t => {
+        const realIdx = topics.findIndex(x => x.id === t.id);
+        return renderMasteryNode(curSub, t, 1, realIdx, topics.length, ctx);
+      }).join('');
     }
 
-    listWrap.innerHTML = visibleTop.map(t => {
-      const realIdx = topics.findIndex(x => x.id === t.id);
-      return renderMasteryNode(curSub, t, 1, realIdx, topics.length, ctx);
-    }).join('');
-
     renderStandaloneExamsBlock(curSub, ctx);
+    syncBulkActionBar();
     if (scrollWrap) scrollWrap.scrollTop = prevScrollTop;
     justExpandedNodeIds.clear();
     justPickedLevelNodeId = null;
@@ -4708,8 +5382,10 @@
         lastSummaryAnimatedPct = null;
       }
       if (typeof origSwitchTab === 'function') origSwitchTab(tabName);
+      closeHeatmapPopover();
       if (tabName === 'today') renderTodayDashboard();
       if (tabName === 'mastery') renderActiveMasterySubView();
+      syncBulkActionBar();
       const fab = document.getElementById('mobile-menu-fab');
       if (fab) fab.classList.toggle('hidden', tabName === 'pomodoro');
     };
@@ -5220,8 +5896,181 @@
     document.getElementById('mastery-subject-tabs')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-msub]');
       if (!btn) return;
+      if (activeMasterySubId !== btn.dataset.msub) {
+        selectedBulkIds.clear();
+      }
       activeMasterySubId = btn.dataset.msub;
       renderMastery();
+    });
+
+    document.getElementById('ms-layout-switch')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-ms-layout]');
+      if (!btn) return;
+      const nextMode = btn.dataset.msLayout === 'heatmap' ? 'heatmap' : 'tree';
+      if (nextMode === treeLayoutMode) return;
+      saveTreeLayoutMode(nextMode);
+      renderMastery();
+      if (window.StudyOSMotion && typeof window.StudyOSMotion.refreshAllSlidingPills === 'function') {
+        requestAnimationFrame(() => window.StudyOSMotion.refreshAllSlidingPills(false));
+      }
+    });
+
+    document.getElementById('btn-mastery-bulk-toggle')?.addEventListener('click', () => {
+      bulkMode = !bulkMode;
+      if (!bulkMode) {
+        selectedBulkIds.clear();
+      }
+      renderMastery();
+    });
+
+    const heatmapListEl = document.getElementById('mastery-heatmap-list');
+    heatmapListEl?.addEventListener('click', (e) => {
+      const curSub = state.mastery?.find(s => s.id === activeMasterySubId);
+      const M = window.StudyOSMastery;
+      if (!curSub || !M) return;
+
+      const jumpBtn = e.target.closest('[data-hm-jump-tree]');
+      if (jumpBtn) {
+        e.stopPropagation();
+        window.jumpToMasteryNode?.(curSub.id, jumpBtn.dataset.hmJumpTree, { expandSelf: true });
+        return;
+      }
+
+      const selGroupBtn = e.target.closest('[data-hm-select-group]');
+      if (selGroupBtn) {
+        e.stopPropagation();
+        const gid = selGroupBtn.dataset.hmSelectGroup;
+        const grp = lastHeatmapGroups.find(g => g.id === gid);
+        if (!grp || !grp.cells.length) return;
+        const ids = grp.cells.map(c => c.id);
+        const allSel = ids.every(id => selectedBulkIds.has(id));
+        if (allSel) {
+          ids.forEach(id => selectedBulkIds.delete(id));
+        } else {
+          ids.forEach(id => selectedBulkIds.add(id));
+        }
+        patchBulkSelectionInDom(ids);
+        return;
+      }
+
+      const menuBtn = e.target.closest('[data-hm-menu]');
+      if (menuBtn) {
+        e.stopPropagation();
+        openHeatmapPopover(menuBtn, curSub.id, menuBtn.dataset.hmMenu);
+        return;
+      }
+
+      const cellEl = e.target.closest('[data-hm-cell]');
+      if (!cellEl) return;
+      const cellId = cellEl.dataset.hmCell;
+      if (!cellId) return;
+
+      if (bulkMode) {
+        if (selectedBulkIds.has(cellId)) selectedBulkIds.delete(cellId);
+        else selectedBulkIds.add(cellId);
+        patchBulkSelectionInDom([cellId]);
+        return;
+      }
+
+      if (cellEl.dataset.hmKind === 'exam') {
+        openExamDetailForMasteryNode(curSub.id, cellId);
+        return;
+      }
+
+      const found = M.findNode(cellId, curSub.id);
+      if (!found || !found.node) return;
+      const subIdSnap = curSub.id;
+      const nodeNameSnap = found.node.name || 'Mục chuyên đề';
+      const prevLevel = Number(found.node.level || 0);
+      const prevStatus = found.node.status || 'todo';
+      const nextLvl = (prevLevel + 1) % 4;
+
+      M.setNodeLevel(subIdSnap, cellId, nextLvl, { source: 'mastery-ui' });
+      justPickedLevelNodeId = cellId;
+      renderMastery();
+
+      const newCellEl = heatmapListEl.querySelector(`.hm-cell[data-hm-cell="${CSS.escape ? CSS.escape(cellId) : cellId}"]`);
+      if (nextLvl === 3 && prevLevel < 3) {
+        window.StudyOSMotion?.celebrate?.({ originEl: newCellEl || cellEl, title: 'Vững!' });
+      }
+      const nextLbl = (MASTERY_LEVELS[nextLvl] && MASTERY_LEVELS[nextLvl].label) || String(nextLvl);
+      showToast(`"${nodeNameSnap}" → ${nextLbl}`, {
+        type: nextLvl === 3 ? 'success' : 'info',
+        durationMs: 5000,
+        undoLabel: 'Hoàn tác',
+        onUndo: () => {
+          const r = M.setNodeLevel(subIdSnap, cellId, prevLevel, { source: 'mastery-undo', skipSave: Boolean(prevStatus) });
+          if (r && r.ok && prevStatus) {
+            M.updateNode(subIdSnap, cellId, { status: prevStatus }, { source: 'mastery-undo' });
+          }
+          if (isViewMasteryActive()) renderMastery();
+        }
+      });
+    });
+
+    heatmapListEl?.addEventListener('contextmenu', (e) => {
+      const cellEl = e.target.closest('[data-hm-cell]');
+      if (!cellEl || bulkMode) return;
+      e.preventDefault();
+      const curSub = state.mastery?.find(s => s.id === activeMasterySubId);
+      if (!curSub) return;
+      openHeatmapPopover(cellEl, curSub.id, cellEl.dataset.hmCell, { x: e.clientX, y: e.clientY });
+    });
+
+    heatmapListEl?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const cellEl = e.target.closest('[data-hm-cell]');
+      if (!cellEl || e.target.closest('[data-hm-menu]')) return;
+      e.preventDefault();
+      cellEl.click();
+    });
+
+    document.getElementById('ms-bulk-bar')?.addEventListener('click', (e) => {
+      if (e.target.closest('#btn-bulk-clear')) {
+        const prevIds = Array.from(selectedBulkIds);
+        selectedBulkIds.clear();
+        patchBulkSelectionInDom(prevIds);
+        return;
+      }
+      const lvlBtn = e.target.closest('[data-bulk-level]');
+      if (lvlBtn) {
+        applyBulkLevel(Number(lvlBtn.dataset.bulkLevel));
+        return;
+      }
+      if (e.target.closest('#btn-bulk-due')) {
+        openBulkDueModal();
+        return;
+      }
+      if (e.target.closest('#btn-bulk-move')) {
+        openBulkMoveModal();
+      }
+    });
+
+    const closeBulkDueModal = () => document.getElementById('modal-bulk-due')?.classList.add('hidden');
+    document.getElementById('modal-bulk-due')?.addEventListener('click', (e) => {
+      if (e.target.id === 'modal-bulk-due' || e.target.closest('[data-close-modal="modal-bulk-due"]')) {
+        closeBulkDueModal();
+      }
+    });
+    document.getElementById('form-bulk-due')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = document.getElementById('bulk-due-input')?.value || '';
+      applyBulkDue(val);
+    });
+    document.getElementById('btn-bulk-due-clear')?.addEventListener('click', () => {
+      applyBulkDue('');
+    });
+
+    const closeBulkMoveModal = () => document.getElementById('modal-bulk-move')?.classList.add('hidden');
+    document.getElementById('modal-bulk-move')?.addEventListener('click', (e) => {
+      if (e.target.id === 'modal-bulk-move' || e.target.closest('[data-close-modal="modal-bulk-move"]')) {
+        closeBulkMoveModal();
+      }
+    });
+    document.getElementById('form-bulk-move')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const targetId = document.getElementById('bulk-move-target')?.value || '';
+      applyBulkMove(targetId);
     });
 
     document.getElementById('mastery-kind-filters')?.addEventListener('click', (e) => {
@@ -6084,6 +6933,38 @@
       const curSub = state.mastery.find(s => s.id === activeMasterySubId);
       if (!curSub) return;
       const M = window.StudyOSMastery;
+
+      const bulkChk = e.target.closest('[data-mn-bulk-check]');
+      if (bulkChk) {
+        e.stopPropagation();
+        const nid = bulkChk.dataset.mnBulkCheck;
+        if (nid) {
+          if (selectedBulkIds.has(nid)) selectedBulkIds.delete(nid);
+          else selectedBulkIds.add(nid);
+          patchBulkSelectionInDom([nid]);
+        }
+        return;
+      }
+
+      const bulkGrpBtn = e.target.closest('[data-mn-bulk-group]');
+      if (bulkGrpBtn && M) {
+        e.stopPropagation();
+        const gid = bulkGrpBtn.dataset.mnBulkGroup;
+        const found = M.findNode(gid, curSub.id);
+        if (found && found.node) {
+          const leafIds = collectGroupLeafIds(found.node);
+          if (leafIds.length > 0) {
+            const allSel = leafIds.every(id => selectedBulkIds.has(id));
+            if (allSel) {
+              leafIds.forEach(id => selectedBulkIds.delete(id));
+            } else {
+              leafIds.forEach(id => selectedBulkIds.add(id));
+            }
+            patchBulkSelectionInDom(leafIds);
+          }
+        }
+        return;
+      }
 
       // Chuyển đổi 1 chạm thành Bộ đề
       const convertBtn = e.target.closest('[data-mn-convert-set]');
