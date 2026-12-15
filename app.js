@@ -1633,12 +1633,17 @@ function getSchoolSubjectStyle(name = '') {
   return { ...SCHOOL_CUSTOM_SUBJECT_STYLE };
 }
 
-function showToast(msg) {
+function showToast(msg, opts) {
+  if (window.StudyOSMotion && typeof window.StudyOSMotion.toast === 'function') {
+    return window.StudyOSMotion.toast(msg, opts);
+  }
   const el = document.getElementById('toast');
+  if (!el) return null;
   el.textContent = msg;
   el.classList.remove('hidden');
   clearTimeout(el._t);
-  el._t = setTimeout(() => el.classList.add('hidden'), 2800);
+  el._t = setTimeout(() => el.classList.add('hidden'), Number(opts?.durationMs) || 2800);
+  return el;
 }
 
 // ================= COMBOBOXES =================
@@ -1858,6 +1863,9 @@ function switchTab(tabName) {
   if (tabName === 'calendar') renderCalendar();
   if (tabName === 'analytics') renderAnalytics();
   if (tabName === 'finance' && window.StudyOSFinanceUI) window.StudyOSFinanceUI.render();
+  if (window.StudyOSMotion && typeof window.StudyOSMotion.refreshAllSlidingPills === 'function') {
+    requestAnimationFrame(() => window.StudyOSMotion.refreshAllSlidingPills(true));
+  }
 }
 
 function jumpCalendarToDate(isoDate) {
@@ -2374,6 +2382,9 @@ function renderCalendar(options = {}) {
                  data-goal-input="${iso}|${idx}"
                  value="${escapeHtml(g.text)}"
                  placeholder="Mục tiêu ${idx + 1}..." />
+          <button type="button" class="goal-clear-btn ${(g.text || g.done) ? '' : 'is-empty'}"
+                  data-goal-clear="${iso}|${idx}"
+                  title="Xóa nhanh mục tiêu này" aria-label="Xóa mục tiêu">✕</button>
         </div>
       `).join('')}
     </div>`;
@@ -4525,7 +4536,12 @@ function renderAnalytics() {
   const allExams = state.exams;
   const gradedExams = allExams.filter(e => !e.pending && e.totalScore !== null && e.totalScore !== undefined);
 
-  document.getElementById('kpi-total-exams').textContent = allExams.length;
+  const totalExamsEl = document.getElementById('kpi-total-exams');
+  if (window.StudyOSMotion && typeof window.StudyOSMotion.animateCountUp === 'function') {
+    window.StudyOSMotion.animateCountUp(totalExamsEl, allExams.length, { durationMs: 360 });
+  } else if (totalExamsEl) {
+    totalExamsEl.textContent = allExams.length;
+  }
 
   const avgBy = (sub) => {
     const arr = gradedExams.filter(e => e.subject === sub);
@@ -5236,6 +5252,7 @@ function bindEvents() {
     if (!btn) return;
     setCalendarViewMode(btn.dataset.calViewBtn);
   });
+  window.StudyOSMotion?.initSlidingPills?.('#cal-view-switch', '[data-cal-view-btn]');
   document.getElementById('cal-days-header')?.addEventListener('click', (e) => {
     const head = e.target.closest('.cal-day-head[data-zoom-date]');
     if (!head) return;
@@ -5253,6 +5270,33 @@ function bindEvents() {
   // Goals interactions
   const goalsRow = document.getElementById('cal-goals-row');
   goalsRow.addEventListener('click', (e) => {
+    const clearBtn = e.target.closest('[data-goal-clear]');
+    if (clearBtn) {
+      const [iso, idxStr] = clearBtn.dataset.goalClear.split('|');
+      const idx = Number(idxStr);
+      const goals = getGoalsForDate(iso);
+      const prev = goals[idx] ? { text: goals[idx].text || '', done: Boolean(goals[idx].done) } : { text: '', done: false };
+      if (!prev.text && !prev.done) return;
+      goals[idx] = { text: '', done: false };
+      saveState();
+      renderCalendar();
+      showToast(`Đã xóa mục tiêu "${prev.text || `Mục tiêu ${idx + 1}`}".`, {
+        type: 'warn',
+        durationMs: 5000,
+        undoLabel: 'Hoàn tác',
+        onUndo: () => {
+          const curGoals = getGoalsForDate(iso);
+          curGoals[idx] = { ...prev };
+          saveState();
+          renderCalendar();
+          if (document.getElementById('view-today')?.classList.contains('active') && typeof window.renderTodayDashboard === 'function') {
+            window.renderTodayDashboard();
+          }
+        }
+      });
+      return;
+    }
+
     const btn = e.target.closest('[data-goal-toggle]');
     if (!btn) return;
     const [iso, idx] = btn.dataset.goalToggle.split('|');
@@ -5266,7 +5310,11 @@ function bindEvents() {
     if (!inp) return;
     const [iso, idx] = inp.dataset.goalInput.split('|');
     const goals = getGoalsForDate(iso);
-    goals[Number(idx)].text = inp.value.trim();
+    const trimmed = inp.value.trim();
+    goals[Number(idx)].text = trimmed;
+    const rowEl = inp.closest('.goal-item');
+    const clearBtn = rowEl?.querySelector('.goal-clear-btn');
+    if (clearBtn) clearBtn.classList.toggle('is-empty', !trimmed && !goals[Number(idx)].done);
     saveState();
   });
 
@@ -5352,11 +5400,13 @@ function bindEvents() {
     if (!t) return;
     const ok = await askConfirm({
       title: 'Xóa nhiệm vụ này?',
-      message: `Bạn có chắc chắn muốn xóa nhiệm vụ "${t.title}" không? Hành động này không thể hoàn tác.`,
+      message: `Bạn có chắc chắn muốn xóa nhiệm vụ "${t.title}" không?`,
       confirmText: 'Xóa nhiệm vụ',
       danger: true
     });
     if (!ok) return;
+    const deletedTask = JSON.parse(JSON.stringify(t));
+    const prevIdx = state.tasks.findIndex(x => x.id === t.id);
     const hadExamRef = Boolean(t.masteryExamRef);
     state.tasks = state.tasks.filter(x => x.id !== t.id);
     saveState();
@@ -5366,7 +5416,23 @@ function bindEvents() {
     document.getElementById('modal-task-view').classList.add('hidden');
     renderCalendar();
     notifyRemindersUpdated();
-    showToast('Đã xóa nhiệm vụ.');
+    showToast(`Đã xóa nhiệm vụ "${deletedTask.title}".`, {
+      type: 'warn',
+      durationMs: 5000,
+      undoLabel: 'Hoàn tác',
+      onUndo: () => {
+        if (!state.tasks.some(x => x.id === deletedTask.id)) {
+          const insIdx = Math.max(0, Math.min(prevIdx, state.tasks.length));
+          state.tasks.splice(insIdx, 0, deletedTask);
+          saveState();
+          if (hadExamRef && window.StudyOSHsgSetsSync?.recordScheduleChange) {
+            window.StudyOSHsgSetsSync.recordScheduleChange();
+          }
+          renderCalendar();
+          notifyRemindersUpdated();
+        }
+      }
+    });
   });
 
   document.getElementById('task-view-content').addEventListener('change', (e) => {
@@ -5591,7 +5657,10 @@ function bindEvents() {
       danger: true
     });
     if (!ok) return;
-    const deletedHadExamRef = Boolean(state.tasks.find(x => x.id === id)?.masteryExamRef);
+    const prevIdx = state.tasks.findIndex(x => x.id === id);
+    const targetTask = prevIdx !== -1 ? state.tasks[prevIdx] : null;
+    const deletedTask = targetTask ? JSON.parse(JSON.stringify(targetTask)) : null;
+    const deletedHadExamRef = Boolean(targetTask?.masteryExamRef);
     activeTaskMasteryExamRef = null;
     state.tasks = state.tasks.filter(x => x.id !== id);
     saveState();
@@ -5601,7 +5670,23 @@ function bindEvents() {
     document.getElementById('modal-task').classList.add('hidden');
     renderCalendar();
     notifyRemindersUpdated();
-    showToast('Đã xóa nhiệm vụ.');
+    showToast(`Đã xóa nhiệm vụ${deletedTask ? ` "${deletedTask.title}"` : ''}.`, {
+      type: 'warn',
+      durationMs: 5000,
+      undoLabel: 'Hoàn tác',
+      onUndo: deletedTask ? () => {
+        if (!state.tasks.some(x => x.id === deletedTask.id)) {
+          const insIdx = Math.max(0, Math.min(prevIdx, state.tasks.length));
+          state.tasks.splice(insIdx, 0, deletedTask);
+          saveState();
+          if (deletedHadExamRef && window.StudyOSHsgSetsSync?.recordScheduleChange) {
+            window.StudyOSHsgSetsSync.recordScheduleChange();
+          }
+          renderCalendar();
+          notifyRemindersUpdated();
+        }
+      } : undefined
+    });
   });
 
   // School Slot Modal events
@@ -5727,12 +5812,34 @@ function bindEvents() {
         danger: true
       });
       if (!ok) return;
+      const stIdx = tasks.findIndex(x => x.id === del.dataset.stDel);
+      const deletedSt = stIdx !== -1 ? JSON.parse(JSON.stringify(tasks[stIdx])) : null;
       state.schoolDayTasks[key] = tasks.filter(x => x.id !== del.dataset.stDel);
       if (!state.schoolDayTasks[key].length) delete state.schoolDayTasks[key];
       saveState();
       renderSchoolSlotTasks();
       renderCalendar();
       notifyRemindersUpdated();
+      if (deletedSt) {
+        showToast(`Đã xóa "${deletedSt.text}".`, {
+          type: 'warn',
+          durationMs: 5000,
+          undoLabel: 'Hoàn tác',
+          onUndo: () => {
+            if (!state.schoolDayTasks[key]) state.schoolDayTasks[key] = [];
+            if (!state.schoolDayTasks[key].some(x => x.id === deletedSt.id)) {
+              const insIdx = Math.max(0, Math.min(stIdx, state.schoolDayTasks[key].length));
+              state.schoolDayTasks[key].splice(insIdx, 0, deletedSt);
+              saveState();
+              if (activeSchoolSlot && `${activeSchoolSlot.isoDate}_${activeSchoolSlot.periodId}` === key) {
+                renderSchoolSlotTasks();
+              }
+              renderCalendar();
+              notifyRemindersUpdated();
+            }
+          }
+        });
+      }
     }
   });
 
@@ -6242,6 +6349,41 @@ function bindEvents() {
       delete payload.hsgDetached;
     }
 
+    let isNewRecord = false;
+    if (!isPending && payload.totalScore !== null && payload.totalScore !== undefined) {
+      const newMax = Number(payload.maxScore) || 1;
+      const newRatio = Number(payload.totalScore) / newMax;
+      const M = window.StudyOSMastery;
+      let setNodeId = payload.masteryRef?.setNodeId || '';
+      let setExamNodeIds = null;
+      if (payload.masteryRef?.nodeId && M && typeof M.findNode === 'function') {
+        const hit = M.findNode(payload.masteryRef.nodeId, payload.masteryRef.subjectId);
+        const setAnc = hit?.path?.slice().reverse().find(n => n.nodeKind === 'exam_set');
+        if (setAnc) {
+          setNodeId = setAnc.id;
+          if (typeof M.collectSubtreeIds === 'function') {
+            setExamNodeIds = M.collectSubtreeIds(setAnc);
+          }
+        }
+      }
+      const priorGraded = state.exams.filter(ex => {
+        if (!ex || ex.id === payload.id || ex.pending) return false;
+        if (ex.totalScore === null || ex.totalScore === undefined) return false;
+        if (setNodeId) {
+          if (ex.masteryRef?.setNodeId === setNodeId) return true;
+          if (setExamNodeIds && ex.masteryRef?.nodeId && setExamNodeIds.has(ex.masteryRef.nodeId)) return true;
+          return false;
+        }
+        return ex.subject === payload.subject;
+      });
+      if (priorGraded.length > 0) {
+        const bestPrevRatio = Math.max(...priorGraded.map(ex => Number(ex.totalScore) / (Number(ex.maxScore) || 1)));
+        if (newRatio > bestPrevRatio + 1e-6) {
+          isNewRecord = true;
+        }
+      }
+    }
+
     if (id) {
       const idx = state.exams.findIndex(x => x.id === id);
       if (idx !== -1) state.exams[idx] = payload;
@@ -6258,13 +6400,23 @@ function bindEvents() {
     renderMistakes();
     renderAnalytics();
     window.dispatchEvent(new CustomEvent('studyos:exam-saved', {
-      detail: { exam: payload, prevTotalScore, prevPending }
+      detail: { exam: payload, prevTotalScore, prevPending, isNewRecord }
     }));
     window.StudyOSHsgSetsSync?.recordStudyOSExamChange?.(payload);
-    showToast(isPending
-      ? 'Đã lưu đề ở trạng thái Chờ chấm!'
-      : `Đã lưu kết quả: ${payload.totalScore}/${payload.maxScore} điểm!`
-    );
+    if (isNewRecord) {
+      window.StudyOSMotion?.celebrate?.({ title: 'Kỷ lục điểm mới!' });
+      showToast(`🏆 Kỷ lục mới! ${payload.totalScore}/${payload.maxScore} điểm (${payload.name})!`, {
+        type: 'success',
+        durationMs: 4500
+      });
+    } else {
+      showToast(
+        isPending
+          ? 'Đã lưu đề ở trạng thái Chờ chấm!'
+          : `Đã lưu kết quả: ${payload.totalScore}/${payload.maxScore} điểm!`,
+        { type: isPending ? 'info' : 'success' }
+      );
+    }
   });
 
   document.getElementById('btn-delete-exam').addEventListener('click', async () => {
