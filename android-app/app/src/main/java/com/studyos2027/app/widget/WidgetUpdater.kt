@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import com.studyos2027.app.ui.DeepLinkHelper
 import com.studyos2027.app.ui.WebLauncherActivity
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -19,6 +20,18 @@ enum class WidgetSizeTier {
 }
 
 object WidgetUpdater {
+
+    const val EXTRA_QUICK_MODE = "extra_mode"
+    const val MODE_ITEM_DETAIL = "ITEM_DETAIL"
+    const val MODE_QUICK_ADD = "QUICK_ADD"
+    const val MODE_DAY_OVERVIEW = "DAY_OVERVIEW"
+
+    const val EXTRA_WIDGET_ID = "extra_widget_id"
+    const val EXTRA_ISO_DATE = "extra_iso_date"
+    const val EXTRA_ITEM_UID = "extra_item_uid"
+    const val EXTRA_SOURCE = "extra_source"
+    const val EXTRA_PERIOD_IDS = "extra_period_ids"
+    const val EXTRA_TARGET_ID = "extra_target_id"
 
     fun updateAllWidgets(context: Context) {
         val appContext = context.applicationContext
@@ -95,5 +108,84 @@ object WidgetUpdater {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         return PendingIntent.getActivity(context, requestCode, intent, mutableActivityFlags())
+    }
+
+    fun createWeekQuickAddPendingIntent(
+        context: Context,
+        requestCode: Int,
+        appWidgetId: Int,
+        isoDate: String
+    ): PendingIntent {
+        val intent = Intent(context, WebLauncherActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(DeepLinkHelper.EXTRA_WEB_PATH, "?tab=calendar&view=week&date=$isoDate")
+            putExtra(EXTRA_QUICK_MODE, MODE_QUICK_ADD)
+            putExtra(EXTRA_WIDGET_ID, appWidgetId)
+            putExtra(EXTRA_ISO_DATE, isoDate)
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    fun createWeekDayOverviewPendingIntent(
+        context: Context,
+        requestCode: Int,
+        appWidgetId: Int,
+        isoDate: String
+    ): PendingIntent {
+        val intent = Intent(context, WebLauncherActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtras(createWeekDayOverviewFillInIntent(appWidgetId, isoDate))
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    fun createWeekItemPendingIntent(
+        context: Context,
+        requestCode: Int,
+        appWidgetId: Int,
+        pill: WeekPillCell
+    ): PendingIntent {
+        val intent = Intent(context, WebLauncherActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtras(createWeekItemFillInIntent(appWidgetId, pill))
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    fun createWeekDayOverviewFillInIntent(appWidgetId: Int, isoDate: String): Intent {
+        return Intent().apply {
+            putExtra(DeepLinkHelper.EXTRA_WEB_PATH, "?tab=calendar&view=day&date=$isoDate")
+            putExtra(EXTRA_QUICK_MODE, MODE_DAY_OVERVIEW)
+            putExtra(EXTRA_WIDGET_ID, appWidgetId)
+            putExtra(EXTRA_ISO_DATE, isoDate)
+        }
+    }
+
+    fun createWeekItemFillInIntent(appWidgetId: Int, pill: WeekPillCell): Intent {
+        return Intent().apply {
+            putExtra(DeepLinkHelper.EXTRA_WEB_PATH, "?tab=calendar&view=day&date=${pill.isoDate}")
+            putExtra(EXTRA_QUICK_MODE, MODE_ITEM_DETAIL)
+            putExtra(EXTRA_WIDGET_ID, appWidgetId)
+            putExtra(EXTRA_ISO_DATE, pill.isoDate)
+            putExtra(EXTRA_ITEM_UID, pill.uid)
+            putExtra(EXTRA_SOURCE, pill.source.name)
+            putStringArrayListExtra(EXTRA_PERIOD_IDS, ArrayList(pill.groupedPeriodIds))
+            putExtra(EXTRA_TARGET_ID, pill.rawId)
+        }
     }
 }

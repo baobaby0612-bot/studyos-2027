@@ -1,0 +1,322 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="25dp"
+    android:orientation="horizontal">
+
+    <!-- Col 0: T2 -->
+    <FrameLayout
+        android:id="@+id/cell_week_0"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:paddingStart="2dp"
+        android:paddingTop="1.5dp"
+        android:paddingEnd="2dp"
+        android:paddingBottom="1.5dp">
+
+        <FrameLayout
+            android:id="@+id/pill_wrap_0"
+            android:layout_width="match_parent"
+            android:layout_height="22dp">
+
+            <ImageView
+                android:id="@+id/iv_pill_bg_0"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitXY"
+                android:src="@drawable/widget_week_pill_bg" />
+
+            <TextView
+                android:id="@+id/tv_pill_0"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:textColor="#111216"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </FrameLayout>
+    </FrameLayout>
+
+    <View
+        android:id="@+id/div_row_0"
+        android:layout_width="1dp"
+        android:layout_height="match_parent"
+        android:background="#2A2D3A" />
+
+    <!-- Col 1: T3 -->
+    <FrameLayout
+        android:id="@+id/cell_week_1"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:paddingStart="2dp"
+        android:paddingTop="1.5dp"
+        android:paddingEnd="2dp"
+        android:paddingBottom="1.5dp">
+
+        <FrameLayout
+            android:id="@+id/pill_wrap_1"
+            android:layout_width="match_parent"
+            android:layout_height="22dp">
+
+            <ImageView
+                android:id="@+id/iv_pill_bg_1"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitXY"
+                android:src="@drawable/widget_week_pill_bg" />
+
+            <TextView
+                android:id="@+id/tv_pill_1"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:textColor="#111216"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </FrameLayout>
+    </FrameLayout>
+
+    <View
+        android:id="@+id/div_row_1"
+        android:layout_width="1dp"
+        android:layout_height="match_parent"
+        android:background="#2A2D3A" />
+
+    <!-- Col 2: T4 -->
+    <FrameLayout
+        android:id="@+id/cell_week_2"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:paddingStart="2dp"
+        android:paddingTop="1.5dp"
+        android:paddingEnd="2dp"
+        android:paddingBottom="1.5dp">
+
+        <FrameLayout
+            android:id="@+id/pill_wrap_2"
+            android:layout_width="match_parent"
+            android:layout_height="22dp">
+
+            <ImageView
+                android:id="@+id/iv_pill_bg_2"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitXY"
+                android:src="@drawable/widget_week_pill_bg" />
+
+            <TextView
+                android:id="@+id/tv_pill_2"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:textColor="#111216"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </FrameLayout>
+    </FrameLayout>
+
+    <View
+        android:id="@+id/div_row_2"
+        android:layout_width="1dp"
+        android:layout_height="match_parent"
+        android:background="#2A2D3A" />
+
+    <!-- Col 3: T5 -->
+    <FrameLayout
+        android:id="@+id/cell_week_3"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:paddingStart="2dp"
+        android:paddingTop="1.5dp"
+        android:paddingEnd="2dp"
+        android:paddingBottom="1.5dp">
+
+        <FrameLayout
+            android:id="@+id/pill_wrap_3"
+            android:layout_width="match_parent"
+            android:layout_height="22dp">
+
+            <ImageView
+                android:id="@+id/iv_pill_bg_3"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitXY"
+                android:src="@drawable/widget_week_pill_bg" />
+
+            <TextView
+                android:id="@+id/tv_pill_3"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:textColor="#111216"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </FrameLayout>
+    </FrameLayout>
+
+    <View
+        android:id="@+id/div_row_3"
+        android:layout_width="1dp"
+        android:layout_height="match_parent"
+        android:background="#2A2D3A" />
+
+    <!-- Col 4: T6 -->
+    <FrameLayout
+        android:id="@+id/cell_week_4"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:paddingStart="2dp"
+        android:paddingTop="1.5dp"
+        android:paddingEnd="2dp"
+        android:paddingBottom="1.5dp">
+
+        <FrameLayout
+            android:id="@+id/pill_wrap_4"
+            android:layout_width="match_parent"
+            android:layout_height="22dp">
+
+            <ImageView
+                android:id="@+id/iv_pill_bg_4"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitXY"
+                android:src="@drawable/widget_week_pill_bg" />
+
+            <TextView
+                android:id="@+id/tv_pill_4"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:textColor="#111216"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </FrameLayout>
+    </FrameLayout>
+
+    <View
+        android:id="@+id/div_row_4"
+        android:layout_width="1dp"
+        android:layout_height="match_parent"
+        android:background="#2A2D3A" />
+
+    <!-- Col 5: T7 -->
+    <FrameLayout
+        android:id="@+id/cell_week_5"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:paddingStart="2dp"
+        android:paddingTop="1.5dp"
+        android:paddingEnd="2dp"
+        android:paddingBottom="1.5dp">
+
+        <FrameLayout
+            android:id="@+id/pill_wrap_5"
+            android:layout_width="match_parent"
+            android:layout_height="22dp">
+
+            <ImageView
+                android:id="@+id/iv_pill_bg_5"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitXY"
+                android:src="@drawable/widget_week_pill_bg" />
+
+            <TextView
+                android:id="@+id/tv_pill_5"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:textColor="#111216"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </FrameLayout>
+    </FrameLayout>
+
+    <View
+        android:id="@+id/div_row_5"
+        android:layout_width="1dp"
+        android:layout_height="match_parent"
+        android:background="#2A2D3A" />
+
+    <!-- Col 6: CN -->
+    <FrameLayout
+        android:id="@+id/cell_week_6"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:paddingStart="2dp"
+        android:paddingTop="1.5dp"
+        android:paddingEnd="2dp"
+        android:paddingBottom="1.5dp">
+
+        <FrameLayout
+            android:id="@+id/pill_wrap_6"
+            android:layout_width="match_parent"
+            android:layout_height="22dp">
+
+            <ImageView
+                android:id="@+id/iv_pill_bg_6"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:scaleType="fitXY"
+                android:src="@drawable/widget_week_pill_bg" />
+
+            <TextView
+                android:id="@+id/tv_pill_6"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:textColor="#111216"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </FrameLayout>
+    </FrameLayout>
+</LinearLayout>

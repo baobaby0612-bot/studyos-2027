@@ -16,15 +16,32 @@ console.log('=== Testing widget-bridge.js ===');
   assert.deepEqual(def.dashboardModules, ['countdown', 'goals', 'schedule', 'journal']);
   assert.equal(def.previewType, 'dashboard');
   assert.equal(def.previewSize, 'large');
+  assert.equal(def.weekLayoutMode, 'list_columns');
+  assert.equal(def.weekTheme, 'dark_pastel');
+  assert.equal(def.compactSchoolPeriods, true);
+  assert.equal(def.showFilterChips, true);
 
   const updated = bridge.saveWidgetStudioSettings(
-    { showSchoolTkb: false, dashboardModules: ['goals', 'journal', 'invalid_mod'], previewType: 'goals', previewSize: 'small' },
+    {
+      showSchoolTkb: false,
+      dashboardModules: ['goals', 'journal', 'invalid_mod'],
+      previewType: 'goals',
+      previewSize: 'small',
+      weekLayoutMode: 'session_grid',
+      weekTheme: 'forest_dark',
+      compactSchoolPeriods: false,
+      showFilterChips: false
+    },
     { state: mockState, skipSave: true }
   );
   assert.equal(updated.showSchoolTkb, false);
   assert.deepEqual(updated.dashboardModules, ['goals', 'journal']);
   assert.equal(updated.previewType, 'goals');
   assert.equal(updated.previewSize, 'small');
+  assert.equal(updated.weekLayoutMode, 'session_grid');
+  assert.equal(updated.weekTheme, 'forest_dark');
+  assert.equal(updated.compactSchoolPeriods, false);
+  assert.equal(updated.showFilterChips, false);
   console.log('✓ 1. Widget Studio settings normalization & save passed');
 }
 

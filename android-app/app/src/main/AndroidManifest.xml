@@ -128,6 +128,10 @@
                 <action android:name="com.studyos2027.app.ACTION_TOGGLE_GOAL" />
                 <action android:name="com.studyos2027.app.ACTION_REFRESH_WIDGETS" />
                 <action android:name="com.studyos2027.app.ACTION_OPEN_WEB" />
+                <action android:name="com.studyos2027.app.ACTION_WEEK_PREV" />
+                <action android:name="com.studyos2027.app.ACTION_WEEK_NEXT" />
+                <action android:name="com.studyos2027.app.ACTION_WEEK_TODAY" />
+                <action android:name="com.studyos2027.app.ACTION_TOGGLE_LAYER" />
             </intent-filter>
         </receiver>
 

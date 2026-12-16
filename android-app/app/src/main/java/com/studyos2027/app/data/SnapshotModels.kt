@@ -212,6 +212,17 @@ data class JournalReminderTarget(
     val minute: Int
 )
 
+enum class WeekLayoutMode {
+    LIST_COLUMNS,
+    SESSION_GRID
+}
+
+enum class WidgetThemeId {
+    DARK_PASTEL,
+    FOREST_DARK,
+    MATERIAL_YOU
+}
+
 data class WidgetConfig(
     val appWidgetId: Int,
     val showSchoolTkb: Boolean = true,
@@ -219,7 +230,11 @@ data class WidgetConfig(
     val showTasks: Boolean = true,
     val dashboardModules: List<String> = listOf("countdown", "goals", "schedule", "journal"),
     val bgAlphaPercent: Int = 94,
-    val configured: Boolean = false
+    val configured: Boolean = false,
+    val weekLayoutMode: WeekLayoutMode = WeekLayoutMode.LIST_COLUMNS,
+    val themeId: WidgetThemeId = WidgetThemeId.DARK_PASTEL,
+    val compactSchoolPeriods: Boolean = true,
+    val showFilterChips: Boolean = true
 )
 
 object SnapshotParser {

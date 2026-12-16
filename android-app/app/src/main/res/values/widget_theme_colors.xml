@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fallback Material You colors on Android 8-11 (matches Dark Pastel StudyOS) -->
+    <color name="widget_you_bg">#16171D</color>
+    <color name="widget_you_border">#2E303D</color>
+    <color name="widget_you_divider">#2A2D3A</color>
+    <color name="widget_you_text_primary">#F3F4F8</color>
+    <color name="widget_you_text_muted">#9CA3B4</color>
+    <color name="widget_you_accent">#9F85F7</color>
+    <color name="widget_you_on_accent">#111216</color>
+    <color name="widget_you_surface_elevated">#22242E</color>
+    <color name="widget_you_chip_active_bg">#2B2446</color>
+</resources>

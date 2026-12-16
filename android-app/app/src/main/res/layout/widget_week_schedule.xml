@@ -10,53 +10,568 @@
         android:layout_height="match_parent"
         android:contentDescription="@null"
         android:scaleType="fitXY"
-        android:src="@drawable/widget_bg_rounded" />
+        android:src="@drawable/widget_bg_theme_dark_pastel" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
-        android:padding="12dp">
+        android:paddingStart="8dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp">
 
+        <!-- Header row: Month + Range + < > + Refresh + Add -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingBottom="8dp">
+            android:paddingBottom="4dp">
 
-            <TextView
-                android:id="@+id/tv_week_header"
+            <LinearLayout
+                android:id="@+id/btn_week_today"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="🗓 TKB Tuần T2–CN"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingEnd="4dp">
+
+                <TextView
+                    android:id="@+id/tv_week_month"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Tháng 12"
+                    android:textColor="@color/studyos_text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_week_range"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="14/12–20/12"
+                    android:textColor="@color/studyos_text_muted"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/btn_week_prev"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/widget_nav_btn_dark_pastel"
+                android:gravity="center"
+                android:text="‹"
                 android:textColor="@color/studyos_text_primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btn_week_next"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/widget_nav_btn_dark_pastel"
+                android:gravity="center"
+                android:text="›"
+                android:textColor="@color/studyos_text_primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btn_week_refresh"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/widget_nav_btn_dark_pastel"
+                android:gravity="center"
+                android:text="↻"
+                android:textColor="@color/studyos_text_muted"
                 android:textSize="13sp"
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/btn_refresh"
+                android:id="@+id/btn_week_add"
                 android:layout_width="28dp"
                 android:layout_height="28dp"
-                android:background="@drawable/widget_pill_accent"
+                android:background="@drawable/widget_accent_circle_dark_pastel"
                 android:gravity="center"
-                android:text="↻"
-                android:textColor="@color/studyos_accent"
-                android:textSize="14sp"
+                android:text="+"
+                android:textColor="#111216"
+                android:textSize="16sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
+        <!-- Optional quick layer filter chips -->
+        <LinearLayout
+            android:id="@+id/row_week_filter_chips"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingBottom="5dp">
+
+            <TextView
+                android:id="@+id/chip_week_school"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/widget_chip_active_dark_pastel"
+                android:includeFontPadding="false"
+                android:paddingStart="8dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="8dp"
+                android:paddingBottom="4dp"
+                android:text="🏫 Trường"
+                android:textColor="@color/studyos_text_primary"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/chip_week_fixed"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/widget_chip_active_dark_pastel"
+                android:includeFontPadding="false"
+                android:paddingStart="8dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="8dp"
+                android:paddingBottom="4dp"
+                android:text="📌 TKB"
+                android:textColor="@color/studyos_text_primary"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/chip_week_tasks"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/widget_chip_active_dark_pastel"
+                android:includeFontPadding="false"
+                android:paddingStart="8dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="8dp"
+                android:paddingBottom="4dp"
+                android:text="📝 Việc"
+                android:textColor="@color/studyos_text_primary"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- 7-column day headers T2..CN -->
+        <LinearLayout
+            android:id="@+id/row_week_days_header"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:paddingTop="2dp"
+            android:paddingBottom="4dp">
+
+            <LinearLayout
+                android:id="@+id/col_head_0"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tv_col_dow_0"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:text="T2"
+                    android:textColor="@color/studyos_text_muted"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_col_day_0"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_marginTop="2dp"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:text="14"
+                    android:textColor="@color/studyos_text_primary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <View
+                android:id="@+id/div_head_0"
+                android:layout_width="1dp"
+                android:layout_height="match_parent"
+                android:background="#2A2D3A" />
+
+            <LinearLayout
+                android:id="@+id/col_head_1"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tv_col_dow_1"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:text="T3"
+                    android:textColor="@color/studyos_text_muted"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_col_day_1"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_marginTop="2dp"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:text="15"
+                    android:textColor="@color/studyos_text_primary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <View
+                android:id="@+id/div_head_1"
+                android:layout_width="1dp"
+                android:layout_height="match_parent"
+                android:background="#2A2D3A" />
+
+            <LinearLayout
+                android:id="@+id/col_head_2"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tv_col_dow_2"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:text="T4"
+                    android:textColor="@color/studyos_text_muted"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_col_day_2"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_marginTop="2dp"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:text="16"
+                    android:textColor="@color/studyos_text_primary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <View
+                android:id="@+id/div_head_2"
+                android:layout_width="1dp"
+                android:layout_height="match_parent"
+                android:background="#2A2D3A" />
+
+            <LinearLayout
+                android:id="@+id/col_head_3"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tv_col_dow_3"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:text="T5"
+                    android:textColor="@color/studyos_text_muted"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_col_day_3"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_marginTop="2dp"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:text="17"
+                    android:textColor="@color/studyos_text_primary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <View
+                android:id="@+id/div_head_3"
+                android:layout_width="1dp"
+                android:layout_height="match_parent"
+                android:background="#2A2D3A" />
+
+            <LinearLayout
+                android:id="@+id/col_head_4"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tv_col_dow_4"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:text="T6"
+                    android:textColor="@color/studyos_text_muted"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_col_day_4"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_marginTop="2dp"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:text="18"
+                    android:textColor="@color/studyos_text_primary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <View
+                android:id="@+id/div_head_4"
+                android:layout_width="1dp"
+                android:layout_height="match_parent"
+                android:background="#2A2D3A" />
+
+            <LinearLayout
+                android:id="@+id/col_head_5"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tv_col_dow_5"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:text="T7"
+                    android:textColor="@color/studyos_text_muted"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_col_day_5"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_marginTop="2dp"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:text="19"
+                    android:textColor="@color/studyos_text_primary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <View
+                android:id="@+id/div_head_5"
+                android:layout_width="1dp"
+                android:layout_height="match_parent"
+                android:background="#2A2D3A" />
+
+            <LinearLayout
+                android:id="@+id/col_head_6"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tv_col_dow_6"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:text="CN"
+                    android:textColor="@color/studyos_text_muted"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_col_day_6"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_marginTop="2dp"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:text="20"
+                    android:textColor="@color/studyos_text_primary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <View
+            android:id="@+id/div_week_header_bottom"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#2A2D3A" />
+
+        <!-- Mode 1: LIST_COLUMNS (1 ListView, 7 synchronized columns) -->
         <ListView
-            android:id="@+id/lv_week"
+            android:id="@+id/lv_week_grid"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
             android:divider="@android:color/transparent"
-            android:dividerHeight="4dp"
+            android:dividerHeight="0dp"
             android:scrollbars="none" />
+
+        <!-- Mode 2: SESSION_GRID (Morning / Afternoon / Evening x 7 columns) -->
+        <LinearLayout
+            android:id="@+id/grid_week_sessions"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <!-- Morning -->
+            <TextView
+                android:id="@+id/tv_sess_label_m"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:paddingStart="2dp"
+                android:paddingTop="3dp"
+                android:paddingBottom="2dp"
+                android:text="☀ SÁNG"
+                android:textColor="@color/studyos_text_muted"
+                android:textSize="9sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:orientation="horizontal">
+
+                <LinearLayout android:id="@+id/cell_m_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_sm_0" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_m_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_sm_1" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_m_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_sm_2" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_m_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_sm_3" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_m_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_sm_4" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_m_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_sm_5" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_m_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+            </LinearLayout>
+
+            <View
+                android:id="@+id/div_sess_1"
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#2A2D3A" />
+
+            <!-- Afternoon -->
+            <TextView
+                android:id="@+id/tv_sess_label_a"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:paddingStart="2dp"
+                android:paddingTop="3dp"
+                android:paddingBottom="2dp"
+                android:text="🌤 CHIỀU"
+                android:textColor="@color/studyos_text_muted"
+                android:textSize="9sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:orientation="horizontal">
+
+                <LinearLayout android:id="@+id/cell_a_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_sa_0" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_a_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_sa_1" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_a_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_sa_2" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_a_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_sa_3" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_a_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_sa_4" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_a_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_sa_5" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_a_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+            </LinearLayout>
+
+            <View
+                android:id="@+id/div_sess_2"
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#2A2D3A" />
+
+            <!-- Evening -->
+            <TextView
+                android:id="@+id/tv_sess_label_e"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:paddingStart="2dp"
+                android:paddingTop="3dp"
+                android:paddingBottom="2dp"
+                android:text="🌙 TỐI"
+                android:textColor="@color/studyos_text_muted"
+                android:textSize="9sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:orientation="horizontal">
+
+                <LinearLayout android:id="@+id/cell_e_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_se_0" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_e_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_se_1" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_e_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_se_2" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_e_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_se_3" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_e_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_se_4" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_e_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+                <View android:id="@+id/div_se_5" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <LinearLayout android:id="@+id/cell_e_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
+            </LinearLayout>
+        </LinearLayout>
 
         <TextView
             android:id="@+id/tv_week_empty"
@@ -64,8 +579,8 @@
             android:layout_height="0dp"
             android:layout_weight="1"
             android:gravity="center"
-            android:padding="8dp"
-            android:text="Chưa có dữ liệu TKB tuần.\nChạm để đồng bộ StudyOS."
+            android:padding="12dp"
+            android:text="Chưa có dữ liệu lịch tuần.\nChạm để đồng bộ StudyOS."
             android:textColor="@color/studyos_text_muted"
             android:textSize="12sp"
             android:visibility="gone" />

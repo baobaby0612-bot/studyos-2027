@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Material You Dynamic Colors on Android 12+ (API 31+) -->
+    <color name="widget_you_bg">@android:color/system_neutral1_900</color>
+    <color name="widget_you_border">@android:color/system_neutral1_700</color>
+    <color name="widget_you_divider">@android:color/system_neutral2_700</color>
+    <color name="widget_you_text_primary">@android:color/system_neutral1_50</color>
+    <color name="widget_you_text_muted">@android:color/system_neutral2_200</color>
+    <color name="widget_you_accent">@android:color/system_accent1_200</color>
+    <color name="widget_you_on_accent">@android:color/system_neutral1_900</color>
+    <color name="widget_you_surface_elevated">@android:color/system_neutral1_800</color>
+    <color name="widget_you_chip_active_bg">@android:color/system_accent1_700</color>
+</resources>

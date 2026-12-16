@@ -119,6 +119,111 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
+        <!-- Week grid options card -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/card_cfg_week_options"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            android:visibility="gone"
+            app:cardBackgroundColor="@color/studyos_bg_card"
+            app:cardCornerRadius="16dp"
+            app:strokeColor="@color/studyos_border"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="6dp"
+                    android:text="Kiểu hiển thị Lịch tuần 7 cột"
+                    android:textColor="@color/studyos_text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <RadioGroup
+                    android:id="@+id/rg_week_layout_mode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp">
+
+                    <com.google.android.material.radiobutton.MaterialRadioButton
+                        android:id="@+id/rb_week_list"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:text="Thẻ nối tiếp 7 cột (cuộn dọc kiểu ảnh mẫu)"
+                        android:textColor="@color/studyos_text_primary" />
+
+                    <com.google.android.material.radiobutton.MaterialRadioButton
+                        android:id="@+id/rb_week_session"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Lưới 3 buổi Sáng · Chiều · Tối"
+                        android:textColor="@color/studyos_text_primary" />
+                </RadioGroup>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="6dp"
+                    android:text="Giao diện màu Widget"
+                    android:textColor="@color/studyos_text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <RadioGroup
+                    android:id="@+id/rg_widget_theme"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp">
+
+                    <com.google.android.material.radiobutton.MaterialRadioButton
+                        android:id="@+id/rb_theme_dark_pastel"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:text="Dark Pastel StudyOS (#16171D)"
+                        android:textColor="@color/studyos_text_primary" />
+
+                    <com.google.android.material.radiobutton.MaterialRadioButton
+                        android:id="@+id/rb_theme_forest_dark"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Xanh rêu tối &amp; Hồng pastel (ảnh mẫu)"
+                        android:textColor="@color/studyos_text_primary" />
+
+                    <com.google.android.material.radiobutton.MaterialRadioButton
+                        android:id="@+id/rb_theme_material_you"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Material You (theo hình nền Android 12+)"
+                        android:textColor="@color/studyos_text_primary" />
+                </RadioGroup>
+
+                <com.google.android.material.checkbox.MaterialCheckBox
+                    android:id="@+id/chk_compact_school"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:text="Gom tiết trường liên tiếp cùng môn (VD: Toán ×2)"
+                    android:textColor="@color/studyos_text_primary" />
+
+                <com.google.android.material.checkbox.MaterialCheckBox
+                    android:id="@+id/chk_show_filter_chips"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:text="Hiện thanh chip lọc nhanh trên mặt widget"
+                    android:textColor="@color/studyos_text_primary" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
         <!-- Dashboard modules card -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/card_cfg_dashboard_modules"

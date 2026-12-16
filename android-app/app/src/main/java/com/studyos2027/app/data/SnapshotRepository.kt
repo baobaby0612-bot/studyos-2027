@@ -293,7 +293,11 @@ class SnapshotRepository(context: Context) : CalendarStateStorage {
                 showTasks = obj.optBoolean("showTasks", true),
                 dashboardModules = if (mods.isNotEmpty()) mods else listOf("countdown", "goals", "schedule", "journal"),
                 bgAlphaPercent = obj.optInt("bgAlphaPercent", 94).coerceIn(80, 100),
-                configured = obj.optBoolean("configured", true)
+                configured = obj.optBoolean("configured", true),
+                weekLayoutMode = parseWeekLayoutMode(obj.optString("weekLayoutMode", "")),
+                themeId = parseThemeId(obj.optString("themeId", "")),
+                compactSchoolPeriods = obj.optBoolean("compactSchoolPeriods", true),
+                showFilterChips = obj.optBoolean("showFilterChips", true)
             )
         } catch (_: Exception) {
             WidgetConfig(appWidgetId = appWidgetId)
@@ -310,14 +314,64 @@ class SnapshotRepository(context: Context) : CalendarStateStorage {
             .put("dashboardModules", arr)
             .put("bgAlphaPercent", config.bgAlphaPercent.coerceIn(80, 100))
             .put("configured", true)
+            .put("weekLayoutMode", config.weekLayoutMode.name)
+            .put("themeId", config.themeId.name)
+            .put("compactSchoolPeriods", config.compactSchoolPeriods)
+            .put("showFilterChips", config.showFilterChips)
         widgetPrefs.edit().putString(configKey(config.appWidgetId), obj.toString()).apply()
     }
 
     fun deleteWidgetConfig(appWidgetId: Int) {
-        widgetPrefs.edit().remove(configKey(appWidgetId)).apply()
+        widgetPrefs.edit()
+            .remove(configKey(appWidgetId))
+            .remove(weekOffsetKey(appWidgetId))
+            .apply()
+    }
+
+    fun getWeekOffset(appWidgetId: Int): Int {
+        return widgetPrefs.getInt(weekOffsetKey(appWidgetId), 0).coerceIn(-52, 52)
+    }
+
+    fun shiftWeekOffset(appWidgetId: Int, delta: Int): Int {
+        val next = (getWeekOffset(appWidgetId) + delta).coerceIn(-52, 52)
+        widgetPrefs.edit().putInt(weekOffsetKey(appWidgetId), next).apply()
+        return next
+    }
+
+    fun resetWeekOffset(appWidgetId: Int): Int {
+        widgetPrefs.edit().putInt(weekOffsetKey(appWidgetId), 0).apply()
+        return 0
+    }
+
+    fun toggleWidgetLayer(appWidgetId: Int, layer: ScheduleSource): WidgetConfig {
+        val current = getWidgetConfig(appWidgetId)
+        val updated = when (layer) {
+            ScheduleSource.SCHOOL -> current.copy(showSchoolTkb = !current.showSchoolTkb, configured = true)
+            ScheduleSource.FIXED -> current.copy(showFixedTkb = !current.showFixedTkb, configured = true)
+            ScheduleSource.TASK -> current.copy(showTasks = !current.showTasks, configured = true)
+        }
+        saveWidgetConfig(updated)
+        return updated
+    }
+
+    private fun parseWeekLayoutMode(raw: String): WeekLayoutMode {
+        return try {
+            if (raw.isBlank()) WeekLayoutMode.LIST_COLUMNS else WeekLayoutMode.valueOf(raw.trim().uppercase())
+        } catch (_: Exception) {
+            WeekLayoutMode.LIST_COLUMNS
+        }
+    }
+
+    private fun parseThemeId(raw: String): WidgetThemeId {
+        return try {
+            if (raw.isBlank()) WidgetThemeId.DARK_PASTEL else WidgetThemeId.valueOf(raw.trim().uppercase())
+        } catch (_: Exception) {
+            WidgetThemeId.DARK_PASTEL
+        }
     }
 
     private fun configKey(appWidgetId: Int) = "widget_cfg_$appWidgetId"
+    private fun weekOffsetKey(appWidgetId: Int) = "widget_week_offset_$appWidgetId"
 
     companion object {
         private const val CACHE_PREFS = "studyos_widget_cache"

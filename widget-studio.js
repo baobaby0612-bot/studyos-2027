@@ -1,6 +1,6 @@
 /* ============================================================================
-   StudyOS 2027 — Trung tâm Widget Studio trên Web (Phase 4)
-   Xem trước live 4 loại Widget × 3 cỡ + Tải APK + Kết nối 1 chạm Android
+   StudyOS 2027 — Trung tâm Widget Studio trên Web (Phase 4 + Phase 2 Week 7-col)
+   Xem trước live 4 loại Widget × 3 cỡ + 2 chế độ Tuần × 3 Theme + Kết nối Android
 ============================================================================ */
 (function () {
   'use strict';
@@ -20,6 +20,17 @@
     { id: 'large', label: 'Lớn 4×4' }
   ];
 
+  const WEEK_LAYOUT_MODES = [
+    { id: 'list_columns', label: '📋 Thẻ nối tiếp 7 cột' },
+    { id: 'session_grid', label: '🕒 Lưới 3 buổi (Sáng/Chiều/Tối)' }
+  ];
+
+  const WEEK_THEMES = [
+    { id: 'dark_pastel', label: 'Dark Pastel', bg: '#16171D', accent: '#9F85F7' },
+    { id: 'forest_dark', label: 'Xanh rêu tối', bg: '#1C3320', accent: '#F7A9BC' },
+    { id: 'material_you', label: 'Material You', bg: '#201F29', accent: '#D0BCFF' }
+  ];
+
   const DASHBOARD_MODULE_OPTIONS = [
     { id: 'countdown', label: '⏳ Đếm ngược HSG / THPT' },
     { id: 'goals', label: '🎯 Mục tiêu ngày' },
@@ -27,7 +38,10 @@
     { id: 'journal', label: '📔 Nhật ký cuối ngày' }
   ];
 
+  const DOW_SHORT_LABELS = ['', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+
   let activeStudioTab = 'preview';
+  let previewWeekOffset = 0;
 
   function esc(str) {
     if (typeof window.escapeHtml === 'function') return window.escapeHtml(str);
@@ -60,22 +74,140 @@
     return js === 0 ? 7 : js;
   }
 
-  function collectTodayScheduleItems(snap, settings) {
-    const todayISO = snap.todayISO;
-    const dow = getDowMon1(todayISO);
+  function parseIsoLocal(isoDate) {
+    const parts = String(isoDate || '').split('-').map(Number);
+    if (parts.length !== 3 || parts.some(Number.isNaN)) return new Date();
+    return new Date(parts[0], parts[1] - 1, parts[2]);
+  }
+
+  function toIsoLocal(dt) {
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function subjectColor(subject) {
+    switch (String(subject || '').toLowerCase()) {
+      case 'hsg':
+        return '#f28b82';
+      case 'toan':
+      case 'math':
+        return '#8ab4f8';
+      case 'ly':
+      case 'physics':
+        return '#fdd663';
+      case 'hoa':
+      case 'chemistry':
+        return '#81c995';
+      default:
+        return '#a5b4fc';
+    }
+  }
+
+  function resolveSession(startMin) {
+    const m = Number(startMin) || 0;
+    if (m < 720) return 'morning';
+    if (m < 1050) return 'afternoon';
+    return 'evening';
+  }
+
+  function compactConsecutiveSchoolPeriods(items, schoolPeriods) {
+    if (!Array.isArray(items) || !items.length) return [];
+    const periods = Array.isArray(schoolPeriods) ? schoolPeriods : [];
+    const indexById = new Map();
+    const sessionById = new Map();
+    periods.forEach((p, idx) => {
+      const pid = String(p.id);
+      indexById.set(pid, idx);
+      sessionById.set(pid, String(p.session || '').trim().toLowerCase());
+    });
+
+    const others = items.filter((it) => it.source !== 'school');
+    const schoolItems = items
+      .filter((it) => it.source === 'school')
+      .slice()
+      .sort((a, b) => {
+        const ia = indexById.has(a.periodId) ? indexById.get(a.periodId) : Number.MAX_SAFE_INTEGER;
+        const ib = indexById.has(b.periodId) ? indexById.get(b.periodId) : Number.MAX_SAFE_INTEGER;
+        return ia !== ib ? ia - ib : a.startMin - b.startMin;
+      });
+
+    const compacted = [];
+    let i = 0;
+    while (i < schoolItems.length) {
+      const first = schoolItems[i];
+      const run = [first];
+      let j = i + 1;
+      while (j < schoolItems.length) {
+        const prev = run[run.length - 1];
+        const curr = schoolItems[j];
+        const prevIdx = indexById.get(prev.periodId);
+        const currIdx = indexById.get(curr.periodId);
+        const areAdjacent = (prevIdx != null && currIdx != null)
+          ? currIdx === prevIdx + 1
+          : (curr.startMin - prev.endMin <= 30 && curr.startMin >= prev.endMin);
+
+        const sameResolvedSession = resolveSession(prev.startMin) === resolveSession(curr.startMin);
+        const prevDecl = sessionById.get(prev.periodId) || '';
+        const currDecl = sessionById.get(curr.periodId) || '';
+        const sameDeclaredSession = !prevDecl || !currDecl || prevDecl === currDecl;
+
+        const sameTitle = prev.title.trim().toLowerCase() === curr.title.trim().toLowerCase();
+        const sameKindAndColor = prev.subject === curr.subject
+          && String(prev.color).toLowerCase() === String(curr.color).toLowerCase();
+
+        if (areAdjacent && sameResolvedSession && sameDeclaredSession && sameTitle && sameKindAndColor) {
+          run.push(curr);
+          j++;
+        } else {
+          break;
+        }
+      }
+
+      if (run.length === 1) {
+        compacted.push(first);
+      } else {
+        const last = run[run.length - 1];
+        compacted.push({
+          ...first,
+          endMin: last.endMin,
+          title: `${first.title.trim()} ×${run.length}`
+        });
+      }
+      i = j;
+    }
+
+    return compacted.concat(others).sort((a, b) => {
+      if (a.startMin !== b.startMin) return a.startMin - b.startMin;
+      if (a.endMin !== b.endMin) return a.endMin - b.endMin;
+      return String(a.title).localeCompare(String(b.title));
+    });
+  }
+
+  function collectDayItems(snap, isoDate, dow, settings) {
     const items = [];
 
     if (settings.showSchoolTkb && Array.isArray(snap.schoolPeriods) && snap.schoolSchedule) {
       snap.schoolPeriods.forEach((p) => {
-        const key = `${dow}_${p.id}`;
-        const cell = snap.schoolSchedule[key];
+        const pid = String(p.id);
+        const cell = snap.schoolSchedule[`${dow}_${pid}`];
         if (cell && cell.name) {
+          const isSelfStudy = cell.kind === 'self_study';
           items.push({
-            startMin: p.startMin,
-            endMin: p.endMin,
+            source: 'school',
+            periodId: pid,
+            startMin: Number(p.startMin) || 0,
+            endMin: Number(p.endMin) || 0,
             title: cell.name,
-            tag: `Tiết ${p.id}`,
-            color: '#7aa2f7'
+            tag: p.label || `Tiết ${pid}`,
+            subject: isSelfStudy ? 'self_study' : 'school',
+            color: isSelfStudy ? '#78dce8' : '#7aa2f7',
+            isDone: false
           });
         }
       });
@@ -85,11 +217,14 @@
       snap.fixedTkb.forEach((f) => {
         if (Number(f.dayOfWeek) === dow) {
           items.push({
-            startMin: f.startMin,
-            endMin: f.endMin,
+            source: 'fixed',
+            startMin: Number(f.startMin) || 480,
+            endMin: Number(f.endMin) || 540,
             title: f.title,
             tag: 'TKB',
-            color: '#9f85f7'
+            subject: f.subject || 'other',
+            color: subjectColor(f.subject),
+            isDone: false
           });
         }
       });
@@ -97,20 +232,34 @@
 
     if (settings.showTasks && Array.isArray(snap.tasks)) {
       snap.tasks.forEach((t) => {
-        if (t.date === todayISO) {
+        if (t.date === isoDate) {
+          const isDone = t.status === 'done';
           items.push({
-            startMin: t.startMin,
-            endMin: t.endMin,
+            source: 'task',
+            startMin: Number(t.startMin) || 480,
+            endMin: Number(t.endMin) || 540,
             title: t.title,
-            tag: t.status === 'done' ? 'Xong' : 'Việc',
-            color: t.status === 'done' ? '#6ee7b7' : '#f7b97a'
+            tag: isDone ? 'Xong' : 'Việc',
+            subject: t.subject || 'other',
+            color: isDone ? '#6ee7b7' : subjectColor(t.subject),
+            isDone
           });
         }
       });
     }
 
-    items.sort((a, b) => a.startMin - b.startMin);
-    return items;
+    const finalItems = settings.compactSchoolPeriods !== false
+      ? compactConsecutiveSchoolPeriods(items, snap.schoolPeriods)
+      : items;
+
+    finalItems.sort((a, b) => (a.startMin !== b.startMin ? a.startMin - b.startMin : a.endMin - b.endMin));
+    return finalItems;
+  }
+
+  function collectTodayScheduleItems(snap, settings) {
+    const todayISO = snap.todayISO;
+    const dow = getDowMon1(todayISO);
+    return collectDayItems(snap, todayISO, dow, { ...settings, compactSchoolPeriods: false });
   }
 
   // ================= RENDER WIDGET PREVIEW CARDS =================
@@ -167,51 +316,128 @@
   }
 
   function renderWeekPreview(snap, settings, size) {
-    const days = [
-      { dow: 1, label: 'T2' },
-      { dow: 2, label: 'T3' },
-      { dow: 3, label: 'T4' },
-      { dow: 4, label: 'T5' },
-      { dow: 5, label: 'T6' },
-      { dow: 6, label: 'T7' },
-      { dow: 7, label: 'CN' }
-    ];
-    const todayDow = getDowMon1(snap.todayISO);
-    const shownDays = size === 'small' ? days.slice(0, 4) : days;
-    const maxPerDay = size === 'large' ? 4 : 2;
+    const todayDate = parseIsoLocal(snap.todayISO);
+    const jsDow = todayDate.getDay();
+    const monDiff = jsDow === 0 ? -6 : 1 - jsDow;
+    const monday = new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate() + monDiff + previewWeekOffset * 7);
+    const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+    const thursday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 3);
 
-    const colsHtml = shownDays.map((d) => {
-      const entries = [];
-      if (settings.showSchoolTkb && snap.schoolSchedule) {
-        for (let p = 1; p <= 10; p++) {
-          const cell = snap.schoolSchedule[`${d.dow}_${p}`];
-          if (cell && cell.name) entries.push(cell.name);
-        }
-      }
-      if (settings.showFixedTkb && Array.isArray(snap.fixedTkb)) {
-        snap.fixedTkb.forEach((f) => {
-          if (Number(f.dayOfWeek) === d.dow) entries.push(f.title);
-        });
-      }
-      const unique = entries.slice(0, maxPerDay);
-      return `
-        <div class="wsp-week-col ${d.dow === todayDow ? 'is-today' : ''}">
-          <div class="wsp-week-day">${d.label}</div>
-          <div class="wsp-week-items">
-            ${unique.length
-              ? unique.map((n) => `<div class="wsp-week-pill">${esc(n)}</div>`).join('')
-              : `<div class="wsp-week-empty">—</div>`}
+    const isCurrentWeek = previewWeekOffset === 0 || (todayDate >= monday && todayDate <= sunday);
+    const focusDate = isCurrentWeek ? todayDate : thursday;
+    const monthBase = `Tháng ${focusDate.getMonth() + 1}`;
+    const monthTitle = focusDate.getFullYear() !== todayDate.getFullYear()
+      ? `${monthBase} · ${focusDate.getFullYear()}`
+      : monthBase;
+    const rangeLabel = `${pad2(monday.getDate())}/${pad2(monday.getMonth() + 1)}–${pad2(sunday.getDate())}/${pad2(sunday.getMonth() + 1)}`;
+
+    const days = [];
+    for (let offset = 0; offset < 7; offset++) {
+      const dt = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + offset);
+      const isoDate = toIsoLocal(dt);
+      const dow = offset + 1;
+      const items = collectDayItems(snap, isoDate, dow, settings);
+      days.push({
+        dow,
+        label: DOW_SHORT_LABELS[dow],
+        dayNum: dt.getDate(),
+        isoDate,
+        isToday: isoDate === snap.todayISO,
+        items
+      });
+    }
+
+    const chipsHtml = settings.showFilterChips !== false ? `
+      <div class="wsp-week-chips">
+        <button type="button" class="wsp-wchip ${settings.showSchoolTkb ? 'is-active' : ''}" data-ws-chip-layer="showSchoolTkb">🏫 Trường</button>
+        <button type="button" class="wsp-wchip ${settings.showFixedTkb ? 'is-active' : ''}" data-ws-chip-layer="showFixedTkb">📌 TKB</button>
+        <button type="button" class="wsp-wchip ${settings.showTasks ? 'is-active' : ''}" data-ws-chip-layer="showTasks">📝 Việc</button>
+      </div>
+    ` : '';
+
+    const dayHeadersHtml = `
+      <div class="wsp-week-day-headers">
+        ${days.map((d) => `
+          <div class="wsp-week-dhead ${d.isToday ? 'is-today' : ''}">
+            <span class="wsp-week-dow">${d.label}</span>
+            <span class="wsp-week-dnum">${d.dayNum}</span>
           </div>
+        `).join('')}
+      </div>
+    `;
+
+    let bodyGridHtml = '';
+    if (settings.weekLayoutMode === 'session_grid') {
+      const bands = [
+        { key: 'morning', label: '☀ SÁNG' },
+        { key: 'afternoon', label: '🌤 CHIỀU' },
+        { key: 'evening', label: '🌙 TỐI' }
+      ];
+      const maxPerSession = size === 'small' ? 1 : size === 'medium' ? 2 : 3;
+      bodyGridHtml = `
+        <div class="wsp-week-sessions">
+          ${bands.map((band) => `
+            <div class="wsp-session-band">
+              <div class="wsp-session-label">${band.label}</div>
+              <div class="wsp-session-cols">
+                ${days.map((d) => {
+                  const list = d.items.filter((it) => resolveSession(it.startMin) === band.key);
+                  const shown = list.slice(0, maxPerSession);
+                  const extra = list.length - shown.length;
+                  return `
+                    <div class="wsp-session-cell">
+                      ${shown.map((it) => `
+                        <div class="wsp-week-pill2 ${it.isDone ? 'is-done' : ''}" style="background:${esc(it.color)}" title="${esc(it.title)}">
+                          ${it.isDone ? '✓ ' : ''}${esc(it.title)}
+                        </div>
+                      `).join('')}
+                      ${extra > 0 ? `<div class="wsp-week-more">+${extra}</div>` : ''}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          `).join('')}
         </div>
       `;
-    }).join('');
+    } else {
+      const maxPerCol = size === 'small' ? 3 : size === 'medium' ? 5 : 8;
+      bodyGridHtml = `
+        <div class="wsp-week-listcols">
+          ${days.map((d) => {
+            const shown = d.items.slice(0, maxPerCol);
+            const extra = d.items.length - shown.length;
+            return `
+              <div class="wsp-week-lcol">
+                ${shown.map((it) => `
+                  <div class="wsp-week-pill2 ${it.isDone ? 'is-done' : ''}" style="background:${esc(it.color)}" title="${esc(it.title)}">
+                    ${it.isDone ? '✓ ' : ''}${esc(it.title)}
+                  </div>
+                `).join('')}
+                ${extra > 0 ? `<div class="wsp-week-more">+${extra}</div>` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
 
     return `
-      <div class="wsp-card-head">
-        <span class="wsp-card-title">🗓 Thời khóa biểu tuần</span>
-        <span class="wsp-badge">T2–CN</span>
+      <div class="wsp-week-header">
+        <button type="button" class="wsp-week-title-btn" data-ws-week-delta="reset" title="Nhấn để về tuần này">
+          <span class="wsp-week-month">${esc(monthTitle)}</span>
+          <span class="wsp-week-range ${isCurrentWeek ? '' : 'is-shifted'}">${esc(rangeLabel)}</span>
+        </button>
+        <div class="wsp-week-nav-btns">
+          <button type="button" class="wsp-wnav-btn" data-ws-week-delta="-1" title="Tuần trước">‹</button>
+          <button type="button" class="wsp-wnav-btn" data-ws-week-delta="1" title="Tuần sau">›</button>
+          <button type="button" class="wsp-wnav-btn" data-ws-week-refresh="1" title="Làm mới">↻</button>
+          <span class="wsp-wadd-btn" title="Nút + thêm nhanh trên Android">+</span>
+        </div>
       </div>
-      <div class="wsp-week-grid cols-${shownDays.length}">${colsHtml}</div>
+      ${chipsHtml}
+      ${dayHeadersHtml}
+      ${bodyGridHtml}
     `;
   }
 
@@ -296,7 +522,6 @@
     const snapBytes = window.StudyOSWidgetBridge.utf8ByteLength(JSON.stringify(snap));
     const snapKB = (snapBytes / 1024).toFixed(1);
 
-    // Update tab buttons active state
     document.querySelectorAll('#modal-widget-studio [data-ws-tab]').forEach((btn) => {
       const isAct = btn.dataset.wsTab === activeStudioTab;
       btn.classList.toggle('active', isAct);
@@ -314,6 +539,52 @@
       } else {
         widgetInner = renderDashboardPreview(snap, settings, settings.previewSize);
       }
+
+      const themeClass = settings.previewType === 'week' ? `ws-theme-${esc(settings.weekTheme || 'dark_pastel')}` : '';
+
+      const weekControlsHtml = settings.previewType === 'week' ? `
+        <div class="ws-control-group">
+          <div class="ws-group-label">3. Bố cục &amp; Bảng màu Lịch tuần</div>
+          <div class="ws-week-mode-col">
+            ${WEEK_LAYOUT_MODES.map((m) => `
+              <button type="button" class="ws-choice-btn ws-full-choice ${settings.weekLayoutMode === m.id ? 'active' : ''}" data-ws-week-layout="${m.id}">
+                ${esc(m.label)}
+              </button>
+            `).join('')}
+          </div>
+          <div class="ws-theme-row">
+            ${WEEK_THEMES.map((t) => `
+              <button type="button" class="ws-theme-btn ${settings.weekTheme === t.id ? 'active' : ''}" data-ws-week-theme="${t.id}">
+                <span class="ws-theme-swatch" style="background:${t.bg};border-color:${t.accent}">
+                  <span class="ws-theme-dot" style="background:${t.accent}"></span>
+                </span>
+                <span>${esc(t.label)}</span>
+              </button>
+            `).join('')}
+          </div>
+          <label class="ws-check-row">
+            <input type="checkbox" data-ws-toggle="compactSchoolPeriods" ${settings.compactSchoolPeriods !== false ? 'checked' : ''} />
+            <span>Gom tiết trường liên tiếp (Toán ×2)</span>
+          </label>
+          <label class="ws-check-row">
+            <input type="checkbox" data-ws-toggle="showFilterChips" ${settings.showFilterChips !== false ? 'checked' : ''} />
+            <span>Hiện thanh chip lọc nhanh trên widget</span>
+          </label>
+        </div>
+      ` : '';
+
+      const sourceStepNum = settings.previewType === 'week' ? '4' : '3';
+      const dashBlockHtml = settings.previewType !== 'week' ? `
+        <div class="ws-control-group">
+          <div class="ws-group-label">4. Các khối trong Widget Tổng hợp</div>
+          ${DASHBOARD_MODULE_OPTIONS.map((m) => `
+            <label class="ws-check-row">
+              <input type="checkbox" data-ws-mod="${m.id}" ${settings.dashboardModules.includes(m.id) ? 'checked' : ''} />
+              <span>${esc(m.label)}</span>
+            </label>
+          `).join('')}
+        </div>
+      ` : '';
 
       body.innerHTML = `
         <div class="ws-preview-layout">
@@ -340,8 +611,10 @@
               </div>
             </div>
 
+            ${weekControlsHtml}
+
             <div class="ws-control-group">
-              <div class="ws-group-label">3. Nguồn dữ liệu Lịch & TKB</div>
+              <div class="ws-group-label">${sourceStepNum}. Nguồn dữ liệu Lịch &amp; TKB</div>
               <label class="ws-check-row">
                 <input type="checkbox" data-ws-toggle="showSchoolTkb" ${settings.showSchoolTkb ? 'checked' : ''} />
                 <span>Hiện Tiết học trường 12A2</span>
@@ -356,15 +629,7 @@
               </label>
             </div>
 
-            <div class="ws-control-group">
-              <div class="ws-group-label">4. Các khối trong Widget Tổng hợp</div>
-              ${DASHBOARD_MODULE_OPTIONS.map((m) => `
-                <label class="ws-check-row">
-                  <input type="checkbox" data-ws-mod="${m.id}" ${settings.dashboardModules.includes(m.id) ? 'checked' : ''} />
-                  <span>${esc(m.label)}</span>
-                </label>
-              `).join('')}
-            </div>
+            ${dashBlockHtml}
 
             <div class="ws-snapshot-meta">
               <span>📦 Gói dữ liệu Widget: <strong>${snapKB} KB</strong> / 100 KB</span>
@@ -378,13 +643,13 @@
                 <span>5G · 92%</span>
               </div>
               <div class="ws-phone-wallpaper">
-                <div class="ws-widget-card ws-size-${esc(settings.previewSize)}" data-ws-rendered-type="${esc(settings.previewType)}">
+                <div class="ws-widget-card ws-size-${esc(settings.previewSize)} ${themeClass}" data-ws-rendered-type="${esc(settings.previewType)}">
                   ${widgetInner}
                 </div>
               </div>
             </div>
             <div class="ws-preview-caption">
-              Xem trước trực tiếp bằng dữ liệu thật hôm nay của bạn · Kéo giãn tự do trên Android
+              Xem trước trực tiếp bằng dữ liệu thật của bạn · Thử bấm ‹ › hoặc chip lọc ngay trên hình!
             </div>
           </div>
         </div>
@@ -400,6 +665,44 @@
       body.querySelectorAll('[data-ws-size]').forEach((btn) => {
         btn.addEventListener('click', () => {
           window.StudyOSWidgetBridge.saveWidgetStudioSettings({ previewSize: btn.dataset.wsSize });
+          renderStudioBody();
+        });
+      });
+
+      body.querySelectorAll('[data-ws-week-layout]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          window.StudyOSWidgetBridge.saveWidgetStudioSettings({ weekLayoutMode: btn.dataset.wsWeekLayout });
+          renderStudioBody();
+        });
+      });
+
+      body.querySelectorAll('[data-ws-week-theme]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          window.StudyOSWidgetBridge.saveWidgetStudioSettings({ weekTheme: btn.dataset.wsWeekTheme });
+          renderStudioBody();
+        });
+      });
+
+      body.querySelectorAll('[data-ws-week-delta]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const val = btn.dataset.wsWeekDelta;
+          if (val === 'reset') previewWeekOffset = 0;
+          else previewWeekOffset = Math.max(-52, Math.min(52, previewWeekOffset + Number(val || 0)));
+          renderStudioBody();
+        });
+      });
+
+      body.querySelectorAll('[data-ws-week-refresh]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          renderStudioBody();
+        });
+      });
+
+      body.querySelectorAll('[data-ws-chip-layer]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.wsChipLayer;
+          const cur = window.StudyOSWidgetBridge.getWidgetStudioSettings();
+          window.StudyOSWidgetBridge.saveWidgetStudioSettings({ [key]: !cur[key] });
           renderStudioBody();
         });
       });
@@ -424,7 +727,6 @@
             }
             return;
           }
-          // Giữ đúng thứ tự chuẩn
           const order = ['countdown', 'goals', 'schedule', 'journal'];
           next = order.filter((x) => next.includes(x));
           window.StudyOSWidgetBridge.saveWidgetStudioSettings({ dashboardModules: next });
@@ -467,7 +769,7 @@
           </div>
 
           <div class="ws-connect-card ws-guide-card">
-            <div class="ws-connect-title">3. Hướng dẫn cấp quyền chuẩn giờ (Android & Oppo ColorOS)</div>
+            <div class="ws-connect-title">3. Hướng dẫn cấp quyền chuẩn giờ (Android &amp; Oppo ColorOS)</div>
             <ol class="ws-guide-list">
               <li><strong>Cài đặt APK:</strong> Mở file <code>StudyOS-2027.apk</code> vừa tải và cho phép cài đặt từ nguồn này.</li>
               <li><strong>Ghép nối:</strong> Bấm nút <em>🔗 Kết nối 1 chạm</em> trên điện thoại (hoặc <em>📋 Sao chép mã kết nối</em> rồi dán vào App Android nếu mở từ máy tính).</li>

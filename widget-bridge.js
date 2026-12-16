@@ -13,6 +13,8 @@
   const VALID_DASHBOARD_MODULES = new Set(DEFAULT_DASHBOARD_MODULES);
   const VALID_PREVIEW_TYPES = new Set(['goals', 'schedule', 'week', 'dashboard']);
   const VALID_PREVIEW_SIZES = new Set(['small', 'medium', 'large']);
+  const VALID_WEEK_LAYOUT_MODES = new Set(['list_columns', 'session_grid']);
+  const VALID_WEEK_THEMES = new Set(['dark_pastel', 'forest_dark', 'material_you']);
 
   function getGlobalState(opts) {
     if (opts && opts.state) return opts.state;
@@ -102,6 +104,8 @@
 
     const previewType = VALID_PREVIEW_TYPES.has(src.previewType) ? src.previewType : 'dashboard';
     const previewSize = VALID_PREVIEW_SIZES.has(src.previewSize) ? src.previewSize : 'large';
+    const weekLayoutMode = VALID_WEEK_LAYOUT_MODES.has(src.weekLayoutMode) ? src.weekLayoutMode : 'list_columns';
+    const weekTheme = VALID_WEEK_THEMES.has(src.weekTheme) ? src.weekTheme : 'dark_pastel';
 
     return {
       showSchoolTkb: src.showSchoolTkb !== false,
@@ -109,7 +113,11 @@
       showTasks: src.showTasks !== false,
       dashboardModules: modules,
       previewType,
-      previewSize
+      previewSize,
+      weekLayoutMode,
+      weekTheme,
+      compactSchoolPeriods: src.compactSchoolPeriods !== false,
+      showFilterChips: src.showFilterChips !== false
     };
   }
 
@@ -367,7 +375,11 @@
         showSchoolTkb: studio.showSchoolTkb,
         showFixedTkb: studio.showFixedTkb,
         showTasks: studio.showTasks,
-        dashboardModules: studio.dashboardModules.slice()
+        dashboardModules: studio.dashboardModules.slice(),
+        weekLayoutMode: studio.weekLayoutMode,
+        weekTheme: studio.weekTheme,
+        compactSchoolPeriods: studio.compactSchoolPeriods,
+        showFilterChips: studio.showFilterChips
       },
       goalsByDate: buildGoalsByDate(st, todayISO, subjects),
       fixedTkb,

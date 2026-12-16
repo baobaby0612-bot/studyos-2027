@@ -4,15 +4,14 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Paint
 import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 import com.studyos2027.app.R
-import com.studyos2027.app.data.DayScheduleGroup
 import com.studyos2027.app.data.ScheduleFilter
-import com.studyos2027.app.data.ScheduleTimelineBuilder
 import com.studyos2027.app.data.SnapshotRepository
-import com.studyos2027.app.ui.DeepLinkHelper
+import com.studyos2027.app.data.WidgetThemeId
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -30,18 +29,20 @@ class WeekScheduleRemoteViewsService : RemoteViewsService() {
         private val appWidgetId: Int
     ) : RemoteViewsFactory {
 
-        private var days: List<DayScheduleGroup> = emptyList()
-        private var sizeTier: WidgetSizeTier = WidgetSizeTier.MEDIUM
+        private var rows: List<WeekListRow> = emptyList()
+        private var days: List<WeekDayHeader> = emptyList()
+        private var todayIso: String = LocalDate.now().toString()
+        private var resolvedTheme: ResolvedWidgetTheme? = null
 
         override fun onCreate() {}
 
         override fun onDataSetChanged() {
-            val todayIso = LocalDate.now().toString()
+            todayIso = LocalDate.now().toString()
             val repo = SnapshotRepository(context)
             val snapshot = repo.loadCachedSnapshot()
             val config = repo.getWidgetConfig(appWidgetId, snapshot)
-            val mgr = AppWidgetManager.getInstance(context)
-            sizeTier = WidgetUpdater.resolveSizeTier(mgr.getAppWidgetOptions(appWidgetId))
+            val weekOffset = repo.getWeekOffset(appWidgetId)
+            resolvedTheme = WidgetThemeHelper.resolve(context, config.themeId)
 
             val now = LocalTime.now()
             val nowMin = now.hour * 60 + now.minute
@@ -50,65 +51,81 @@ class WeekScheduleRemoteViewsService : RemoteViewsService() {
                 showFixedTkb = config.showFixedTkb,
                 showTasks = config.showTasks
             )
-            days = ScheduleTimelineBuilder.buildWeekScheduleItems(
+            val model = WeekGridLayoutBuilder.build(
                 snapshot = snapshot,
-                anchorIso = todayIso,
-                filter = filter,
                 actualTodayIso = todayIso,
+                weekOffset = weekOffset,
+                filter = filter,
+                compactSchoolPeriods = config.compactSchoolPeriods,
+                maxRowsPerCol = WeekGridLayoutBuilder.DEFAULT_MAX_ROWS_PER_COL,
                 nowMinutesOfDay = nowMin
             )
+            days = model.header.days
+            rows = model.listRows
         }
 
         override fun onDestroy() {
+            rows = emptyList()
             days = emptyList()
         }
 
-        override fun getCount(): Int = days.size
+        override fun getCount(): Int = rows.size
 
         override fun getViewAt(position: Int): RemoteViews {
-            val row = RemoteViews(context.packageName, R.layout.widget_week_day_row)
-            val group = days.getOrNull(position) ?: return row
+            val row = RemoteViews(context.packageName, R.layout.widget_week_grid_row)
+            val rowModel = rows.getOrNull(position) ?: return row
+            val theme = resolvedTheme ?: WidgetThemeHelper.resolve(context, WidgetThemeId.DARK_PASTEL)
 
-            row.setTextViewText(R.id.tv_week_day_short, group.dayShort)
-            row.setTextViewText(R.id.tv_week_date_short, group.dateShort)
-
-            if (group.isToday) {
-                row.setInt(R.id.week_row_root, "setBackgroundResource", R.drawable.widget_item_ongoing_bg)
-                row.setTextColor(R.id.tv_week_day_short, Color.parseColor("#6EE7B7"))
-            } else {
-                row.setInt(R.id.week_row_root, "setBackgroundResource", R.drawable.widget_item_bg)
-                row.setTextColor(R.id.tv_week_day_short, Color.parseColor("#9F85F7"))
+            for (divId in DIVIDER_IDS) {
+                row.setInt(divId, "setBackgroundColor", theme.dividerColor)
             }
 
-            if (group.items.isEmpty()) {
-                row.setTextViewText(R.id.tv_week_summary, "Trống lịch")
-                row.setTextColor(R.id.tv_week_summary, Color.parseColor("#7D8599"))
-                row.setViewVisibility(R.id.tv_week_extra, View.GONE)
-            } else {
-                row.setTextColor(R.id.tv_week_summary, Color.parseColor("#F3F4F8"))
-                val maxPrimary = if (sizeTier == WidgetSizeTier.LARGE) 3 else 2
-                val primaryText = group.items.take(maxPrimary).joinToString(" · ") {
-                    "${ScheduleTimelineBuilder.formatMinHHMM(it.startMin)} ${it.title}"
-                }
-                row.setTextViewText(R.id.tv_week_summary, primaryText)
+            for (col in 0..6) {
+                val cellId = CELL_IDS[col]
+                val wrapId = PILL_WRAP_IDS[col]
+                val bgId = PILL_BG_IDS[col]
+                val tvId = PILL_TV_IDS[col]
+                val colIso = days.getOrNull(col)?.isoDate ?: todayIso
 
-                if (sizeTier == WidgetSizeTier.LARGE && group.items.size > maxPrimary) {
-                    val extra = group.items.drop(maxPrimary).take(3).joinToString(" · ") {
-                        "${ScheduleTimelineBuilder.formatMinHHMM(it.startMin)} ${it.title}"
+                when (val state = rowModel.cells.getOrElse(col) { WeekListCellState.Empty }) {
+                    is WeekListCellState.Empty -> {
+                        row.setViewVisibility(wrapId, View.GONE)
+                        row.setOnClickFillInIntent(
+                            cellId,
+                            WidgetUpdater.createWeekDayOverviewFillInIntent(appWidgetId, colIso)
+                        )
                     }
-                    val more = if (group.items.size > maxPrimary + 3) " (+${group.items.size - maxPrimary - 3})" else ""
-                    row.setViewVisibility(R.id.tv_week_extra, View.VISIBLE)
-                    row.setTextViewText(R.id.tv_week_extra, extra + more)
-                } else if (group.items.size > maxPrimary) {
-                    row.setViewVisibility(R.id.tv_week_extra, View.VISIBLE)
-                    row.setTextViewText(R.id.tv_week_extra, "+${group.items.size - maxPrimary} lịch khác")
-                } else {
-                    row.setViewVisibility(R.id.tv_week_extra, View.GONE)
+                    is WeekListCellState.Overflow -> {
+                        row.setViewVisibility(wrapId, View.VISIBLE)
+                        row.setInt(bgId, "setColorFilter", theme.overflowPillColor)
+                        row.setTextViewText(tvId, "+${state.count}")
+                        row.setTextColor(tvId, theme.textMutedColor)
+                        row.setInt(tvId, "setPaintFlags", Paint.ANTI_ALIAS_FLAG)
+                        row.setOnClickFillInIntent(
+                            cellId,
+                            WidgetUpdater.createWeekDayOverviewFillInIntent(appWidgetId, state.isoDate)
+                        )
+                    }
+                    is WeekListCellState.Pill -> {
+                        val pill = state.item
+                        row.setViewVisibility(wrapId, View.VISIBLE)
+                        val pillBg = WidgetUpdater.parseColorSafe(pill.colorHex, theme.accentColor)
+                        val pillFg = WidgetUpdater.parseColorSafe(pill.textColorHex, Color.parseColor("#111216"))
+                        row.setInt(bgId, "setColorFilter", pillBg)
+                        row.setTextViewText(tvId, if (pill.isDone) "✓ ${pill.title}" else pill.title)
+                        row.setTextColor(tvId, pillFg)
+                        row.setInt(
+                            tvId,
+                            "setPaintFlags",
+                            if (pill.isDone) Paint.STRIKE_THRU_TEXT_FLAG or Paint.ANTI_ALIAS_FLAG else Paint.ANTI_ALIAS_FLAG
+                        )
+                        row.setOnClickFillInIntent(
+                            cellId,
+                            WidgetUpdater.createWeekItemFillInIntent(appWidgetId, pill)
+                        )
+                    }
                 }
             }
-
-            val fillIntent = DeepLinkHelper.createFillInWebIntent("?tab=calendar&view=day&date=${group.isoDate}")
-            row.setOnClickFillInIntent(R.id.week_row_root, fillIntent)
 
             return row
         }
@@ -120,5 +137,28 @@ class WeekScheduleRemoteViewsService : RemoteViewsService() {
         override fun getItemId(position: Int): Long = position.toLong()
 
         override fun hasStableIds(): Boolean = true
+
+        companion object {
+            private val CELL_IDS = intArrayOf(
+                R.id.cell_week_0, R.id.cell_week_1, R.id.cell_week_2, R.id.cell_week_3,
+                R.id.cell_week_4, R.id.cell_week_5, R.id.cell_week_6
+            )
+            private val PILL_WRAP_IDS = intArrayOf(
+                R.id.pill_wrap_0, R.id.pill_wrap_1, R.id.pill_wrap_2, R.id.pill_wrap_3,
+                R.id.pill_wrap_4, R.id.pill_wrap_5, R.id.pill_wrap_6
+            )
+            private val PILL_BG_IDS = intArrayOf(
+                R.id.iv_pill_bg_0, R.id.iv_pill_bg_1, R.id.iv_pill_bg_2, R.id.iv_pill_bg_3,
+                R.id.iv_pill_bg_4, R.id.iv_pill_bg_5, R.id.iv_pill_bg_6
+            )
+            private val PILL_TV_IDS = intArrayOf(
+                R.id.tv_pill_0, R.id.tv_pill_1, R.id.tv_pill_2, R.id.tv_pill_3,
+                R.id.tv_pill_4, R.id.tv_pill_5, R.id.tv_pill_6
+            )
+            private val DIVIDER_IDS = intArrayOf(
+                R.id.div_row_0, R.id.div_row_1, R.id.div_row_2,
+                R.id.div_row_3, R.id.div_row_4, R.id.div_row_5
+            )
+        }
     }
 }
