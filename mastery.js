@@ -1838,22 +1838,50 @@
       </div>
 
       <div class="today-card">
-        <div class="today-card-title">Mục tiêu hôm nay (tối đa 3)</div>
+        <div class="today-goals-head">
+          <div class="today-card-title">Mục tiêu hôm nay (${goals.filter(g => g && g.done).length}/${goals.length})</div>
+          ${(() => {
+            const maxG = window.StudyOSGoalsLink?.MAX_DAILY_GOALS || 8;
+            return goals.length < maxG
+              ? `<button type="button" class="btn-ghost today-goal-add-btn" data-today-goal-add="${todayISO}" title="Thêm mục tiêu mới (tối đa ${maxG})">+ Thêm mục tiêu</button>`
+              : `<span class="today-goals-max-badge">Đã đủ ${maxG}/${maxG}</span>`;
+          })()}
+        </div>
         <div class="today-goals-list">
-          ${goals.map((g, idx) => `
-            <div class="goal-item today-goal-row">
-              <button type="button" class="goal-check ${g.done ? 'done' : ''}" data-today-goal-toggle="${todayISO}|${idx}">
-                ${g.done ? '✓' : ''}
-              </button>
-              <input type="text" class="goal-input ${g.done ? 'done' : ''}"
-                     data-today-goal-input="${todayISO}|${idx}"
-                     value="${escapeHtml(g.text)}"
-                     placeholder="Mục tiêu quan trọng ${idx + 1}..." />
-              <button type="button" class="goal-clear-btn ${(g.text || g.done) ? '' : 'is-empty'}"
-                      data-today-goal-clear="${todayISO}|${idx}"
-                      title="Xóa nhanh mục tiêu này" aria-label="Xóa mục tiêu">✕</button>
-            </div>
-          `).join('')}
+          ${(() => {
+            const GL = window.StudyOSGoalsLink;
+            const minG = GL?.DEFAULT_DAILY_GOALS || 3;
+            return goals.map((g, idx) => {
+              const hasContent = Boolean(g.text || g.done || g.link || goals.length > minG);
+              const chipHtml = (g.link && GL && typeof GL.renderGoalLinkChipHtml === 'function')
+                ? GL.renderGoalLinkChipHtml(todayISO, idx, g.link, { scope: 'today' })
+                : '';
+              const fbHtml = (GL && typeof GL.renderGoalFeedbackHtml === 'function')
+                ? GL.renderGoalFeedbackHtml(todayISO, idx, { scope: 'today' })
+                : '';
+              return `
+              <div class="goal-item-wrap">
+                <div class="goal-item today-goal-row">
+                  <button type="button" class="goal-check ${g.done ? 'done' : ''}" data-today-goal-toggle="${todayISO}|${idx}">
+                    ${g.done ? '✓' : ''}
+                  </button>
+                  <input type="text" class="goal-input ${g.done ? 'done' : ''}"
+                         data-today-goal-input="${todayISO}|${idx}"
+                         value="${escapeHtml(g.text)}"
+                         placeholder="Mục tiêu quan trọng ${idx + 1}..." />
+                  <button type="button" class="goal-link-btn ${g.link ? 'has-link' : ''}"
+                          data-today-goal-link="${todayISO}|${idx}"
+                          title="${g.link ? 'Đổi / gỡ liên kết Chuyên đề hoặc Đề' : 'Gắn Chuyên đề / Đề thi'}"
+                          aria-label="Gắn liên kết">🔗</button>
+                  <button type="button" class="goal-clear-btn ${hasContent ? '' : 'is-empty'}"
+                          data-today-goal-clear="${todayISO}|${idx}"
+                          title="${goals.length > minG ? 'Xóa mục tiêu này' : 'Xóa nhanh mục tiêu này'}" aria-label="Xóa mục tiêu">✕</button>
+                </div>
+                ${chipHtml}
+                ${fbHtml}
+              </div>`;
+            }).join('');
+          })()}
         </div>
       </div>
 
@@ -1883,6 +1911,9 @@
 
       ${renderTodayHsgCard()}
     `;
+    if (typeof window.hardenVietnameseTextInputs === 'function') {
+      window.hardenVietnameseTextInputs(body);
+    }
   }
 
   // ================= 3. TOPIC MASTERY (BẢN ĐỒ CHUYÊN ĐỀ) =================
@@ -5773,16 +5804,93 @@
       if (typeof openTaskModal === 'function') openTaskModal(null, formatDateISO(new Date()));
     });
 
+    let suppressTodayRenderOnSave = false;
     const todayBody = document.getElementById('today-dashboard-body');
     todayBody?.addEventListener('click', (e) => {
+      const GL = window.StudyOSGoalsLink;
+
+      const addGoalBtn = e.target.closest('[data-today-goal-add]');
+      if (addGoalBtn && GL) {
+        const iso = addGoalBtn.dataset.todayGoalAdd;
+        const res = GL.addGoalSlot(iso);
+        if (!res.ok) {
+          showToast(`Mỗi ngày tối đa ${GL.MAX_DAILY_GOALS} mục tiêu.`, { type: 'info' });
+          return;
+        }
+        renderTodayDashboard();
+        if (typeof renderCalendar === 'function') renderCalendar();
+        todayBody.querySelector(`[data-today-goal-input="${iso}|${res.index}"]`)?.focus();
+        return;
+      }
+
+      const linkGoalBtn = e.target.closest('[data-today-goal-link]');
+      if (linkGoalBtn && GL) {
+        const [iso, idxStr] = linkGoalBtn.dataset.todayGoalLink.split('|');
+        GL.openLinkPicker(iso, Number(idxStr), {
+          onChanged: () => {
+            renderTodayDashboard();
+            if (typeof renderCalendar === 'function') renderCalendar();
+          }
+        });
+        return;
+      }
+
+      const actBtn = e.target.closest('[data-goal-act]');
+      if (actBtn && GL) {
+        const [iso, idxStr, act] = actBtn.dataset.goalAct.split('|');
+        GL.triggerGoalLinkAction(iso, Number(idxStr), act);
+        return;
+      }
+
+      const unlinkBtn = e.target.closest('[data-goal-unlink]');
+      if (unlinkBtn && GL) {
+        const [iso, idxStr] = unlinkBtn.dataset.goalUnlink.split('|');
+        GL.setGoalLink(iso, Number(idxStr), null);
+        renderTodayDashboard();
+        if (typeof renderCalendar === 'function') renderCalendar();
+        showToast('Đã gỡ liên kết khỏi mục tiêu.', { type: 'info' });
+        return;
+      }
+
+      const fbBtn = e.target.closest('[data-goal-fb]');
+      if (fbBtn && GL) {
+        const [iso, idxStr, fbKey] = fbBtn.dataset.goalFb.split('|');
+        GL.applyQuickFeedbackAction(iso, Number(idxStr), fbKey);
+        renderTodayDashboard();
+        if (typeof renderCalendar === 'function') renderCalendar();
+        return;
+      }
+
       const clearGoalBtn = e.target.closest('[data-today-goal-clear]');
       if (clearGoalBtn) {
         const [iso, idxStr] = clearGoalBtn.dataset.todayGoalClear.split('|');
         const idx = Number(idxStr);
         const goals = getGoalsForDate(iso);
-        const prev = goals[idx] ? { text: goals[idx].text || '', done: Boolean(goals[idx].done) } : { text: '', done: false };
-        if (!prev.text && !prev.done) return;
-        goals[idx] = { text: '', done: false };
+        const curItem = goals[idx];
+        const hasAnything = Boolean(curItem && (curItem.text || curItem.done || curItem.link || goals.length > (GL?.DEFAULT_DAILY_GOALS || 3)));
+        if (!hasAnything) return;
+
+        if (GL && typeof GL.removeOrClearGoal === 'function') {
+          const res = GL.removeOrClearGoal(iso, idx);
+          if (!res.ok) return;
+          renderTodayDashboard();
+          if (typeof renderCalendar === 'function') renderCalendar();
+          const deletedLabel = res.prevGoal.text || res.prevGoal.link?.titleSnapshot || `Mục tiêu ${idx + 1}`;
+          showToast(`Đã xóa mục tiêu "${deletedLabel}".`, {
+            type: 'warn',
+            durationMs: 5000,
+            undoLabel: 'Hoàn tác',
+            onUndo: () => {
+              GL.restoreGoalSnapshot(iso, res.prevIndex, res.prevGoal, res.wasRemoved);
+              renderTodayDashboard();
+              if (typeof renderCalendar === 'function') renderCalendar();
+            }
+          });
+          return;
+        }
+
+        const prev = curItem ? { text: curItem.text || '', done: Boolean(curItem.done), link: curItem.link ? { ...curItem.link } : null } : { text: '', done: false, link: null };
+        goals[idx] = { text: '', done: false, link: null };
         saveState();
         renderTodayDashboard();
         if (typeof renderCalendar === 'function') renderCalendar();
@@ -5825,9 +5933,13 @@
       const gBtn = e.target.closest('[data-today-goal-toggle]');
       if (gBtn) {
         const [iso, idx] = gBtn.dataset.todayGoalToggle.split('|');
-        const goals = getGoalsForDate(iso);
-        goals[Number(idx)].done = !goals[Number(idx)].done;
-        saveState();
+        if (GL && typeof GL.toggleGoalDone === 'function') {
+          GL.toggleGoalDone(iso, Number(idx));
+        } else {
+          const goals = getGoalsForDate(iso);
+          goals[Number(idx)].done = !goals[Number(idx)].done;
+          saveState();
+        }
         renderTodayDashboard();
         if (typeof renderCalendar === 'function') renderCalendar();
         return;
@@ -5902,19 +6014,37 @@
       if (!inp) return;
       const [iso, idx] = inp.dataset.todayGoalInput.split('|');
       const goals = getGoalsForDate(iso);
+      const i = Number(idx);
       const trimmed = inp.value.trim();
-      goals[Number(idx)].text = trimmed;
+      goals[i].text = trimmed;
       const clearBtn = inp.closest('.goal-item')?.querySelector('.goal-clear-btn');
-      if (clearBtn) clearBtn.classList.toggle('is-empty', !trimmed && !goals[Number(idx)].done);
-      saveState();
-      if (typeof renderCalendar === 'function') renderCalendar();
+      const minGoals = window.StudyOSGoalsLink?.DEFAULT_DAILY_GOALS || 3;
+      if (clearBtn) {
+        clearBtn.classList.toggle('is-empty', !trimmed && !goals[i].done && !goals[i].link && goals.length <= minGoals);
+      }
+      suppressTodayRenderOnSave = true;
+      try {
+        saveState();
+      } finally {
+        suppressTodayRenderOnSave = false;
+      }
+      if (typeof renderCalendar === 'function' && document.getElementById('view-calendar')?.classList.contains('active')) {
+        renderCalendar({ preservePeek: true });
+      }
+    });
+
+    todayBody?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.matches('[data-today-goal-input]')) {
+        e.preventDefault();
+        e.target.blur();
+      }
     });
 
     const origSave = window.saveState;
     if (typeof origSave === 'function') {
       window.saveState = function () {
         origSave();
-        if (document.getElementById('view-today')?.classList.contains('active')) {
+        if (!suppressTodayRenderOnSave && document.getElementById('view-today')?.classList.contains('active')) {
           renderTodayDashboard();
         }
       };

@@ -1,0 +1,1423 @@
+/* ============================================================================
+   StudyOS 2027 — Smart Daily Goals (3..8) & Mastery/Exam Two-Way Link Engine
+   Exposes: window.StudyOSGoalsLink (+ module.exports for Node tests)
+   ============================================================================ */
+(function (root) {
+  const DEFAULT_DAILY_GOALS = 3;
+  const MAX_DAILY_GOALS = 8;
+  const VALID_LINK_TYPES = new Set(['mastery_node', 'exam']);
+  const VALID_NODE_KINDS = new Set(['topic', 'exam_set', 'exam']);
+
+  const dismissedFeedbackKeys = new Set();
+  let isSyncingGoals = false;
+
+  const pickerState = {
+    isoDate: '',
+    goalIdx: -1,
+    subjectId: 'all',
+    kind: 'all',
+    query: '',
+    onChanged: null
+  };
+
+  function getGlobalState() {
+    if (typeof state !== 'undefined' && state) return state;
+    if (root && root.state) return root.state;
+    return null;
+  }
+
+  function callSaveState() {
+    if (typeof saveState === 'function') {
+      saveState();
+    } else if (root && typeof root.saveState === 'function') {
+      root.saveState();
+    }
+  }
+
+  function safeEscapeHtml(str) {
+    if (typeof escapeHtml === 'function') return escapeHtml(str);
+    if (root && typeof root.escapeHtml === 'function') return root.escapeHtml(str);
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function safeToast(msg, opts) {
+    if (typeof showToast === 'function') return showToast(msg, opts);
+    if (root && typeof root.showToast === 'function') return root.showToast(msg, opts);
+    return null;
+  }
+
+  function round2(n) {
+    return Math.round((Number(n) || 0) * 100) / 100;
+  }
+
+  function genGoalId() {
+    return 'g_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+  }
+
+  function safeUid(prefix = 'id') {
+    if (typeof uid === 'function') return uid();
+    if (root && typeof root.uid === 'function') return root.uid();
+    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  function normSearch(str) {
+    return String(str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/gi, 'd')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function getSubjectMeta(subId) {
+    const id = String(subId || '').trim();
+    const M = root?.StudyOSMastery;
+    if (M && typeof M.getSubject === 'function') {
+      const mSub = M.getSubject(id);
+      if (mSub) {
+        return {
+          id: mSub.id,
+          name: mSub.name || id,
+          color: mSub.color || '#9f85f7'
+        };
+      }
+    }
+    const subs = (typeof SUBJECTS !== 'undefined' && SUBJECTS) ? SUBJECTS : root?.SUBJECTS;
+    if (subs && subs[id]) {
+      return {
+        id,
+        name: subs[id].name || id,
+        color: subs[id].color || '#9f85f7'
+      };
+    }
+    const fallbackColors = {
+      hsg: '#f28b82',
+      toan: '#8ab4f8',
+      ly: '#fdd663',
+      hoa: '#81c995',
+      other: '#b0bec5'
+    };
+    const fallbackNames = {
+      hsg: 'HSG Toán',
+      toan: 'Toán TN',
+      ly: 'Vật lí',
+      hoa: 'Hóa học',
+      other: 'Khác'
+    };
+    return {
+      id: id || 'other',
+      name: fallbackNames[id] || id || 'Chuyên đề',
+      color: fallbackColors[id] || '#9f85f7'
+    };
+  }
+
+  function getAllSubjectTabs() {
+    const M = root?.StudyOSMastery;
+    const list = [];
+    const seen = new Set();
+    if (M && typeof M.getSubjects === 'function') {
+      (M.getSubjects() || []).forEach(s => {
+        if (!s || !s.id || seen.has(s.id)) return;
+        seen.add(s.id);
+        list.push({ id: s.id, name: s.name || s.id, color: s.color || '#9f85f7' });
+      });
+    }
+    ['hsg', 'toan', 'ly', 'hoa'].forEach(id => {
+      if (!seen.has(id)) {
+        seen.add(id);
+        list.push(getSubjectMeta(id));
+      }
+    });
+    return list;
+  }
+
+  // ================= DATA NORMALIZATION & CRUD =================
+  function normalizeLink(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const nodeId = typeof raw.nodeId === 'string' ? raw.nodeId.trim() : '';
+    const examId = typeof raw.examId === 'string' ? raw.examId.trim() : '';
+    if (!nodeId && !examId) return null;
+
+    let type = typeof raw.type === 'string' ? raw.type.trim() : '';
+    if (!VALID_LINK_TYPES.has(type)) {
+      type = nodeId ? 'mastery_node' : 'exam';
+    }
+    if (type === 'mastery_node' && !nodeId && examId) type = 'exam';
+    if (type === 'exam' && !examId && nodeId) type = 'mastery_node';
+
+    const subjectId = typeof raw.subjectId === 'string' ? raw.subjectId.trim() : '';
+    let nodeKind = typeof raw.nodeKind === 'string' ? raw.nodeKind.trim() : '';
+    if (!VALID_NODE_KINDS.has(nodeKind)) {
+      nodeKind = type === 'exam' ? 'exam' : 'topic';
+    }
+    const titleSnapshot = typeof raw.titleSnapshot === 'string'
+      ? raw.titleSnapshot.trim().slice(0, 180)
+      : '';
+    const subjectColor = typeof raw.subjectColor === 'string' ? raw.subjectColor.trim() : '';
+
+    return {
+      type,
+      subjectId,
+      nodeId,
+      examId,
+      nodeKind,
+      titleSnapshot,
+      subjectColor
+    };
+  }
+
+  function normalizeGoalItem(raw) {
+    if (!raw || typeof raw !== 'object') {
+      return { id: genGoalId(), text: '', done: false, link: null };
+    }
+    const id = (typeof raw.id === 'string' && raw.id.trim()) ? raw.id.trim() : genGoalId();
+    const text = typeof raw.text === 'string'
+      ? raw.text
+      : (raw.text == null ? '' : String(raw.text));
+    const done = Boolean(raw.done);
+    const link = normalizeLink(raw.link);
+    return { id, text, done, link };
+  }
+
+  function normalizeGoalsForDate(isoDate, rawList) {
+    const st = getGlobalState();
+    const useState = rawList === undefined;
+    const source = useState ? (st?.goals?.[isoDate]) : rawList;
+    const arr = Array.isArray(source) ? source : [];
+    const out = arr.slice(0, MAX_DAILY_GOALS).map(normalizeGoalItem);
+
+    while (out.length < DEFAULT_DAILY_GOALS) {
+      out.push({ id: genGoalId(), text: '', done: false, link: null });
+    }
+
+    if (useState && st) {
+      if (!st.goals || typeof st.goals !== 'object') st.goals = {};
+      st.goals[isoDate] = out;
+    }
+    return out;
+  }
+
+  function addGoalSlot(isoDate, opts) {
+    const goals = normalizeGoalsForDate(isoDate);
+    if (goals.length >= MAX_DAILY_GOALS) {
+      return { ok: false, reason: 'MAX_DAILY_GOALS', index: -1, goals };
+    }
+    goals.push({ id: genGoalId(), text: '', done: false, link: null });
+    if (!opts?.skipSave) callSaveState();
+    return { ok: true, index: goals.length - 1, goals };
+  }
+
+  function cloneGoal(g) {
+    if (!g || typeof g !== 'object') return { id: genGoalId(), text: '', done: false, link: null };
+    return {
+      id: g.id || genGoalId(),
+      text: g.text || '',
+      done: Boolean(g.done),
+      link: g.link ? { ...g.link } : null
+    };
+  }
+
+  function removeOrClearGoal(isoDate, idx, opts) {
+    const goals = normalizeGoalsForDate(isoDate);
+    const i = Number(idx);
+    if (!Number.isInteger(i) || i < 0 || i >= goals.length) {
+      return { ok: false, reason: 'INVALID_INDEX', goals };
+    }
+    const prevGoal = cloneGoal(goals[i]);
+    let wasRemoved = false;
+
+    if (goals.length > DEFAULT_DAILY_GOALS) {
+      goals.splice(i, 1);
+      wasRemoved = true;
+    } else {
+      goals[i] = { id: genGoalId(), text: '', done: false, link: null };
+      wasRemoved = false;
+    }
+
+    if (prevGoal.id) dismissedFeedbackKeys.delete(`${isoDate}|${prevGoal.id}`);
+    if (!opts?.skipSave) callSaveState();
+
+    return {
+      ok: true,
+      prevGoal,
+      prevIndex: i,
+      wasRemoved,
+      goals
+    };
+  }
+
+  function restoreGoalSnapshot(isoDate, idx, snapshot, wasRemoved, opts) {
+    const goals = normalizeGoalsForDate(isoDate);
+    const restored = normalizeGoalItem(snapshot || {});
+    const i = Math.max(0, Number(idx) || 0);
+
+    if (wasRemoved) {
+      if (goals.length < MAX_DAILY_GOALS) {
+        goals.splice(Math.min(i, goals.length), 0, restored);
+      } else {
+        goals[Math.min(i, goals.length - 1)] = restored;
+      }
+    } else {
+      goals[Math.min(i, goals.length - 1)] = restored;
+    }
+
+    if (!opts?.skipSave) callSaveState();
+    return { ok: true, goals };
+  }
+
+  function setGoalLink(isoDate, idx, linkObj, opts) {
+    const goals = normalizeGoalsForDate(isoDate);
+    const i = Number(idx);
+    if (!Number.isInteger(i) || i < 0 || i >= goals.length) {
+      return { ok: false, reason: 'INVALID_INDEX' };
+    }
+    const cleanLink = linkObj ? normalizeLink(linkObj) : null;
+    goals[i].link = cleanLink;
+    if (cleanLink && !(goals[i].text || '').trim() && cleanLink.titleSnapshot) {
+      goals[i].text = cleanLink.titleSnapshot;
+    }
+    if (goals[i].id) dismissedFeedbackKeys.delete(`${isoDate}|${goals[i].id}`);
+    if (!opts?.skipSave) callSaveState();
+    return { ok: true, goal: goals[i] };
+  }
+
+  function toggleGoalDone(isoDate, idx, opts) {
+    const goals = normalizeGoalsForDate(isoDate);
+    const i = Number(idx);
+    if (!Number.isInteger(i) || i < 0 || i >= goals.length) {
+      return { ok: false, reason: 'INVALID_INDEX' };
+    }
+    const goal = goals[i];
+    goal.done = !goal.done;
+    if (goal.id) {
+      if (goal.done) dismissedFeedbackKeys.delete(`${isoDate}|${goal.id}`);
+      else dismissedFeedbackKeys.delete(`${isoDate}|${goal.id}`);
+    }
+    if (!opts?.skipSave) callSaveState();
+    return {
+      ok: true,
+      done: goal.done,
+      goal,
+      feedback: goal.done ? getSmartFeedbackPrompt(isoDate, i) : null
+    };
+  }
+
+  // ================= LINK STATE RESOLUTION & CANDIDATE QUERY =================
+  function resolveStandaloneExamState(ex, fallbackLink) {
+    if (!ex) return null;
+    const meta = getSubjectMeta(ex.subject || fallbackLink?.subjectId);
+    const isGraded = !ex.pending && ex.totalScore !== null && ex.totalScore !== undefined;
+    const maxScore = Number(ex.maxScore) > 0 ? Number(ex.maxScore) : (meta.id === 'hsg' ? 20 : 10);
+    const statusLabel = isGraded
+      ? `${round2(ex.totalScore)}/${maxScore}đ`
+      : (ex.pending ? 'Chờ chấm' : 'Chưa chấm');
+    const badgeTone = isGraded ? 'success' : (ex.pending ? 'warn' : 'neutral');
+
+    return {
+      exists: true,
+      title: ex.name || fallbackLink?.titleSnapshot || 'Đề thi',
+      subjectId: meta.id,
+      subjectName: meta.name,
+      subjectColor: meta.color,
+      nodeKind: 'exam',
+      statusLabel,
+      badgeTone,
+      isCompleted: isGraded,
+      canFocus: true,
+      canExamTimer: true,
+      canGrade: true,
+      examId: ex.id,
+      nodeId: ex.masteryRef?.nodeId || fallbackLink?.nodeId || ''
+    };
+  }
+
+  function resolveGoalLinkState(rawLink) {
+    const link = normalizeLink(rawLink);
+    if (!link) return null;
+
+    const st = getGlobalState();
+    const M = root?.StudyOSMastery;
+    const exams = Array.isArray(st?.exams) ? st.exams : [];
+
+    if (link.type === 'mastery_node' && link.nodeId) {
+      const found = M && typeof M.findNode === 'function'
+        ? M.findNode(link.nodeId, link.subjectId || undefined)
+        : null;
+
+      if (found && found.node) {
+        const node = found.node;
+        const meta = getSubjectMeta(found.subject?.id || link.subjectId);
+        const nodeKind = VALID_NODE_KINDS.has(node.nodeKind) ? node.nodeKind : 'topic';
+        const metrics = typeof M.getNodeMetrics === 'function'
+          ? M.getNodeMetrics(node, found.depth)
+          : { leafCount: 1, derivedLevel: Number(node.level || 0), derivedStatus: node.status || 'todo', pct: 0 };
+
+        if (nodeKind === 'exam') {
+          let linkedExam = typeof M.getLinkedExam === 'function' ? M.getLinkedExam(node) : null;
+          if (!linkedExam && link.examId) {
+            linkedExam = exams.find(e => e && e.id === link.examId) || null;
+          }
+          if (linkedExam) {
+            const isGraded = !linkedExam.pending && linkedExam.totalScore !== null && linkedExam.totalScore !== undefined;
+            const maxScore = Number(linkedExam.maxScore) > 0
+              ? Number(linkedExam.maxScore)
+              : (Number(node.examMaxScore) > 0 ? Number(node.examMaxScore) : (meta.id === 'hsg' ? 20 : 10));
+            return {
+              exists: true,
+              title: node.name || linkedExam.name || link.titleSnapshot || 'Đề thi',
+              subjectId: meta.id,
+              subjectName: meta.name,
+              subjectColor: meta.color,
+              nodeKind: 'exam',
+              statusLabel: isGraded
+                ? `${round2(linkedExam.totalScore)}/${maxScore}đ`
+                : (linkedExam.pending ? 'Chờ chấm' : 'Chưa chấm'),
+              badgeTone: isGraded ? 'success' : (linkedExam.pending ? 'warn' : 'neutral'),
+              isCompleted: isGraded,
+              canFocus: true,
+              canExamTimer: true,
+              canGrade: true,
+              examId: linkedExam.id,
+              nodeId: node.id
+            };
+          }
+
+          const isDone = Number(node.level || 0) === 3 || node.status === 'done';
+          return {
+            exists: true,
+            title: node.name || link.titleSnapshot || 'Đề thi',
+            subjectId: meta.id,
+            subjectName: meta.name,
+            subjectColor: meta.color,
+            nodeKind: 'exam',
+            statusLabel: isDone ? 'Đã xong' : (node.status === 'in_progress' ? 'Đang làm' : 'Chưa làm'),
+            badgeTone: isDone ? 'success' : (node.status === 'in_progress' ? 'warn' : 'neutral'),
+            isCompleted: isDone,
+            canFocus: true,
+            canExamTimer: true,
+            canGrade: true,
+            examId: node.examId || link.examId || '',
+            nodeId: node.id
+          };
+        }
+
+        if (nodeKind === 'exam_set') {
+          const totalEx = metrics.examCount || metrics.leafCount || 0;
+          const doneEx = metrics.examDoneCount || 0;
+          const pendingEx = metrics.examPendingCount || 0;
+          const avgStr = (metrics.examAvgScore !== null && metrics.examAvgScore !== undefined)
+            ? ` · TB ${metrics.examAvgScore}`
+            : '';
+          const isSetDone = Boolean(
+            metrics.derivedLevel === 3 ||
+            metrics.derivedStatus === 'done' ||
+            (totalEx > 0 && doneEx === totalEx && pendingEx === 0)
+          );
+          return {
+            exists: true,
+            title: node.name || link.titleSnapshot || 'Bộ đề',
+            subjectId: meta.id,
+            subjectName: meta.name,
+            subjectColor: meta.color,
+            nodeKind: 'exam_set',
+            statusLabel: totalEx > 0 ? `${doneEx}/${totalEx} đề${avgStr}` : (isSetDone ? 'Vững' : 'Bộ đề'),
+            badgeTone: isSetDone ? 'success' : (doneEx > 0 ? 'info' : 'neutral'),
+            isCompleted: isSetDone,
+            canFocus: true,
+            canExamTimer: false,
+            canGrade: false,
+            examId: '',
+            nodeId: node.id
+          };
+        }
+
+        // topic
+        const hasSubs = Array.isArray(node.subtopics) && node.subtopics.length > 0;
+        const effLevel = hasSubs ? Number(metrics.derivedLevel || 0) : Number(node.level || 0);
+        const effStatus = hasSubs ? (metrics.derivedStatus || 'todo') : (node.status || 'todo');
+        const isTopicDone = effLevel === 3 || effStatus === 'done';
+        const lvlLabels = ['Chưa ôn', 'Còn yếu', 'Tạm ổn', 'Vững'];
+        let statusLabel = lvlLabels[effLevel] || 'Chưa ôn';
+        if (effLevel === 3) {
+          statusLabel = 'Vững';
+        } else if (effStatus === 'done') {
+          statusLabel = `${lvlLabels[effLevel] || 'Đã ôn'} · Done`;
+        } else if (hasSubs && metrics.pct > 0) {
+          statusLabel = `${lvlLabels[effLevel]} · ${metrics.pct}%`;
+        }
+        return {
+          exists: true,
+          title: node.name || link.titleSnapshot || 'Chuyên đề',
+          subjectId: meta.id,
+          subjectName: meta.name,
+          subjectColor: meta.color,
+          nodeKind: 'topic',
+          statusLabel,
+          badgeTone: isTopicDone ? 'success' : (effLevel === 2 ? 'info' : (effLevel === 1 ? 'warn' : 'neutral')),
+          isCompleted: isTopicDone,
+          canFocus: true,
+          canExamTimer: false,
+          canGrade: false,
+          examId: '',
+          nodeId: node.id
+        };
+      }
+
+      // Fallback if node was deleted but examId still exists
+      if (link.examId) {
+        const ex = exams.find(e => e && e.id === link.examId);
+        if (ex) return resolveStandaloneExamState(ex, link);
+      }
+
+      const meta = getSubjectMeta(link.subjectId);
+      return {
+        exists: false,
+        title: link.titleSnapshot || 'Mục đã xóa/gỡ',
+        subjectId: meta.id,
+        subjectName: meta.name,
+        subjectColor: link.subjectColor || meta.color,
+        nodeKind: link.nodeKind || 'topic',
+        statusLabel: 'Đã xóa/gỡ',
+        badgeTone: 'muted',
+        isCompleted: false,
+        canFocus: false,
+        canExamTimer: false,
+        canGrade: false,
+        examId: link.examId || '',
+        nodeId: link.nodeId || ''
+      };
+    }
+
+    // Standalone exam link
+    const ex = exams.find(e => e && e.id === link.examId);
+    if (ex) return resolveStandaloneExamState(ex, link);
+
+    const meta = getSubjectMeta(link.subjectId);
+    return {
+      exists: false,
+      title: link.titleSnapshot || 'Đề đã xóa/gỡ',
+      subjectId: meta.id,
+      subjectName: meta.name,
+      subjectColor: link.subjectColor || meta.color,
+      nodeKind: 'exam',
+      statusLabel: 'Đã xóa/gỡ',
+      badgeTone: 'muted',
+      isCompleted: false,
+      canFocus: false,
+      canExamTimer: false,
+      canGrade: false,
+      examId: link.examId || '',
+      nodeId: link.nodeId || ''
+    };
+  }
+
+  function matchesCandidateQuery(title, trailStr, subjectName, queryRaw) {
+    const q = String(queryRaw || '').normalize('NFC').trim();
+    if (!q) return true;
+    const qLower = q.toLowerCase();
+    const qNoAcc = normSearch(q);
+    const hayNfc = `${title} ${trailStr} ${subjectName}`.normalize('NFC').toLowerCase();
+    const hasDiacritics = qLower !== qNoAcc;
+    if (hasDiacritics) {
+      return hayNfc.includes(qLower);
+    }
+    return hayNfc.includes(qLower) || normSearch(hayNfc).includes(qNoAcc);
+  }
+
+  function collectLinkCandidates(opts = {}) {
+    const st = getGlobalState();
+    const M = root?.StudyOSMastery;
+    const subjectFilter = opts.subjectId && opts.subjectId !== 'all' ? opts.subjectId : 'all';
+    const kindFilter = opts.kind && opts.kind !== 'all' ? opts.kind : 'all';
+    const query = String(opts.query || '').trim();
+
+    const results = [];
+    const linkedExamIds = new Set();
+    const existingNodeIds = new Set();
+
+    const subjects = (M && typeof M.getSubjects === 'function')
+      ? M.getSubjects()
+      : (Array.isArray(st?.mastery) ? st.mastery : []);
+
+    subjects.forEach(sub => {
+      if (!sub || !sub.id) return;
+      const meta = getSubjectMeta(sub.id);
+      const walk = (nodes, trail, depth) => {
+        if (!Array.isArray(nodes)) return;
+        for (let i = 0; i < nodes.length; i++) {
+          const n = nodes[i];
+          if (!n || !n.id) continue;
+          existingNodeIds.add(n.id);
+          const linkedEx = (M && typeof M.getLinkedExam === 'function') ? M.getLinkedExam(n) : null;
+          if (n.examId) linkedExamIds.add(n.examId);
+          if (linkedEx && linkedEx.id) linkedExamIds.add(linkedEx.id);
+
+          const nodeKind = VALID_NODE_KINDS.has(n.nodeKind) ? n.nodeKind : 'topic';
+          const matchesSubject = subjectFilter === 'all' || sub.id === subjectFilter;
+          const matchesKind = kindFilter === 'all' || nodeKind === kindFilter;
+
+          if (matchesSubject && matchesKind) {
+            const trailStr = trail.join(' › ');
+            if (matchesCandidateQuery(n.name || '', trailStr, meta.name, query)) {
+              const linkObj = {
+                type: 'mastery_node',
+                subjectId: sub.id,
+                nodeId: n.id,
+                examId: linkedEx?.id || n.examId || '',
+                nodeKind,
+                titleSnapshot: n.name || '',
+                subjectColor: meta.color
+              };
+              const resolved = resolveGoalLinkState(linkObj);
+              results.push({
+                key: `m_${n.id}`,
+                link: linkObj,
+                title: n.name || 'Không tên',
+                subjectId: sub.id,
+                subjectName: meta.name,
+                subjectColor: meta.color,
+                nodeKind,
+                depth,
+                parentTrail: [...trail],
+                isStandalone: false,
+                resolved
+              });
+            }
+          }
+
+          if (Array.isArray(n.subtopics) && n.subtopics.length > 0 && depth < 4) {
+            walk(n.subtopics, [...trail, n.name || ''], depth + 1);
+          }
+        }
+      };
+      walk(sub.topics, [], 1);
+    });
+
+    // Add standalone exams from state.exams that are not already represented by an existing mastery node
+    if (kindFilter === 'all' || kindFilter === 'exam') {
+      const exams = Array.isArray(st?.exams) ? st.exams : [];
+      const cats = Array.isArray(st?.examCategories) ? st.examCategories : [];
+      const standalone = [];
+
+      exams.forEach(ex => {
+        if (!ex || !ex.id) return;
+        if (linkedExamIds.has(ex.id)) return;
+        if (ex.masteryRef?.nodeId && existingNodeIds.has(ex.masteryRef.nodeId)) return;
+        if (subjectFilter !== 'all' && ex.subject !== subjectFilter) return;
+
+        const meta = getSubjectMeta(ex.subject);
+        const cat = cats.find(c => c && c.id === ex.categoryId);
+        const trail = [cat ? cat.name : 'Đề lẻ ngoài sách'];
+        if (!matchesCandidateQuery(ex.name || '', trail[0], meta.name, query)) return;
+
+        const linkObj = {
+          type: 'exam',
+          subjectId: meta.id,
+          nodeId: '',
+          examId: ex.id,
+          nodeKind: 'exam',
+          titleSnapshot: ex.name || '',
+          subjectColor: meta.color
+        };
+        standalone.push({
+          key: `e_${ex.id}`,
+          link: linkObj,
+          title: ex.name || 'Đề thi',
+          subjectId: meta.id,
+          subjectName: meta.name,
+          subjectColor: meta.color,
+          nodeKind: 'exam',
+          depth: 1,
+          parentTrail: trail,
+          isStandalone: true,
+          sortTime: Number(ex.updatedAt || ex.createdAt || 0),
+          resolved: resolveGoalLinkState(linkObj)
+        });
+      });
+
+      standalone.sort((a, b) => b.sortTime - a.sortTime);
+      results.push(...standalone);
+    }
+
+    return results;
+  }
+
+  // ================= TWO-WAY SMART SYNC =================
+  function goalMatchesSyncTarget(link, resolved, opts) {
+    if (!opts) return true;
+    const { subjectId, nodeId, examId } = opts;
+    if (!subjectId && !nodeId && !examId) return true;
+
+    if (examId) {
+      if (link.examId === examId || resolved?.examId === examId) return true;
+      if (nodeId && link.nodeId === nodeId) return true;
+    }
+    if (nodeId) {
+      if (link.nodeId === nodeId) return true;
+      // Allow parent topic / exam_set goals in same subject to auto-complete on rollup
+      if (link.type === 'mastery_node' && (!subjectId || link.subjectId === subjectId)) {
+        return true;
+      }
+      return false;
+    }
+    if (subjectId && link.subjectId === subjectId) return true;
+    return true;
+  }
+
+  function syncGoalsFromProgress(opts = {}) {
+    const st = getGlobalState();
+    if (!st || !st.goals || typeof st.goals !== 'object') {
+      return { updatedDates: [], count: 0, updatedItems: [] };
+    }
+    if (isSyncingGoals) {
+      return { updatedDates: [], count: 0, updatedItems: [] };
+    }
+
+    const updatedDatesSet = new Set();
+    const updatedItems = [];
+
+    isSyncingGoals = true;
+    try {
+      const dateKeys = Object.keys(st.goals);
+      for (let d = 0; d < dateKeys.length; d++) {
+        const iso = dateKeys[d];
+        const rawArr = st.goals[iso];
+        if (!Array.isArray(rawArr) || rawArr.length === 0) continue;
+
+        let hasAnyLink = false;
+        for (let j = 0; j < rawArr.length; j++) {
+          if (rawArr[j] && rawArr[j].link) {
+            hasAnyLink = true;
+            break;
+          }
+        }
+        if (!hasAnyLink) continue;
+
+        const goals = normalizeGoalsForDate(iso);
+        for (let idx = 0; idx < goals.length; idx++) {
+          const g = goals[idx];
+          if (!g || g.done || !g.link) continue;
+
+          const resolved = resolveGoalLinkState(g.link);
+          if (!resolved || !resolved.exists || !resolved.isCompleted) continue;
+          if (!goalMatchesSyncTarget(g.link, resolved, opts)) continue;
+
+          g.done = true;
+          if (g.id) dismissedFeedbackKeys.delete(`${iso}|${g.id}`);
+          updatedDatesSet.add(iso);
+          updatedItems.push({
+            isoDate: iso,
+            index: idx,
+            goalId: g.id,
+            title: g.text || resolved.title
+          });
+        }
+      }
+
+      if (updatedItems.length > 0 && !opts.skipSave) {
+        callSaveState();
+      }
+    } finally {
+      isSyncingGoals = false;
+    }
+
+    return {
+      updatedDates: Array.from(updatedDatesSet),
+      count: updatedItems.length,
+      updatedItems
+    };
+  }
+
+  function getSmartFeedbackPrompt(isoDate, idx) {
+    const st = getGlobalState();
+    const rawList = st?.goals?.[isoDate];
+    if (!Array.isArray(rawList)) return null;
+    const i = Number(idx);
+    if (!Number.isInteger(i) || i < 0 || i >= rawList.length) return null;
+
+    const rawGoal = rawList[i];
+    if (!rawGoal || !rawGoal.done || !rawGoal.link) return null;
+
+    const goalId = rawGoal.id || `idx_${i}`;
+    if (dismissedFeedbackKeys.has(`${isoDate}|${goalId}`)) return null;
+
+    const resolved = resolveGoalLinkState(rawGoal.link);
+    if (!resolved || !resolved.exists || resolved.isCompleted) return null;
+
+    if (resolved.nodeKind === 'exam') {
+      return {
+        kind: 'exam',
+        isoDate,
+        idx: i,
+        goalId,
+        title: resolved.title,
+        subjectId: resolved.subjectId,
+        nodeId: resolved.nodeId,
+        examId: resolved.examId,
+        actions: [
+          { key: 'grade_now', label: '📝 Chấm điểm ngay' },
+          { key: 'mark_pending', label: '⏳ Chờ chấm' }
+        ]
+      };
+    }
+
+    if (resolved.nodeKind === 'topic') {
+      return {
+        kind: 'topic',
+        isoDate,
+        idx: i,
+        goalId,
+        title: resolved.title,
+        subjectId: resolved.subjectId,
+        nodeId: resolved.nodeId,
+        examId: '',
+        actions: [
+          { key: 'level_1', label: 'Còn yếu', level: 1 },
+          { key: 'level_2', label: 'Tạm ổn', level: 2 },
+          { key: 'level_3', label: '★ Vững', level: 3 }
+        ]
+      };
+    }
+
+    return null;
+  }
+
+  function markLinkedExamAsPending(resolved, opts = {}) {
+    const st = getGlobalState();
+    if (!st) return { ok: false };
+    if (!Array.isArray(st.exams)) st.exams = [];
+
+    const M = root?.StudyOSMastery;
+    let targetExam = resolved.examId
+      ? st.exams.find(e => e && e.id === resolved.examId)
+      : null;
+
+    if (!targetExam && resolved.nodeId && M && typeof M.findNode === 'function') {
+      const hit = M.findNode(resolved.nodeId, resolved.subjectId || undefined);
+      if (hit && typeof M.getLinkedExam === 'function') {
+        targetExam = M.getLinkedExam(hit.node);
+      }
+    }
+
+    if (targetExam) {
+      targetExam.pending = true;
+      targetExam.totalScore = null;
+      targetExam.updatedAt = Date.now();
+      if (!opts.skipSave) callSaveState();
+      if (typeof root.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        root.dispatchEvent(new CustomEvent('studyos:exam-saved', {
+          detail: { exam: targetExam, prevPending: false, source: 'goals-feedback' }
+        }));
+      }
+      return { ok: true, exam: targetExam };
+    }
+
+    if (resolved.nodeId && M && typeof M.resolveExamContext === 'function') {
+      const ctx = M.resolveExamContext(resolved.subjectId, resolved.nodeId);
+      if (ctx) {
+        if (ctx.setNode && ctx.setNode.nodeKind === 'exam_set' && !ctx.setNode.examCategoryId && typeof M.ensureExamCategoryForNode === 'function') {
+          M.ensureExamCategoryForNode(ctx.subject.id, ctx.setNode.id, { skipSave: true });
+        }
+        const refreshedCtx = M.resolveExamContext(resolved.subjectId, resolved.nodeId) || ctx;
+        const todayStr = (typeof formatDateISO === 'function')
+          ? formatDateISO(new Date())
+          : new Date().toISOString().slice(0, 10);
+
+        const newExam = {
+          id: safeUid('ex'),
+          subject: refreshedCtx.examSubject,
+          categoryId: refreshedCtx.categoryId,
+          name: refreshedCtx.displayName || resolved.title || 'Đề thi',
+          date: todayStr,
+          duration: refreshedCtx.duration || 50,
+          pending: true,
+          estimatedScore: null,
+          totalScore: null,
+          maxScore: refreshedCtx.maxScore || (refreshedCtx.examSubject === 'hsg' ? 20 : 10),
+          scoring: null,
+          topics: '',
+          reasons: [],
+          mistakes: '',
+          comment: '',
+          masteryRef: {
+            subjectId: refreshedCtx.subject.id,
+            nodeId: refreshedCtx.node.id,
+            setNodeId: refreshedCtx.setNode ? refreshedCtx.setNode.id : ''
+          },
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        };
+        if (refreshedCtx.node.hsgSyncRef) {
+          newExam.hsgSyncRef = { ...refreshedCtx.node.hsgSyncRef };
+        }
+        st.exams.push(newExam);
+        if (!opts.skipSave) callSaveState();
+        if (typeof root.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+          root.dispatchEvent(new CustomEvent('studyos:exam-saved', {
+            detail: { exam: newExam, source: 'goals-feedback' }
+          }));
+        }
+        return { ok: true, exam: newExam };
+      }
+    }
+
+    return { ok: false };
+  }
+
+  function applyQuickFeedbackAction(isoDate, idx, action, opts = {}) {
+    const goals = normalizeGoalsForDate(isoDate);
+    const i = Number(idx);
+    if (!Number.isInteger(i) || i < 0 || i >= goals.length) return { ok: false };
+    const goal = goals[i];
+    if (!goal || !goal.link) return { ok: false };
+
+    const goalKey = `${isoDate}|${goal.id || `idx_${i}`}`;
+    if (action === 'dismiss') {
+      dismissedFeedbackKeys.add(goalKey);
+      return { ok: true, dismissed: true };
+    }
+
+    const resolved = resolveGoalLinkState(goal.link);
+    if (!resolved || !resolved.exists) return { ok: false };
+
+    if (action === 'grade_now') {
+      dismissedFeedbackKeys.add(goalKey);
+      triggerGoalLinkAction(isoDate, i, 'grade');
+      return { ok: true, action: 'grade_now' };
+    }
+
+    if (action === 'mark_pending') {
+      dismissedFeedbackKeys.add(goalKey);
+      const res = markLinkedExamAsPending(resolved, opts);
+      if (res.ok) safeToast(`Đã chuyển "${resolved.title}" sang Chờ chấm.`, { type: 'info' });
+      return res;
+    }
+
+    if (action === 'level_1' || action === 'level_2' || action === 'level_3') {
+      const lvl = Number(action.split('_')[1]);
+      const M = root?.StudyOSMastery;
+      if (!M || !resolved.nodeId) return { ok: false };
+      const found = M.findNode(resolved.nodeId, resolved.subjectId || undefined);
+      if (!found) return { ok: false };
+
+      const hasSubs = Array.isArray(found.node.subtopics) && found.node.subtopics.length > 0;
+      let res;
+      if (hasSubs && typeof M.setSubtreeLevel === 'function') {
+        res = M.setSubtreeLevel(found.subject.id, found.node.id, lvl, {
+          source: 'goals-feedback',
+          skipSave: Boolean(opts.skipSave)
+        });
+      } else if (typeof M.setNodeLevel === 'function') {
+        res = M.setNodeLevel(found.subject.id, found.node.id, lvl, {
+          source: 'goals-feedback',
+          skipSave: Boolean(opts.skipSave)
+        });
+      }
+
+      if (res && res.ok) {
+        if (lvl < 3) dismissedFeedbackKeys.add(goalKey);
+        const lbls = { 1: 'Còn yếu', 2: 'Tạm ổn', 3: 'Vững' };
+        safeToast(`Đã cập nhật "${resolved.title}" → ${lbls[lvl]}.`, {
+          type: lvl === 3 ? 'success' : 'info'
+        });
+        return { ok: true, action, level: lvl };
+      }
+    }
+
+    return { ok: false };
+  }
+
+  // ================= 1-TAP QUICK ACTIONS =================
+  function triggerGoalLinkAction(isoDate, idx, actionType) {
+    const goals = normalizeGoalsForDate(isoDate);
+    const goal = goals[Number(idx)];
+    if (!goal || !goal.link) return false;
+
+    const resolved = resolveGoalLinkState(goal.link);
+    if (!resolved || !resolved.exists) {
+      safeToast('Đối tượng liên kết đã bị xóa hoặc gỡ.', { type: 'warn' });
+      return false;
+    }
+
+    const st = getGlobalState();
+    const exams = Array.isArray(st?.exams) ? st.exams : [];
+
+    if (actionType === 'focus') {
+      if (resolved.nodeId && typeof root?.startFocusForMasteryNode === 'function') {
+        root.startFocusForMasteryNode(resolved.subjectId, resolved.nodeId);
+        return true;
+      }
+      if (resolved.examId && typeof root?.startFocusForStandaloneExam === 'function') {
+        const ex = exams.find(e => e && e.id === resolved.examId);
+        root.startFocusForStandaloneExam({
+          examId: resolved.examId,
+          name: ex?.name || resolved.title,
+          subject: ex?.subject || resolved.subjectId
+        });
+        return true;
+      }
+      if (typeof root?.switchTab === 'function') {
+        root.switchTab('pomodoro');
+        return true;
+      }
+      return false;
+    }
+
+    if (actionType === 'timer') {
+      if (resolved.nodeId && typeof root?.startExamTimerForMasteryNode === 'function') {
+        root.startExamTimerForMasteryNode(resolved.subjectId, resolved.nodeId);
+        return true;
+      }
+      if (resolved.examId && typeof root?.startStandaloneExamTimer === 'function') {
+        const ex = exams.find(e => e && e.id === resolved.examId);
+        root.startStandaloneExamTimer({
+          subject: ex?.subject || resolved.subjectId,
+          name: ex?.name || resolved.title,
+          duration: ex?.duration
+        });
+        return true;
+      }
+      return false;
+    }
+
+    if (actionType === 'grade') {
+      if (resolved.nodeId && typeof root?.openGradeModalForMasteryExamNode === 'function') {
+        root.openGradeModalForMasteryExamNode(resolved.subjectId, resolved.nodeId);
+        return true;
+      }
+      if (resolved.examId && typeof root?.openExamModal === 'function') {
+        const ex = exams.find(e => e && e.id === resolved.examId);
+        if (ex) {
+          root.openExamModal(ex, { autoGrade: Boolean(ex.pending) });
+          return true;
+        }
+      }
+      if (typeof root?.openExamModal === 'function') {
+        root.openExamModal(null, { subject: resolved.subjectId, name: resolved.title });
+        return true;
+      }
+      return false;
+    }
+
+    if (actionType === 'open') {
+      if (resolved.nodeId && typeof root?.jumpToMasteryNode === 'function') {
+        root.jumpToMasteryNode(resolved.subjectId, resolved.nodeId, { expandSelf: true });
+        return true;
+      }
+      if (resolved.examId && typeof root?.openExamDetailModal === 'function') {
+        root.openExamDetailModal(resolved.examId);
+        return true;
+      }
+      if (typeof root?.openMasteryHistoryView === 'function') {
+        root.openMasteryHistoryView();
+        return true;
+      }
+      return false;
+    }
+
+    return false;
+  }
+
+  // ================= HTML RENDER HELPERS (TODAY & CALENDAR) =================
+  function getKindIcon(nodeKind) {
+    if (nodeKind === 'exam') return '📝';
+    if (nodeKind === 'exam_set') return '🗂';
+    return '📚';
+  }
+
+  function renderGoalLinkChipHtml(isoDate, idx, link, opts = {}) {
+    const resolved = resolveGoalLinkState(link);
+    if (!resolved) return '';
+
+    const scope = opts.scope === 'calendar' ? 'calendar' : 'today';
+    const subColor = safeEscapeHtml(resolved.subjectColor || '#9f85f7');
+    const title = safeEscapeHtml(resolved.title || '');
+    const status = safeEscapeHtml(resolved.statusLabel || '');
+    const icon = getKindIcon(resolved.nodeKind);
+
+    if (scope === 'calendar') {
+      const quickAct = resolved.canGrade && !resolved.isCompleted
+        ? 'grade'
+        : (resolved.exists ? 'open' : '');
+      const quickTitle = quickAct === 'grade' ? 'Chấm điểm đề này' : 'Mở đối tượng liên kết';
+      return `
+        <div class="cal-goal-link-mini ${resolved.exists ? '' : 'is-missing'}"
+             style="--gl-accent:${subColor};"
+             title="${safeEscapeHtml(`${resolved.subjectName}: ${resolved.title} (${resolved.statusLabel})`)}">
+          <span class="cal-goal-link-dot"></span>
+          <button type="button" class="cal-goal-link-name"
+                  ${quickAct ? `data-goal-act="${isoDate}|${idx}|${quickAct}"` : `data-goal-link-pick="${isoDate}|${idx}"`}
+                  title="${quickTitle}">
+            <span class="cal-goal-link-text">${icon} ${title}</span>
+          </button>
+          <span class="goal-link-status is-${resolved.badgeTone}">${status}</span>
+          <button type="button" class="goal-act-unlink is-mini" data-goal-unlink="${isoDate}|${idx}" title="Gỡ liên kết">×</button>
+        </div>`;
+    }
+
+    return `
+      <div class="goal-link-row ${resolved.exists ? '' : 'is-missing'}" style="--gl-accent:${subColor};">
+        <div class="goal-link-pill" title="${safeEscapeHtml(`${resolved.subjectName}: ${resolved.title}`)}">
+          <span class="goal-link-dot"></span>
+          <span class="goal-link-sub">${safeEscapeHtml(resolved.subjectName)}</span>
+          <span class="goal-link-sep">·</span>
+          <span class="goal-link-title">${icon} ${title}</span>
+        </div>
+        <span class="goal-link-status is-${resolved.badgeTone}">${status}</span>
+        <div class="goal-link-actions">
+          ${resolved.canFocus ? `<button type="button" class="goal-act-btn is-focus" data-goal-act="${isoDate}|${idx}|focus" title="Bắt đầu Focus vào mục này">▶ Focus</button>` : ''}
+          ${resolved.canExamTimer ? `<button type="button" class="goal-act-btn is-timer" data-goal-act="${isoDate}|${idx}|timer" title="Bấm giờ Thi thật">⏱ Thi</button>` : ''}
+          ${resolved.canGrade ? `<button type="button" class="goal-act-btn is-grade" data-goal-act="${isoDate}|${idx}|grade" title="Chấm / Sửa điểm đề">📝 Chấm</button>` : ''}
+          ${resolved.exists ? `<button type="button" class="goal-act-btn is-open" data-goal-act="${isoDate}|${idx}|open" title="Mở vị trí trong Chuyên đề / Chi tiết đề">↗ Mở</button>` : ''}
+          <button type="button" class="goal-act-unlink" data-goal-unlink="${isoDate}|${idx}" title="Gỡ liên kết" aria-label="Gỡ liên kết">×</button>
+        </div>
+      </div>`;
+  }
+
+  function renderGoalFeedbackHtml(isoDate, idx, opts = {}) {
+    const prompt = getSmartFeedbackPrompt(isoDate, idx);
+    if (!prompt) return '';
+    const isCal = opts.scope === 'calendar';
+    const headline = prompt.kind === 'exam'
+      ? `Xong mục tiêu! Cập nhật "${safeEscapeHtml(prompt.title)}"?`
+      : `Xong mục tiêu! Đánh giá "${safeEscapeHtml(prompt.title)}"?`;
+
+    return `
+      <div class="goal-feedback-bar ${isCal ? 'is-cal' : ''}">
+        <span class="goal-fb-text">${headline}</span>
+        <div class="goal-fb-actions">
+          ${prompt.actions.map(a => `
+            <button type="button" class="goal-fb-btn ${a.key === 'level_3' || a.key === 'grade_now' ? 'is-primary' : ''}"
+                    data-goal-fb="${isoDate}|${idx}|${a.key}">${safeEscapeHtml(a.label)}</button>
+          `).join('')}
+          <button type="button" class="goal-fb-dismiss" data-goal-fb="${isoDate}|${idx}|dismiss">Bỏ qua</button>
+        </div>
+      </div>`;
+  }
+
+  // ================= MODAL #modal-goal-link-picker =================
+  function injectPickerModal() {
+    if (typeof document === 'undefined' || !document.body) return null;
+    let modal = document.getElementById('modal-goal-link-picker');
+    if (modal) return modal;
+
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `
+      <div class="modal-backdrop hidden" id="modal-goal-link-picker">
+        <div class="modal-box modal-lg glp-modal-box">
+          <div class="modal-header">
+            <div>
+              <h2>Gắn Chuyên đề / Đề thi vào Mục tiêu</h2>
+              <div class="glp-subtitle" id="glp-subtitle">Chọn tối đa 1 Chuyên đề, Bộ đề hoặc Đề thi để đồng bộ 2 chiều</div>
+            </div>
+            <button type="button" class="btn-icon" id="btn-close-goal-link-picker" data-close-modal="modal-goal-link-picker" title="Đóng">✕</button>
+          </div>
+          <div class="modal-body glp-modal-body">
+            <div class="glp-search-row">
+              <input type="text" id="glp-search-input" class="glp-search-input"
+                     autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                     placeholder="Tìm chuyên đề, dạng bài, bộ đề hoặc đề thi..." />
+              <button type="button" class="btn-ghost btn-sm hidden" id="glp-clear-search">Xóa</button>
+            </div>
+            <div class="glp-filters-bar">
+              <div class="glp-chip-group" id="glp-subject-filters"></div>
+              <div class="glp-chip-group glp-kind-tabs" id="glp-kind-filters">
+                <button type="button" class="glp-chip active" data-glp-kind="all">Tất cả</button>
+                <button type="button" class="glp-chip" data-glp-kind="topic">📚 Chuyên đề</button>
+                <button type="button" class="glp-chip" data-glp-kind="exam">📝 Đề thi</button>
+                <button type="button" class="glp-chip" data-glp-kind="exam_set">🗂 Bộ đề</button>
+              </div>
+            </div>
+            <div class="glp-list" id="glp-candidates-list"></div>
+            <div class="glp-footer-row">
+              <button type="button" class="btn-danger-ghost btn-sm hidden" id="btn-glp-unlink">✕ Gỡ liên kết hiện tại</button>
+              <button type="button" class="btn-ghost btn-sm" data-close-modal="modal-goal-link-picker">Đóng</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+
+    modal = wrap.firstElementChild;
+    document.body.appendChild(modal);
+
+    if (typeof root.hardenVietnameseTextInputs === 'function') {
+      root.hardenVietnameseTextInputs(modal);
+    }
+
+    const searchInp = document.getElementById('glp-search-input');
+    const clearBtn = document.getElementById('glp-clear-search');
+    const applySearch = () => {
+      pickerState.query = searchInp ? (searchInp.value || '') : '';
+      if (clearBtn) clearBtn.classList.toggle('hidden', !pickerState.query.trim());
+      renderPickerList();
+    };
+    if (searchInp) {
+      if (typeof root.bindImeSafeInput === 'function') {
+        root.bindImeSafeInput(searchInp, applySearch, 120);
+      } else {
+        searchInp.addEventListener('input', (e) => {
+          if (!e.isComposing) applySearch();
+        });
+        searchInp.addEventListener('compositionend', applySearch);
+      }
+    }
+    clearBtn?.addEventListener('click', () => {
+      if (searchInp) searchInp.value = '';
+      pickerState.query = '';
+      clearBtn.classList.add('hidden');
+      renderPickerList();
+      searchInp?.focus();
+    });
+
+    modal.addEventListener('click', (e) => {
+      const subBtn = e.target.closest('[data-glp-sub]');
+      if (subBtn) {
+        pickerState.subjectId = subBtn.dataset.glpSub || 'all';
+        renderPickerFilters();
+        renderPickerList();
+        return;
+      }
+
+      const kindBtn = e.target.closest('[data-glp-kind]');
+      if (kindBtn) {
+        pickerState.kind = kindBtn.dataset.glpKind || 'all';
+        renderPickerFilters();
+        renderPickerList();
+        return;
+      }
+
+      const pickBtn = e.target.closest('[data-glp-pick-idx]');
+      if (pickBtn) {
+        const idx = Number(pickBtn.dataset.glpPickIdx);
+        const candidates = pickerState._lastCandidates || [];
+        const picked = candidates[idx];
+        if (!picked) return;
+        setGoalLink(pickerState.isoDate, pickerState.goalIdx, picked.link);
+        const cb = pickerState.onChanged;
+        closeLinkPicker();
+        refreshAllGoalViews();
+        if (typeof cb === 'function') cb();
+        safeToast(`Đã gắn "${picked.title}" vào mục tiêu!`, { type: 'success' });
+        return;
+      }
+
+      if (e.target.closest('#btn-glp-unlink')) {
+        setGoalLink(pickerState.isoDate, pickerState.goalIdx, null);
+        const cb = pickerState.onChanged;
+        closeLinkPicker();
+        refreshAllGoalViews();
+        if (typeof cb === 'function') cb();
+        safeToast('Đã gỡ liên kết khỏi mục tiêu.', { type: 'info' });
+      }
+    });
+
+    return modal;
+  }
+
+  function renderPickerFilters() {
+    const subWrap = document.getElementById('glp-subject-filters');
+    if (subWrap) {
+      const subs = getAllSubjectTabs();
+      subWrap.innerHTML = [
+        `<button type="button" class="glp-chip ${pickerState.subjectId === 'all' ? 'active' : ''}" data-glp-sub="all">Tất cả môn</button>`,
+        ...subs.map(s => `
+          <button type="button" class="glp-chip ${pickerState.subjectId === s.id ? 'active' : ''}"
+                  data-glp-sub="${safeEscapeHtml(s.id)}"
+                  style="--glp-sub-color:${safeEscapeHtml(s.color)};">
+            <span class="glp-sub-dot"></span>${safeEscapeHtml(s.name)}
+          </button>
+        `)
+      ].join('');
+    }
+    document.querySelectorAll('#glp-kind-filters [data-glp-kind]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.glpKind === pickerState.kind);
+    });
+  }
+
+  function renderPickerList() {
+    const listEl = document.getElementById('glp-candidates-list');
+    if (!listEl) return;
+
+    const goals = normalizeGoalsForDate(pickerState.isoDate);
+    const curGoal = goals[pickerState.goalIdx] || null;
+    const curLink = curGoal?.link || null;
+
+    const candidates = collectLinkCandidates({
+      subjectId: pickerState.subjectId,
+      kind: pickerState.kind,
+      query: pickerState.query
+    });
+    pickerState._lastCandidates = candidates;
+
+    if (!candidates.length) {
+      listEl.innerHTML = `<div class="glp-empty">Không tìm thấy Chuyên đề, Bộ đề hay Đề thi nào khớp bộ lọc.</div>`;
+      return;
+    }
+
+    const kindBadgeLabel = {
+      topic: 'Chuyên đề',
+      exam: 'Đề thi',
+      exam_set: 'Bộ đề'
+    };
+
+    listEl.innerHTML = candidates.map((c, idx) => {
+      const isSelected = Boolean(
+        curLink &&
+        ((c.link.nodeId && curLink.nodeId === c.link.nodeId) ||
+          (!c.link.nodeId && c.link.examId && curLink.examId === c.link.examId))
+      );
+      const trailHtml = c.parentTrail.length
+        ? `<div class="glp-item-trail">${safeEscapeHtml(c.parentTrail.join(' › '))}</div>`
+        : '';
+      const statusHtml = c.resolved
+        ? `<span class="goal-link-status is-${c.resolved.badgeTone}">${safeEscapeHtml(c.resolved.statusLabel)}</span>`
+        : '';
+      return `
+        <button type="button" class="glp-item ${isSelected ? 'is-selected' : ''}" data-glp-pick-idx="${idx}"
+                style="--glp-sub-color:${safeEscapeHtml(c.subjectColor)};">
+          <div class="glp-item-main">
+            <div class="glp-item-top">
+              <span class="glp-sub-tag">${safeEscapeHtml(c.subjectName)}</span>
+              <span class="glp-kind-tag">${getKindIcon(c.nodeKind)} ${kindBadgeLabel[c.nodeKind] || 'Mục'}</span>
+              ${trailHtml}
+            </div>
+            <div class="glp-item-title">${safeEscapeHtml(c.title)}</div>
+          </div>
+          <div class="glp-item-right">
+            ${statusHtml}
+            <span class="glp-pick-badge">${isSelected ? '✓ Đang gắn' : 'Chọn'}</span>
+          </div>
+        </button>`;
+    }).join('');
+  }
+
+  function openLinkPicker(isoDate, idx, opts = {}) {
+    const goals = normalizeGoalsForDate(isoDate);
+    const i = Number(idx);
+    if (!Number.isInteger(i) || i < 0 || i >= goals.length) return;
+
+    const modal = injectPickerModal();
+    if (!modal) return;
+
+    pickerState.isoDate = isoDate;
+    pickerState.goalIdx = i;
+    pickerState.subjectId = 'all';
+    pickerState.kind = 'all';
+    pickerState.query = '';
+    pickerState.onChanged = typeof opts.onChanged === 'function' ? opts.onChanged : null;
+
+    const curGoal = goals[i];
+    const subEl = document.getElementById('glp-subtitle');
+    if (subEl) {
+      const label = (curGoal?.text || '').trim() || `Mục tiêu ${i + 1}`;
+      subEl.textContent = `Gắn cho "${label}" (${isoDate})`;
+    }
+
+    const searchInp = document.getElementById('glp-search-input');
+    const clearBtn = document.getElementById('glp-clear-search');
+    if (searchInp) searchInp.value = '';
+    if (clearBtn) clearBtn.classList.add('hidden');
+
+    const unlinkBtn = document.getElementById('btn-glp-unlink');
+    if (unlinkBtn) unlinkBtn.classList.toggle('hidden', !curGoal?.link);
+
+    renderPickerFilters();
+    renderPickerList();
+
+    modal.classList.remove('hidden');
+    if (root.StudyOSModalStack && typeof root.StudyOSModalStack.bringToFront === 'function') {
+      root.StudyOSModalStack.bringToFront(modal);
+    }
+    setTimeout(() => searchInp?.focus(), 40);
+  }
+
+  function closeLinkPicker() {
+    const modal = document.getElementById('modal-goal-link-picker');
+    if (modal) modal.classList.add('hidden');
+    pickerState._lastCandidates = [];
+  }
+
+  // ================= VIEW SYNC & GLOBAL LISTENERS =================
+  function refreshAllGoalViews() {
+    if (typeof root?.renderCalendar === 'function') {
+      const calActive = document.getElementById('view-calendar')?.classList.contains('active');
+      if (calActive) root.renderCalendar({ preservePeek: true });
+    }
+    if (typeof root?.renderTodayDashboard === 'function') {
+      const todayActive = document.getElementById('view-today')?.classList.contains('active');
+      if (todayActive) root.renderTodayDashboard();
+    }
+  }
+
+  if (root && typeof root.addEventListener === 'function') {
+    root.addEventListener('studyos:exam-saved', (e) => {
+      const ex = e?.detail?.exam;
+      const res = syncGoalsFromProgress({
+        source: 'exam-saved',
+        subjectId: ex?.subject,
+        nodeId: ex?.masteryRef?.nodeId,
+        examId: ex?.id
+      });
+      if (res.count > 0) {
+        safeToast(`✓ Tự động hoàn thành ${res.count} mục tiêu ngày liên kết!`, { type: 'success' });
+      }
+      refreshAllGoalViews();
+    });
+
+    root.addEventListener('studyos:mastery-changed', (e) => {
+      if (e?.detail?.kind === 'seconds') return;
+      const res = syncGoalsFromProgress({
+        source: 'mastery-changed',
+        subjectId: e?.detail?.subjectId,
+        nodeId: e?.detail?.nodeId
+      });
+      if (res.count > 0) {
+        safeToast(`✓ Tự động hoàn thành ${res.count} mục tiêu ngày liên kết!`, { type: 'success' });
+      }
+      refreshAllGoalViews();
+    });
+
+    root.addEventListener('studyos:synced', () => {
+      refreshAllGoalViews();
+    });
+  }
+
+  const api = {
+    DEFAULT_DAILY_GOALS,
+    MAX_DAILY_GOALS,
+    genGoalId,
+    normalizeLink,
+    normalizeGoalItem,
+    normalizeGoalsForDate,
+    addGoalSlot,
+    removeOrClearGoal,
+    restoreGoalSnapshot,
+    setGoalLink,
+    toggleGoalDone,
+    collectLinkCandidates,
+    resolveGoalLinkState,
+    syncGoalsFromProgress,
+    getSmartFeedbackPrompt,
+    applyQuickFeedbackAction,
+    triggerGoalLinkAction,
+    renderGoalLinkChipHtml,
+    renderGoalFeedbackHtml,
+    injectPickerModal,
+    openLinkPicker,
+    closeLinkPicker,
+    refreshAllGoalViews
+  };
+
+  if (root) {
+    root.StudyOSGoalsLink = api;
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
