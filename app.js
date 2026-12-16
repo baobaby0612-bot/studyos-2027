@@ -2635,6 +2635,29 @@ function renderCalendar(options = {}) {
       }
     });
 
+    const J = window.StudyOSJournal;
+    const jCfg = J && typeof J.getSettings === 'function' ? J.getSettings() : null;
+    if (jCfg && jCfg.showOnCalendar !== false) {
+      const remTime = String(jCfg.reminderTime || '22:00');
+      const mTime = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(remTime);
+      const jMin = mTime ? (Number(mTime[1]) * 60 + Number(mTime[2])) : (22 * 60);
+      const rawTop = ((jMin - START_MIN) / 60) * HOUR_HEIGHT;
+      const maxTop = ((END_MIN - START_MIN) / 60) * HOUR_HEIGHT - 28;
+      const jTop = Math.max(2, Math.min(maxTop, rawTop));
+      const jWritten = typeof J.isWritten === 'function' && Boolean(J.isWritten(iso));
+      const jLabel = jWritten ? '📔 Đã viết ✓' : `📔 Nhật ký ${remTime}`;
+      const jTitle = jWritten
+        ? `Đã viết Nhật ký ngày ${formatDateVN(iso)} · Nhấn để xem/sửa`
+        : `Nhắc viết Nhật ký cuối ngày lúc ${remTime} · Nhấn để viết`;
+      eventsHtml += `
+        <div class="cal-event journal-slot ${jWritten ? 'is-written' : ''}"
+             data-journal-date="${iso}"
+             style="top:${jTop}px; height:26px;"
+             title="${escapeHtml(jTitle)}">
+          <span class="journal-slot-label">${escapeHtml(jLabel)}</span>
+        </div>`;
+    }
+
     if (isToday && nowMin >= START_MIN && nowMin <= END_MIN) {
       const nowTop = ((nowMin - START_MIN) / 60) * HOUR_HEIGHT;
       eventsHtml += `<div class="now-line" style="top:${nowTop}px;"></div>`;
@@ -5490,6 +5513,19 @@ function bindEvents() {
       return;
     }
 
+    const journalSlot = e.target.closest('.cal-event.journal-slot');
+    if (journalSlot) {
+      e.stopPropagation();
+      clearCalendarPeek();
+      const iso = journalSlot.dataset.journalDate;
+      if (typeof window.openJournalForDate === 'function') {
+        window.openJournalForDate(iso);
+      } else if (typeof window.switchTab === 'function') {
+        window.switchTab('today');
+      }
+      return;
+    }
+
     const schoolSlot = e.target.closest('[data-school-slot]');
     if (schoolSlot) {
       e.stopPropagation();
@@ -6598,7 +6634,13 @@ function bindEvents() {
 
   // Export / Import JSON Backup
   document.getElementById('btn-export-json').addEventListener('click', () => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const exportPayload = {
+      ...state,
+      ...(window.StudyOSJournal && typeof window.StudyOSJournal.exportData === 'function'
+        ? { journal: window.StudyOSJournal.exportData() }
+        : {})
+    };
+    const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -6629,32 +6671,42 @@ function bindEvents() {
           danger: true
         });
         if (ok) {
+          const { journal: importedJournal, ...importedState } = imported;
           const def = defaultState();
-          const cats = (Array.isArray(imported.examCategories) && imported.examCategories.length)
-            ? imported.examCategories
+          const cats = (Array.isArray(importedState.examCategories) && importedState.examCategories.length)
+            ? importedState.examCategories
             : getDefaultExamCategories();
           state = {
             ...def,
-            ...imported,
+            ...importedState,
             settings: {
               ...def.settings,
-              ...(imported.settings || {}),
+              ...(importedState.settings || {}),
               reminders: {
                 ...def.settings.reminders,
-                ...(imported.settings?.reminders || {})
+                ...(importedState.settings?.reminders || {})
               },
-              tenschoolConfig: normalizeTenschoolSettings(imported.settings?.tenschoolConfig),
+              tenschoolConfig: normalizeTenschoolSettings(importedState.settings?.tenschoolConfig),
               migrated12A2: true
             },
-            schoolSchedule: imported.schoolSchedule || getDefault12A2Schedule(),
-            schoolDayTasks: imported.schoolDayTasks || {},
+            schoolSchedule: importedState.schoolSchedule || getDefault12A2Schedule(),
+            schoolDayTasks: importedState.schoolDayTasks || {},
             examCategories: cats,
-            errorReasons: normalizeErrorReasonsList(imported.errorReasons),
-            resources: Array.isArray(imported.resources) ? imported.resources : state.resources
+            errorReasons: normalizeErrorReasonsList(importedState.errorReasons),
+            resources: Array.isArray(importedState.resources) ? importedState.resources : state.resources
           };
+          delete state.journal;
           state.exams.forEach(ex => {
             if (!ex.categoryId) ex.categoryId = getDefaultCategoryIdForSubject(ex.subject, cats);
           });
+          if (
+            importedJournal &&
+            typeof importedJournal === 'object' &&
+            window.StudyOSJournal &&
+            typeof window.StudyOSJournal.importData === 'function'
+          ) {
+            window.StudyOSJournal.importData(importedJournal, { bumpTimestamps: true });
+          }
           saveState();
           refreshCategorySelects();
           renderCountdowns();
@@ -6672,6 +6724,12 @@ function bindEvents() {
       e.target.value = '';
     };
     reader.readAsText(file);
+  });
+
+  window.addEventListener('studyos:journal-changed', () => {
+    if (document.getElementById('view-calendar')?.classList.contains('active')) {
+      renderCalendar({ preservePeek: true });
+    }
   });
 
   document.getElementById('btn-load-demo').addEventListener('click', loadDemoData);

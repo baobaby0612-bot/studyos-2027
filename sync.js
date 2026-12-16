@@ -90,6 +90,7 @@ function injectSyncPanel() {
     if (!currentUser) return;
     pushAllToCloud(true);
     pushFinanceToCloud();
+    pushJournalToCloud();
   });
 }
 
@@ -431,6 +432,12 @@ async function startCloudSync() {
       console.error('Finance sync start error:', err);
     }
 
+    try {
+      await startJournalSync();
+    } catch (err) {
+      console.error('Journal sync start error:', err);
+    }
+
     setSyncStatus('● Đã đồng bộ', 'ok');
   } catch (err) {
     console.error('Start sync error:', err);
@@ -748,6 +755,149 @@ async function startFinanceSync() {
 window.addEventListener('studyos:finance-changed', (e) => {
   if (e?.detail?.kind === 'remote') return;
   scheduleFinancePush();
+});
+
+// ================= ĐỒNG BỘ NHẬT KÝ CUỐI NGÀY (journal_*) =================
+const JRN_CHUNK_BYTES = 700 * 1024;
+let jrnPushTimer = null;
+let jrnApplying = false;
+const jrnLastStamp = { journal_settings: 0, journal: 0 };
+
+function jrnBytes(v) { return new Blob([JSON.stringify(v)]).size; }
+
+function jrnChunkItems(items) {
+  const chunks = [];
+  let cur = [];
+  let size = 200;
+  items.forEach(it => {
+    const b = jrnBytes(it) + 2;
+    if (cur.length && size + b > JRN_CHUNK_BYTES) {
+      chunks.push(cur);
+      cur = [];
+      size = 200;
+    }
+    cur.push(it);
+    size += b;
+  });
+  chunks.push(cur);
+  return chunks;
+}
+
+async function jrnPushList(items) {
+  const stamp = Date.now();
+  const chunks = jrnChunkItems(items.map(sanitizeBridgePayload));
+  const ops = chunks.map((arr, idx) => setDoc(
+    getUserDocRef(idx === 0 ? 'journal' : `journal_c${idx}`),
+    { items: arr, chunkCount: chunks.length, updatedAt: stamp, clientId: CLIENT_ID }
+  ));
+  jrnLastStamp.journal = stamp;
+  await Promise.all(ops);
+}
+
+async function pushJournalToCloud() {
+  const jrn = window.StudyOSJournal;
+  if (!currentUser || !db || !jrn || typeof jrn.getSyncSnapshot !== 'function') return;
+  const snap = jrn.getSyncSnapshot();
+  const stamp = Date.now();
+  jrnLastStamp.journal_settings = stamp;
+  try {
+    await Promise.all([
+      setDoc(getUserDocRef('journal_settings'), sanitizeBridgePayload({
+        settings: snap.settings,
+        settingsUpdatedAt: snap.settingsUpdatedAt,
+        tombstones: snap.tombstones,
+        updatedAt: stamp,
+        clientId: CLIENT_ID
+      })),
+      jrnPushList(snap.items || [])
+    ]);
+  } catch (err) {
+    console.error('Journal push error:', err);
+  }
+}
+
+function scheduleJournalPush() {
+  if (!currentUser || !db || jrnApplying) return;
+  clearTimeout(jrnPushTimer);
+  jrnPushTimer = setTimeout(pushJournalToCloud, 900);
+}
+
+async function jrnReadList(mainData) {
+  let items = Array.isArray(mainData?.items) ? mainData.items.slice() : [];
+  const count = Math.min(Number(mainData?.chunkCount) || 1, 200);
+  if (count > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: count - 1 }, (_, i) => getDoc(getUserDocRef(`journal_c${i + 1}`)))
+    );
+    rest.forEach(sn => {
+      if (sn.exists() && Array.isArray(sn.data().items)) items = items.concat(sn.data().items);
+    });
+  }
+  return items;
+}
+
+async function applyRemoteJournal(parts) {
+  const jrn = window.StudyOSJournal;
+  if (!jrn || typeof jrn.mergeRemote !== 'function') return false;
+  jrnApplying = true;
+  try {
+    return jrn.mergeRemote(parts);
+  } finally {
+    jrnApplying = false;
+  }
+}
+
+async function startJournalSync() {
+  const jrn = window.StudyOSJournal;
+  if (!jrn || typeof jrn.mergeRemote !== 'function') return;
+  const [setSnap, listSnap] = await Promise.all([
+    getDoc(getUserDocRef('journal_settings')),
+    getDoc(getUserDocRef('journal'))
+  ]);
+  const parts = {};
+  if (setSnap.exists()) {
+    const d = setSnap.data();
+    jrnLastStamp.journal_settings = Number(d.updatedAt) || 0;
+    parts.settings = d.settings;
+    parts.settingsUpdatedAt = d.settingsUpdatedAt;
+    parts.tombstones = d.tombstones;
+  }
+  if (listSnap.exists()) {
+    jrnLastStamp.journal = Number(listSnap.data().updatedAt) || 0;
+    parts.items = await jrnReadList(listSnap.data());
+  }
+  await applyRemoteJournal(parts);
+
+  const snap = jrn.getSyncSnapshot();
+  if (snap.items.length || snap.settingsUpdatedAt || Object.keys(snap.tombstones).length) {
+    pushJournalToCloud();
+  }
+
+  const listen = (name) => onSnapshot(getUserDocRef(name), async (sn) => {
+    if (!sn.exists()) return;
+    const d = sn.data();
+    if (!d || d.clientId === CLIENT_ID) return;
+    const stamp = Number(d.updatedAt) || 0;
+    if (stamp > 0 && stamp <= jrnLastStamp[name]) return;
+    jrnLastStamp[name] = stamp || Date.now();
+    try {
+      if (name === 'journal_settings') {
+        await applyRemoteJournal({ settings: d.settings, settingsUpdatedAt: d.settingsUpdatedAt, tombstones: d.tombstones });
+      } else {
+        const items = await jrnReadList(d);
+        await applyRemoteJournal({ items });
+      }
+      setSyncStatus('● Đã đồng bộ', 'ok');
+    } catch (err) {
+      console.error('Journal listen error:', err);
+    }
+  });
+  unsubscribers.push(listen('journal_settings'), listen('journal'));
+}
+
+window.addEventListener('studyos:journal-changed', (e) => {
+  if (e?.detail?.kind === 'remote') return;
+  scheduleJournalPush();
 });
 
 // ================= GIAO DIỆN MOBILE: CHỈ DÙNG NÚT ☰ GÓC TRÊN TRÁI =================

@@ -518,6 +518,43 @@
       });
     }
 
+    // 4. Nhắc viết Nhật ký cuối ngày (StudyOSJournal)
+    const J = (typeof StudyOSJournal !== 'undefined' && StudyOSJournal)
+      ? StudyOSJournal
+      : (root && root.StudyOSJournal ? root.StudyOSJournal : null);
+    const jCfg = J && typeof J.getSettings === 'function' ? J.getSettings() : null;
+    if (jCfg && jCfg.reminderEnabled) {
+      const remTime = String(jCfg.reminderTime || '22:00');
+      const tm = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(remTime);
+      const startMin = tm ? (Number(tm[1]) * 60 + Number(tm[2])) : (22 * 60);
+      const endMin = Math.min(1440, startMin + 30);
+      const written = typeof J.isWritten === 'function' ? Boolean(J.isWritten(isoDate)) : false;
+      const skipBecauseWritten = Boolean(jCfg.skipIfWritten && written);
+      const enabled = Boolean(cfg.enabled && !skipBecauseWritten);
+
+      if (enabled || includeDisabled) {
+        const eventStartMs = new Date(y, m, d, Math.floor(startMin / 60), startMin % 60, 0, 0).getTime();
+        events.push({
+          kind: 'journal',
+          id: 'daily_journal',
+          title: 'Viết Nhật ký cuối ngày',
+          subject: 'other',
+          isoDate,
+          dayOfWeek: dow,
+          startMin,
+          endMin,
+          leadMinutes: 0,
+          enabled,
+          isWritten: written,
+          skipIfWritten: Boolean(jCfg.skipIfWritten),
+          reminderTime: remTime,
+          eventStartMs,
+          triggerMs: eventStartMs,
+          firedKey: `journal:${isoDate}:${remTime}`
+        });
+      }
+    }
+
     events.sort((a, b) => a.triggerMs - b.triggerMs || a.eventStartMs - b.eventStartMs);
     return events;
   }
@@ -617,8 +654,14 @@
     if (isTest) {
       return `Thông báo hoạt động tốt! Cấu hình mặc định hiện tại: báo trước ${ev.leadMinutes} phút.`;
     }
+    const timeStr = ev.reminderTime || localMinToTimeStr(ev.startMin);
     const timeRange = `${localMinToTimeStr(ev.startMin)}–${localMinToTimeStr(ev.endMin)}`;
     const diffMin = Math.ceil((ev.eventStartMs - nowMs) / 60000);
+    if (ev.kind === 'journal') {
+      if (diffMin > 1) return `Còn ${diffMin} phút nữa · Mốc ${timeStr}`;
+      if (diffMin === 1) return `Còn 1 phút nữa · Mốc ${timeStr}`;
+      return `Đã đến giờ tổng kết ngày & viết Nhật ký! · ${timeStr}`;
+    }
     if (diffMin > 1) return `Còn ${diffMin} phút nữa · ${timeRange}`;
     if (diffMin === 1) return `Còn 1 phút nữa · ${timeRange}`;
     return `Đến giờ học ngay bây giờ! · ${timeRange}`;
@@ -670,9 +713,22 @@
 
   function handleNotificationNavigation(payload) {
     if (!payload) return;
+    if (payload.kind === 'journal') {
+      const openFn = (typeof window !== 'undefined' && typeof window.openJournalForDate === 'function')
+        ? window.openJournalForDate
+        : (root && typeof root.openJournalForDate === 'function' ? root.openJournalForDate : null);
+      if (openFn) {
+        openFn(payload.isoDate);
+      } else if (typeof window !== 'undefined' && typeof window.switchTab === 'function') {
+        window.switchTab('today');
+      } else if (typeof switchTab === 'function') {
+        switchTab('today');
+      }
+      return;
+    }
     if (payload.isoDate && typeof jumpCalendarToDate === 'function') {
       jumpCalendarToDate(payload.isoDate);
-    } else if (typeof window.switchTab === 'function') {
+    } else if (typeof window !== 'undefined' && typeof window.switchTab === 'function') {
       window.switchTab('calendar');
     }
 
@@ -701,7 +757,7 @@
       window.startFocusForCalendarTask(ev.id);
       return;
     }
-    if (typeof window.switchTab === 'function') {
+    if (typeof window !== 'undefined' && typeof window.switchTab === 'function') {
       window.switchTab('pomodoro');
     } else if (typeof switchTab === 'function') {
       switchTab('pomodoro');
@@ -725,11 +781,12 @@
 
   function snoozeEvent(ev, delayMs = SNOOZE_MS) {
     if (!ev) return;
+    const mins = Math.max(1, Math.round(delayMs / 60000));
     snoozedQueue.push({
-      event: { ...ev, isSnoozed: true },
+      event: { ...ev, isSnoozed: true, snoozeMinutes: mins },
       snoozeUntil: Date.now() + delayMs
     });
-    safeToast('⏰ Đã hẹn báo lại sau 5 phút.');
+    safeToast(`⏰ Đã hẹn báo lại sau ${mins} phút.`);
   }
 
   function renderFloatingBanner(ev, bodyText, isTest = false) {
@@ -742,9 +799,24 @@
 
     const subjects = getSubjectsMap();
     const subInfo = subjects[ev.subject] || null;
+    const isJournal = !isTest && ev.kind === 'journal';
     const kindLabel = isTest
       ? '🔔 Test thông báo'
-      : (ev.kind === 'school' ? '🏫 Tiết trường 12A2' : (ev.kind === 'fixed' ? '📌 TKB cố định' : '📚 Nhắc lịch học'));
+      : (isJournal
+        ? '📔 Nhắc viết Nhật ký ngày'
+        : (ev.kind === 'school' ? '🏫 Tiết trường 12A2' : (ev.kind === 'fixed' ? '📌 TKB cố định' : '📚 Nhắc lịch học')));
+    const snoozeMin = Math.max(1, Number(ev.snoozeMinutes) || 5);
+
+    const actionsHtml = isJournal
+      ? `
+        <button type="button" class="rem-banner-btn primary" data-rem-journal-write>📔 Viết ngay</button>
+        <button type="button" class="rem-banner-btn" data-rem-snooze-15>⏰ +15p</button>
+      `
+      : `
+        <button type="button" class="rem-banner-btn primary" data-rem-focus>▶ Focus</button>
+        <button type="button" class="rem-banner-btn" data-rem-snooze>⏰ +5p</button>
+        <button type="button" class="rem-banner-btn" data-rem-view>📅 Xem</button>
+      `;
 
     const banner = document.createElement('div');
     banner.className = `rem-banner kind-${ev.kind || 'task'}${isTest ? ' is-test' : ''}`;
@@ -754,18 +826,14 @@
           <div class="rem-banner-kicker">
             <span>${safeEscapeHtml(kindLabel)}</span>
             ${subInfo && ev.subject !== 'other' ? `<span class="subject-badge ${safeEscapeHtml(ev.subject)}">${safeEscapeHtml(subInfo.short || subInfo.name)}</span>` : ''}
-            ${ev.isSnoozed ? `<span>· Báo lại 5p</span>` : ''}
+            ${ev.isSnoozed ? `<span>· Báo lại ${snoozeMin}p</span>` : ''}
           </div>
           <div class="rem-banner-title">${safeEscapeHtml(ev.title)}</div>
           <div class="rem-banner-meta">${safeEscapeHtml(bodyText)}</div>
         </div>
         <button type="button" class="rem-banner-close" data-rem-close title="Đóng thông báo">✕</button>
       </div>
-      <div class="rem-banner-actions">
-        <button type="button" class="rem-banner-btn primary" data-rem-focus>▶ Focus</button>
-        <button type="button" class="rem-banner-btn" data-rem-snooze>⏰ +5p</button>
-        <button type="button" class="rem-banner-btn" data-rem-view>📅 Xem</button>
-      </div>
+      <div class="rem-banner-actions">${actionsHtml}</div>
     `;
 
     let autoTimer = null;
@@ -775,6 +843,18 @@
     };
 
     banner.querySelector('[data-rem-close]')?.addEventListener('click', dismiss);
+    banner.querySelector('[data-rem-journal-write]')?.addEventListener('click', () => {
+      dismiss();
+      handleNotificationNavigation({
+        kind: 'journal',
+        id: ev.id,
+        isoDate: ev.isoDate
+      });
+    });
+    banner.querySelector('[data-rem-snooze-15]')?.addEventListener('click', () => {
+      dismiss();
+      snoozeEvent(ev, 15 * 60000);
+    });
     banner.querySelector('[data-rem-focus]')?.addEventListener('click', () => {
       dismiss();
       handleStartFocusFromReminder(ev, isTest);
@@ -786,7 +866,7 @@
     banner.querySelector('[data-rem-view]')?.addEventListener('click', () => {
       dismiss();
       if (isTest) {
-        if (typeof window.switchTab === 'function') window.switchTab('calendar');
+        if (typeof window !== 'undefined' && typeof window.switchTab === 'function') window.switchTab('calendar');
         else if (typeof switchTab === 'function') switchTab('calendar');
         return;
       }
@@ -809,7 +889,9 @@
     const nowMs = Date.now();
     const titlePrefix = isTest
       ? '🔔 Test nhắc lịch — StudyOS 2027'
-      : (ev.kind === 'school' ? `🏫 ${ev.title}` : (ev.kind === 'fixed' ? `📌 ${ev.title}` : `📚 ${ev.title}`));
+      : (ev.kind === 'journal'
+        ? `📔 ${ev.title}`
+        : (ev.kind === 'school' ? `🏫 ${ev.title}` : (ev.kind === 'fixed' ? `📌 ${ev.title}` : `📚 ${ev.title}`)));
     const bodyText = formatEventTimePhrase(ev, nowMs, isTest);
 
     const tag = isTest ? 'studyos-rem-test' : `studyos-rem-${ev.firedKey}`;
@@ -1000,7 +1082,14 @@
       const trigDate = new Date(ev.triggerMs);
       const trigStr = `${String(trigDate.getHours()).padStart(2, '0')}:${String(trigDate.getMinutes()).padStart(2, '0')}`;
       const timeRange = `${localMinToTimeStr(ev.startMin)}–${localMinToTimeStr(ev.endMin)}`;
-      const srcLabel = ev.kind === 'school' ? 'Trường' : (ev.kind === 'fixed' ? 'TKB' : 'Task');
+      const srcLabel = ev.kind === 'journal'
+        ? 'Nhật ký'
+        : (ev.kind === 'school' ? 'Trường' : (ev.kind === 'fixed' ? 'TKB' : 'Task'));
+      const subDetailHtml = ev.kind === 'journal'
+        ? `<span>Mốc ${safeEscapeHtml(ev.reminderTime || localMinToTimeStr(ev.startMin))}</span>
+           <span>· ${ev.skipIfWritten ? 'Tự bỏ qua nếu đã viết' : 'Nhắc đúng giờ'}</span>`
+        : `<span>Giờ học: ${timeRange}</span>
+           <span>· Báo trước ${ev.leadMinutes}p</span>`;
 
       let stateCls = 'upcoming';
       let stateText = 'Sắp nhắc';
@@ -1021,8 +1110,7 @@
             <div class="rem-preview-title" title="${safeEscapeHtml(ev.title)}">${safeEscapeHtml(ev.title)}</div>
             <div class="rem-preview-sub">
               <span class="rem-src-tag ${safeEscapeHtml(ev.kind)}">${srcLabel}</span>
-              <span>Giờ học: ${timeRange}</span>
-              <span>· Báo trước ${ev.leadMinutes}p</span>
+              ${subDetailHtml}
             </div>
           </div>
           <div class="rem-preview-right">
@@ -1032,6 +1120,12 @@
         </div>
       `;
     }).join('');
+  }
+
+  function getJournalStoreApi() {
+    if (typeof StudyOSJournal !== 'undefined' && StudyOSJournal) return StudyOSJournal;
+    if (root && root.StudyOSJournal) return root.StudyOSJournal;
+    return null;
   }
 
   function renderReminderSettingsModalContent() {
@@ -1078,6 +1172,23 @@
     if (volEl) volEl.value = String(cfg.soundVolume);
     if (volTextEl) volTextEl.textContent = `${cfg.soundVolume}%`;
     if (customInp) customInp.value = String(cfg.defaultLeadMinutes);
+
+    const J = getJournalStoreApi();
+    const jCard = document.getElementById('rem-journal-settings-card');
+    if (J && typeof J.getSettings === 'function') {
+      if (jCard) jCard.classList.remove('hidden');
+      const jCfg = J.getSettings();
+      const jEnEl = document.getElementById('rem-cfg-journal-enabled');
+      const jTimeEl = document.getElementById('rem-cfg-journal-time');
+      const jSkipEl = document.getElementById('rem-cfg-journal-skip');
+      const jCalEl = document.getElementById('rem-cfg-journal-cal');
+      if (jEnEl) jEnEl.checked = Boolean(jCfg.reminderEnabled);
+      if (jTimeEl) jTimeEl.value = jCfg.reminderTime || '22:00';
+      if (jSkipEl) jSkipEl.checked = Boolean(jCfg.skipIfWritten);
+      if (jCalEl) jCalEl.checked = jCfg.showOnCalendar !== false;
+    } else if (jCard) {
+      jCard.classList.add('hidden');
+    }
 
     modal.querySelectorAll('[data-rem-lead-preset]').forEach((btn) => {
       const mins = Number(btn.dataset.remLeadPreset);
@@ -1201,6 +1312,37 @@
             </label>
           </div>
 
+          <div class="rem-section-card" id="rem-journal-settings-card">
+            <div class="rem-section-title">
+              <span>📔 Nhắc viết Nhật ký cuối ngày</span>
+            </div>
+            <label class="rem-toggle-row">
+              <span>
+                Bật nhắc viết Nhật ký hằng ngày
+                <small>Nhắc tổng kết ngày học, cảm xúc và chuyển mục tiêu còn lại.</small>
+              </span>
+              <input type="checkbox" id="rem-cfg-journal-enabled" />
+            </label>
+            <label class="rem-time-row" for="rem-cfg-journal-time">
+              <span>Giờ nhắc cuối ngày</span>
+              <input type="time" id="rem-cfg-journal-time" value="22:00" />
+            </label>
+            <label class="rem-toggle-row">
+              <span>
+                Tự bỏ qua nếu hôm nay đã viết nhật ký
+                <small>Không làm phiền khi bạn đã ghi nhật ký trong ngày.</small>
+              </span>
+              <input type="checkbox" id="rem-cfg-journal-skip" />
+            </label>
+            <label class="rem-toggle-row">
+              <span>
+                Hiện mốc nhắc trên Lịch tuần
+                <small>Hiển thị thẻ 📔 Nhật ký gọn trên cột từng ngày.</small>
+              </span>
+              <input type="checkbox" id="rem-cfg-journal-cal" />
+            </label>
+          </div>
+
           <div class="rem-section-card">
             <div class="rem-section-title">
               <span>Âm thanh & Kiểm tra nhanh</span>
@@ -1273,6 +1415,39 @@
       saveReminderSettingsChange(true);
     });
 
+    const applyJournalPatch = (patch, triggerCalendar = true) => {
+      const J = getJournalStoreApi();
+      if (!J || typeof J.updateSettings !== 'function') return;
+      J.updateSettings(patch);
+      renderTodayPreviewList();
+      if (triggerCalendar) {
+        if (typeof renderCalendar === 'function') renderCalendar({ preservePeek: true });
+        else if (root && typeof root.renderCalendar === 'function') root.renderCalendar({ preservePeek: true });
+      }
+      checkAndFireReminders();
+    };
+
+    document.getElementById('rem-cfg-journal-enabled')?.addEventListener('change', (e) => {
+      applyJournalPatch({ reminderEnabled: e.target.checked }, false);
+    });
+
+    document.getElementById('rem-cfg-journal-time')?.addEventListener('change', (e) => {
+      const val = String(e.target.value || '').trim();
+      if (/^([01]\d|2[0-3]):([0-5]\d)$/.test(val)) {
+        applyJournalPatch({ reminderTime: val }, true);
+      } else {
+        renderReminderSettingsModalContent();
+      }
+    });
+
+    document.getElementById('rem-cfg-journal-skip')?.addEventListener('change', (e) => {
+      applyJournalPatch({ skipIfWritten: e.target.checked }, false);
+    });
+
+    document.getElementById('rem-cfg-journal-cal')?.addEventListener('change', (e) => {
+      applyJournalPatch({ showOnCalendar: e.target.checked }, true);
+    });
+
     document.getElementById('rem-cfg-sound-enabled')?.addEventListener('change', (e) => {
       const cfg = ensureReminderSettings();
       cfg.soundEnabled = e.target.checked;
@@ -1317,7 +1492,13 @@
   function openReminderSettingsModal() {
     injectSettingsModal();
     renderReminderSettingsModalContent();
-    document.getElementById('modal-reminder-settings')?.classList.remove('hidden');
+    const modal = document.getElementById('modal-reminder-settings');
+    if (modal) {
+      modal.classList.remove('hidden');
+      if (root?.StudyOSModalStack && typeof root.StudyOSModalStack.bringToFront === 'function') {
+        root.StudyOSModalStack.bringToFront(modal);
+      }
+    }
   }
 
   function registerServiceWorker() {
@@ -1379,6 +1560,11 @@
         renderTodayPreviewList();
         checkAndFireReminders();
       });
+
+      root.addEventListener('studyos:journal-changed', () => {
+        renderTodayPreviewList();
+        checkAndFireReminders();
+      });
     }
   }
 
@@ -1411,6 +1597,8 @@
     isEventFired,
     checkAndFireReminders,
     deliverReminderNotification,
+    renderFloatingBanner,
+    handleNotificationNavigation,
     playReminderChime,
     snoozeEvent,
     testNotificationNow,

@@ -28,7 +28,13 @@ self.addEventListener('notificationclick', (event) => {
     }
     if (self.clients.openWindow) {
       try {
-        const opened = await self.clients.openWindow('./index.html');
+        let targetUrl = './index.html';
+        if (data && data.kind === 'journal') {
+          const qp = new URLSearchParams({ tab: 'journal' });
+          if (data.isoDate) qp.set('date', String(data.isoDate));
+          targetUrl = `./index.html?${qp.toString()}`;
+        }
+        const opened = await self.clients.openWindow(targetUrl);
         if (opened) {
           opened.postMessage({ type: 'studyos:reminder-click', payload: data });
         }

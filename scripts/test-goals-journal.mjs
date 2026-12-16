@@ -406,3 +406,344 @@ const GL = require('../goals-link.js');
 }
 
 console.log('✓ All Phase 1 Smart Daily Goals & Mastery Link unit tests passed!');
+
+// ================= PHASE 2 TESTS: StudyOSJournal & Reminders =================
+const memLocal = {};
+globalThis.localStorage = {
+  getItem: (k) => (k in memLocal ? memLocal[k] : null),
+  setItem: (k, v) => { memLocal[k] = String(v); },
+  removeItem: (k) => { delete memLocal[k]; }
+};
+
+const J = require('../journal-store.js');
+const R = require('../reminders.js');
+
+// 9. Journal defaults, storage isolation & settings validation
+{
+  J.reset({ hard: true });
+  assert.equal(J.JOURNAL_KEY, 'studyos_journal_v1');
+  const def = J.getSettings();
+  assert.deepEqual(def, {
+    reminderEnabled: true,
+    reminderTime: '22:00',
+    showOnCalendar: true,
+    skipIfWritten: true
+  });
+
+  // Invalid time falls back to existing valid / default
+  const s1 = J.updateSettings({ reminderTime: '99:99', showOnCalendar: false });
+  assert.equal(s1.reminderTime, '22:00');
+  assert.equal(s1.showOnCalendar, false);
+
+  const s2 = J.updateSettings({ reminderTime: '21:45', showOnCalendar: true });
+  assert.equal(s2.reminderTime, '21:45');
+  assert.ok('studyos_journal_v1' in memLocal);
+  assert.equal('studyos_2027_v1' in memLocal, false);
+}
+
+// 10. computeDaySummary aggregates goals, pomodoro sessionLogs, exams & tasks
+{
+  J.reset({ hard: true });
+  globalThis.state = createTestState();
+  state.goals['2026-12-16'] = [
+    { id: 'g1', text: 'Làm đề 1', done: true, link: null },
+    { id: 'g2', text: 'Ôn cực trị', done: false, link: { type: 'mastery_node', subjectId: 'hsg', nodeId: 'lf_cuctri', nodeKind: 'topic', titleSnapshot: 'Cực trị' } },
+    { id: 'g3', text: '', done: false, link: null }
+  ];
+  state.pomodoro = {
+    sessionLogs: [
+      { id: 's1', isoDate: '2026-12-16', durationSec: 3600, distractions: 1 },
+      { id: 's2', isoDate: '2026-12-16', durationSec: 2100, distractions: 2 },
+      { id: 's3', isoDate: '2026-12-15', durationSec: 1800, distractions: 0 }
+    ]
+  };
+  state.exams[0].date = '2026-12-16';
+  state.exams[1].date = '2026-12-16';
+  state.tasks = [
+    { id: 't1', date: '2026-12-16', startMin: 1140, endMin: 1230, title: 'Học Toán', status: 'done' },
+    { id: 't2', date: '2026-12-16', startMin: 1260, endMin: 1320, title: 'Ôn Lý', status: 'todo' },
+    { id: 't3', date: '2026-12-16', startMin: 1320, endMin: 1350, title: 'Việc hủy', status: 'canceled' }
+  ];
+
+  const sum = J.computeDaySummary('2026-12-16');
+  assert.equal(sum.goalsDone, 1);
+  assert.equal(sum.goalsTotal, 2);
+  assert.equal(sum.unfinishedGoalsCount, 1);
+  assert.equal(sum.focusMinutes, 95);
+  assert.equal(sum.focusSessions, 2);
+  assert.equal(sum.distractions, 3);
+  assert.equal(sum.examsCount, 2);
+  assert.ok(sum.examsLabel.includes('17.5/20'));
+  assert.ok(sum.examsLabel.includes('Chờ chấm'));
+  assert.equal(sum.tasksDone, 1);
+  assert.equal(sum.tasksTotal, 2);
+}
+
+// 11. Entry CRUD, isWritten, listEntries (Vietnamese search + mood filter)
+{
+  J.reset({ hard: true });
+  assert.equal(J.isWritten('2026-12-16'), false);
+
+  const emptySave = J.saveEntry('2026-12-16', { mood: 0, goodThings: '   ' });
+  assert.equal(emptySave.ok, true);
+  assert.equal(J.isWritten('2026-12-16'), false);
+
+  J.saveEntry('2026-12-16', {
+    mood: 4,
+    goodThings: 'Giải trọn vẹn bài bất đẳng thức',
+    improvements: 'Cẩn thận dấu khi đạo hàm',
+    freeNote: 'Ngày mai luyện Đề số 03'
+  });
+  assert.equal(J.isWritten('2026-12-16'), true);
+
+  J.saveEntry('2026-12-15', { mood: 5, goodThings: 'Hoàn thành full TKB' });
+  J.saveEntry('2026-12-14', { mood: 2, freeNote: 'Hơi mệt vì thiếu ngủ' });
+
+  const all = J.listEntries();
+  assert.equal(all.length, 3);
+  assert.equal(all[0].isoDate, '2026-12-16');
+  assert.equal(all[2].isoDate, '2026-12-14');
+
+  const mood4 = J.listEntries({ mood: 4 });
+  assert.equal(mood4.length, 1);
+  assert.equal(mood4[0].isoDate, '2026-12-16');
+
+  // Accent-insensitive and accent-sensitive Vietnamese search
+  assert.equal(J.listEntries({ query: 'bat dang thuc' }).length, 1);
+  assert.equal(J.listEntries({ query: 'đạo hàm' }).length, 1);
+  assert.equal(J.listEntries({ query: 'daoham' }).length, 0);
+}
+
+// 12. carryOverUnfinishedGoals: deduplication, empty-slot filling, max 8, undo snapshot
+{
+  globalThis.state = createTestState();
+  const fromISO = '2026-12-16';
+  const toISO = '2026-12-17';
+
+  state.goals[fromISO] = [
+    { id: 'f1', text: 'Đã xong không chuyển', done: true, link: null },
+    { id: 'f2', text: 'Ôn cực trị', done: false, link: { type: 'mastery_node', subjectId: 'hsg', nodeId: 'lf_cuctri', nodeKind: 'topic', titleSnapshot: 'Cực trị' } },
+    { id: 'f3', text: 'Làm đề Lý số 1', done: false, link: null },
+    { id: 'f4', text: 'Trùng text đã có', done: false, link: null }
+  ];
+  state.goals[toISO] = [
+    { id: 't1', text: '  trùng TEXT đã có ', done: false, link: null },
+    { id: 't2', text: '', done: false, link: null },
+    { id: 't3', text: 'Mục tiêu giữ nguyên', done: false, link: null }
+  ];
+
+  const res = J.carryOverUnfinishedGoals(fromISO, toISO);
+  assert.equal(res.ok, true);
+  assert.equal(res.movedCount, 2);
+  assert.equal(res.skippedDuplicateCount, 1);
+  assert.equal(res.prevTargetGoals.length, 3);
+  assert.equal(state.goals[toISO].length, 4);
+  assert.equal(state.goals[toISO][1].link.nodeId, 'lf_cuctri');
+  assert.equal(state.goals[toISO][3].text, 'Làm đề Lý số 1');
+
+  // Re-running carry-over does not duplicate f2 (by nodeId) or f3 (by text)
+  const dupRes = J.carryOverUnfinishedGoals(fromISO, toISO);
+  assert.equal(dupRes.movedCount, 0);
+  assert.equal(dupRes.skippedDuplicateCount, 3);
+
+  // Max 8 cap respected
+  state.goals['2026-12-18'] = Array.from({ length: 7 }, (_, i) => ({ id: `x${i}`, text: `Goal ${i}`, done: false, link: null }));
+  state.goals['2026-12-19'] = [
+    { id: 'y1', text: 'New A', done: false, link: null },
+    { id: 'y2', text: 'New B', done: false, link: null }
+  ];
+  const capRes = J.carryOverUnfinishedGoals('2026-12-19', '2026-12-18');
+  assert.equal(capRes.movedCount, 1);
+  assert.equal(capRes.skippedFullCount, 1);
+  assert.equal(state.goals['2026-12-18'].length, 8);
+}
+
+// 13. getStats streak (today written vs yesterday continuation) & moodCounts30d
+{
+  J.reset({ hard: true });
+  J.saveEntry('2026-12-13', { mood: 3, freeNote: 'A' });
+  J.saveEntry('2026-12-14', { mood: 4, freeNote: 'B' });
+  J.saveEntry('2026-12-15', { mood: 5, freeNote: 'C' });
+
+  // Before writing on 2026-12-16, streak from 2026-12-15 is preserved = 3
+  const stMidDay = J.getStats('2026-12-16');
+  assert.equal(stMidDay.currentStreak, 3);
+  assert.equal(stMidDay.bestStreak, 3);
+  assert.equal(stMidDay.totalWritten, 3);
+
+  // Writing on 2026-12-16 advances currentStreak to 4
+  J.saveEntry('2026-12-16', { mood: 4, freeNote: 'D' });
+  const stDone = J.getStats('2026-12-16');
+  assert.equal(stDone.currentStreak, 4);
+  assert.equal(stDone.bestStreak, 4);
+  assert.equal(stDone.moodCounts30d[4], 2);
+  assert.equal(stDone.moodCounts30d[5], 1);
+
+  // Deleting 2026-12-15 breaks current streak to 1 while bestStreak stays 2
+  J.deleteEntry('2026-12-15');
+  const stBroken = J.getStats('2026-12-16');
+  assert.equal(stBroken.currentStreak, 1);
+  assert.equal(stBroken.bestStreak, 2);
+  assert.equal(stBroken.totalWritten, 3);
+}
+
+// 14. mergeRemote (tombstones + updatedAt) & exportData / importData
+{
+  J.reset({ hard: true });
+  const r1 = J.saveEntry('2026-12-16', { mood: 4, freeNote: 'Local entry' }).entry;
+  const exported = J.exportData();
+  assert.equal(exported.version, 1);
+  assert.equal(exported.entries['2026-12-16'].freeNote, 'Local entry');
+
+  J.deleteEntry('2026-12-16');
+  assert.equal(J.getEntry('2026-12-16'), null);
+
+  // Older remote entry cannot resurrect a deleted entry covered by tombstone
+  const oldRemoteEvent = { ...r1, updatedAt: r1.updatedAt };
+  const changedOld = J.mergeRemote({ items: [oldRemoteEvent] });
+  assert.equal(changedOld, false);
+  assert.equal(J.getEntry('2026-12-16'), null);
+
+  // Newer remote entry & newer settings DO merge and fire kind: 'remote'
+  emittedEvents.length = 0;
+  const changedNew = J.mergeRemote({
+    settings: { reminderTime: '21:30', skipIfWritten: false },
+    settingsUpdatedAt: Date.now() + 5000,
+    items: [{ isoDate: '2026-12-20', mood: 5, goodThings: 'Remote win', createdAt: 1000, updatedAt: Date.now() + 5000 }]
+  });
+  assert.equal(changedNew, true);
+  assert.equal(J.getSettings().reminderTime, '21:30');
+  assert.equal(J.getEntry('2026-12-20').goodThings, 'Remote win');
+  assert.ok(emittedEvents.some(e => e.type === 'studyos:journal-changed' && e.detail?.kind === 'remote'));
+
+  // Export -> Reset -> Import restores cleanly
+  J.reset({ hard: true });
+  assert.equal(J.listEntries().length, 0);
+  const impRes = J.importData(exported);
+  assert.equal(impRes.ok, true);
+  assert.equal(J.getEntry('2026-12-16').freeNote, 'Local entry');
+  assert.equal(J.importData('invalid-json').ok, false);
+}
+
+// 15. Reminders integration: journal 22:00 & skipIfWritten
+{
+  J.reset({ hard: true });
+  globalThis.state = createTestState();
+  state.settings.reminders = {
+    enabled: true,
+    defaultLeadMinutes: 15,
+    soundEnabled: false,
+    soundVolume: 65,
+    schoolDefaultEnabled: false,
+    notifyTasks: true,
+    notifyFixedTkb: true
+  };
+  R._resetRuntimeForTests();
+
+  const iso = '2026-12-16';
+  let list = R.getScheduleRemindersForDate(iso);
+  let jEv = list.find(e => e.kind === 'journal');
+  assert.ok(jEv);
+  assert.equal(jEv.startMin, 22 * 60);
+  assert.equal(jEv.endMin, 22 * 60 + 30);
+  assert.equal(jEv.firedKey, 'journal:2026-12-16:22:00');
+  assert.equal(jEv.enabled, true);
+
+  // Change reminderTime to 21:45
+  J.updateSettings({ reminderTime: '21:45' });
+  list = R.getScheduleRemindersForDate(iso);
+  jEv = list.find(e => e.kind === 'journal');
+  assert.equal(jEv.startMin, 21 * 60 + 45);
+  assert.equal(jEv.firedKey, 'journal:2026-12-16:21:45');
+
+  // Once written with skipIfWritten=true, journal reminder is omitted by default
+  J.saveEntry(iso, { mood: 4, freeNote: 'Đã viết hôm nay' });
+  list = R.getScheduleRemindersForDate(iso);
+  assert.equal(list.some(e => e.kind === 'journal'), false);
+
+  // With includeDisabled=true, it appears marked isWritten=true, enabled=false
+  const fullList = R.getScheduleRemindersForDate(iso, { includeDisabled: true });
+  const jDisabled = fullList.find(e => e.kind === 'journal');
+  assert.ok(jDisabled);
+  assert.equal(jDisabled.isWritten, true);
+  assert.equal(jDisabled.enabled, false);
+
+  // Disabling skipIfWritten keeps reminder active even when written
+  J.updateSettings({ skipIfWritten: false });
+  list = R.getScheduleRemindersForDate(iso);
+  assert.equal(list.some(e => e.kind === 'journal' && e.enabled === true), true);
+}
+
+// 16. Journal floating banner & notification navigation (openJournalForDate + today fallback)
+{
+  let switchedTab = '';
+  let openedJournalDate = '';
+  globalThis.switchTab = (t) => { switchedTab = t; };
+  delete globalThis.openJournalForDate;
+
+  R.handleNotificationNavigation({ kind: 'journal', isoDate: '2026-12-16' });
+  assert.equal(switchedTab, 'today');
+
+  globalThis.openJournalForDate = (iso) => { openedJournalDate = iso; };
+  R.handleNotificationNavigation({ kind: 'journal', isoDate: '2026-12-16' });
+  assert.equal(openedJournalDate, '2026-12-16');
+
+  // Lightweight DOM mock to verify floating banner buttons
+  const makeEl = (tag) => {
+    const handlers = {};
+    return {
+      tagName: tag,
+      id: '',
+      className: '',
+      innerHTML: '',
+      children: [],
+      setAttribute() {},
+      appendChild(c) { this.children.push(c); return c; },
+      remove() {},
+      addEventListener(ev, fn) { handlers[ev] = fn; },
+      querySelector(sel) {
+        if (sel === '[data-rem-journal-write]' && this.innerHTML.includes('data-rem-journal-write')) {
+          return { addEventListener: (ev, fn) => { handlers.write = fn; } };
+        }
+        if (sel === '[data-rem-snooze-15]' && this.innerHTML.includes('data-rem-snooze-15')) {
+          return { addEventListener: (ev, fn) => { handlers.snooze15 = fn; } };
+        }
+        return { addEventListener() {} };
+      },
+      _handlers: handlers
+    };
+  };
+  const stackEl = makeEl('div');
+  stackEl.id = 'reminder-banner-stack';
+  globalThis.document = {
+    body: makeEl('body'),
+    getElementById: (id) => (id === 'reminder-banner-stack' ? stackEl : null),
+    createElement: (tag) => makeEl(tag)
+  };
+
+  const banner = R.renderFloatingBanner({
+    kind: 'journal',
+    id: 'daily_journal',
+    title: 'Viết Nhật ký cuối ngày',
+    subject: 'other',
+    isoDate: '2026-12-16',
+    startMin: 1320,
+    endMin: 1350,
+    reminderTime: '22:00'
+  }, 'Đã đến giờ tổng kết ngày & viết Nhật ký! · 22:00', false);
+
+  assert.ok(banner);
+  assert.ok(banner.className.includes('kind-journal'));
+  assert.ok(banner.innerHTML.includes('📔 Nhắc viết Nhật ký ngày'));
+  assert.ok(banner.innerHTML.includes('📔 Viết ngay'));
+  assert.ok(banner.innerHTML.includes('⏰ +15p'));
+
+  openedJournalDate = '';
+  banner._handlers.write();
+  assert.equal(openedJournalDate, '2026-12-16');
+
+  delete globalThis.document;
+  delete globalThis.openJournalForDate;
+}
+
+console.log('✓ All Phase 2 Daily Journal Store & Reminders unit tests passed!');

@@ -808,6 +808,44 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .slot-task-badge.has-exam { background: var(--sub-hsg); color: #111216; }
 .slot-task-badge.all-done { background: var(--sub-hoa); color: #111216; }
 
+.cal-event.journal-slot {
+  z-index: 8;
+  height: 26px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: rgba(31, 27, 48, 0.9);
+  border: 1px dashed rgba(159, 133, 247, 0.62);
+  border-left: 3.5px solid var(--accent);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+.cal-event.journal-slot .journal-slot-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #e4dbff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cal-event.journal-slot.is-written {
+  background: rgba(23, 39, 32, 0.9);
+  border-color: rgba(129, 201, 149, 0.6);
+  border-left-color: var(--sub-hoa, #81c995);
+}
+.cal-event.journal-slot.is-written .journal-slot-label {
+  color: #ccf2d6;
+}
+@media (hover: hover) and (pointer: fine) {
+  .cal-event.journal-slot:hover {
+    z-index: 44 !important;
+    filter: brightness(1.12);
+    border-style: solid;
+  }
+}
+
 .cal-event.sub-hsg:not(.fixed-tkb):not(.school-slot) { background: var(--cal-hsg-solid); border-left-color: var(--sub-hsg); }
 .cal-event.sub-toan:not(.fixed-tkb):not(.school-slot) { background: var(--cal-toan-solid); border-left-color: var(--sub-toan); }
 .cal-event.sub-ly:not(.fixed-tkb):not(.school-slot) { background: var(--cal-ly-solid); border-left-color: var(--sub-ly); }

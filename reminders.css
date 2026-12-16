@@ -73,6 +73,10 @@
   border-left-color: #fdd663;
 }
 
+.rem-banner.kind-journal {
+  border-left-color: #c58af9;
+}
+
 .rem-banner.is-test {
   border-left-color: #81c995;
 }
@@ -428,6 +432,26 @@
 }
 .rem-src-tag.fixed { background: rgba(138, 180, 248, 0.16); color: #8ab4f8; }
 .rem-src-tag.school { background: rgba(253, 214, 99, 0.16); color: #fdd663; }
+.rem-src-tag.journal { background: rgba(197, 138, 249, 0.2); color: #d8b4fe; }
+
+.rem-time-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--text-main, #eef0f6);
+}
+
+.rem-time-row input[type="time"] {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-light, #3a3e50);
+  background: var(--bg-root, #111216);
+  color: var(--text-main, #eef0f6);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12.5px;
+}
 
 .rem-empty-preview {
   font-size: 12px;
