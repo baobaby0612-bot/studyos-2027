@@ -3582,3 +3582,20 @@ body:not([data-motion="off"]) .hm-cell.is-just-picked {
     line-height: 1.25;
   }
 }
+
+@media (max-width: 960px) {
+  .mh-search-mode-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+  }
+  .mh-search-box {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .mh-mode-switch {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1.25fr;
+  }
+}

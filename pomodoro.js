@@ -174,7 +174,7 @@
     unsavedSeconds: 0,
     intervalId: null,
     quoteIdx: 0,
-    panelOpen: true,
+    panelOpen: typeof window === 'undefined' ? true : window.innerWidth > 960,
     showSearch: false,
     searchQuery: '',
     filterLabel: 'all',

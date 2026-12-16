@@ -1382,9 +1382,18 @@
     root.__studyosFocusHotkeysBound = true;
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && document.querySelector('.pomo-shortcuts-card')) {
-        closeShortcutsCard();
-        return;
+      if (e.key === 'Escape') {
+        if (document.querySelector('.pomo-shortcuts-card')) {
+          closeShortcutsCard();
+          return;
+        }
+        if (!document.querySelector('.modal-backdrop:not(.hidden)')) {
+          const drawerBackdrop = document.querySelector('.pomo-drawer-backdrop');
+          if (drawerBackdrop) {
+            drawerBackdrop.click();
+            return;
+          }
+        }
       }
 
       if (!isPomodoroActive()) return;
