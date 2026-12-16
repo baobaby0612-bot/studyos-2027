@@ -22,7 +22,7 @@ Tài liệu tổng hợp lộ trình nâng cấp **StudyOS 2027** (`baobaby0612-
 - [x] **Phase 3**: Popup tương tác nổi trong suốt không mở App (`WidgetQuickActionActivity`: Xem / Tích / Sửa / Xóa / Thêm nhanh `+` / BTVN tiết trường / Tổng quan ngày) (`android-app/.../ui/`, `android-app/.../widget/`, `android-app/.../res/`) → [and-phase-3-widget-interactive-popups.md](./and-phase-3-widget-interactive-popups.md)
 - [x] **Phase 4**: App Android Native 4 Tab (`🏠 Hôm nay` · `📅 Lịch tuần` · `📚 StudyOS` · `⚙ Cài đặt`) & Thông báo mở thẳng trong App (`android-app/.../ui/`, `android-app/.../alarm/`, `android-app/.../res/`) → [and-phase-4-native-app-core-tabs.md](./and-phase-4-native-app-core-tabs.md)
 - [x] **Phase 5**: Đóng gói WebEngine Offline-First (`WebViewAssetLoader` + `NativeWebBridge` + Gradle `syncWebAssets`), Bridge Sync trên Web & CI Build Release APK ([`sync.js`](../../sync.js), [`widget-studio.js`](../../widget-studio.js), [`index.html`](../../index.html), `android-app/`, [`.github/workflows/build-android-apk.yml`](../../.github/workflows/build-android-apk.yml)) → [and-phase-5-embedded-webengine-bridge.md](./and-phase-5-embedded-webengine-bridge.md)
-- [ ] **Phase 6**: Kiểm tra tổng toàn diện cả Web + Android (`node --check`, Node tests, JUnit + APK CI, Desktop `1280×800` & Mobile `360×800`, Offline→Online Read-Merge-Write) & Sửa triệt để lỗi phát sinh → [and-phase-6-full-qa-stabilization.md](./and-phase-6-full-qa-stabilization.md)
+- [x] **Phase 6**: Kiểm tra tổng toàn diện cả Web + Android (`node --check`, Node tests, JUnit + APK CI, Desktop `1280×800` & Mobile `360×800`, Offline→Online Read-Merge-Write) & Sửa triệt để lỗi phát sinh → [and-phase-6-full-qa-stabilization.md](./and-phase-6-full-qa-stabilization.md)
 
 ---
 

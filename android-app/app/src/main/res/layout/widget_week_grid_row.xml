@@ -44,7 +44,8 @@
         </FrameLayout>
     </FrameLayout>
 
-    <View
+    <ImageView
+        android:contentDescription="@null"
         android:id="@+id/div_row_0"
         android:layout_width="1dp"
         android:layout_height="match_parent"
@@ -90,7 +91,8 @@
         </FrameLayout>
     </FrameLayout>
 
-    <View
+    <ImageView
+        android:contentDescription="@null"
         android:id="@+id/div_row_1"
         android:layout_width="1dp"
         android:layout_height="match_parent"
@@ -136,7 +138,8 @@
         </FrameLayout>
     </FrameLayout>
 
-    <View
+    <ImageView
+        android:contentDescription="@null"
         android:id="@+id/div_row_2"
         android:layout_width="1dp"
         android:layout_height="match_parent"
@@ -182,7 +185,8 @@
         </FrameLayout>
     </FrameLayout>
 
-    <View
+    <ImageView
+        android:contentDescription="@null"
         android:id="@+id/div_row_3"
         android:layout_width="1dp"
         android:layout_height="match_parent"
@@ -228,7 +232,8 @@
         </FrameLayout>
     </FrameLayout>
 
-    <View
+    <ImageView
+        android:contentDescription="@null"
         android:id="@+id/div_row_4"
         android:layout_width="1dp"
         android:layout_height="match_parent"
@@ -274,7 +279,8 @@
         </FrameLayout>
     </FrameLayout>
 
-    <View
+    <ImageView
+        android:contentDescription="@null"
         android:id="@+id/div_row_5"
         android:layout_width="1dp"
         android:layout_height="match_parent"

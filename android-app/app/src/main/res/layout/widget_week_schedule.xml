@@ -207,7 +207,8 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <View
+            <ImageView
+                android:contentDescription="@null"
                 android:id="@+id/div_head_0"
                 android:layout_width="1dp"
                 android:layout_height="match_parent"
@@ -244,7 +245,8 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <View
+            <ImageView
+                android:contentDescription="@null"
                 android:id="@+id/div_head_1"
                 android:layout_width="1dp"
                 android:layout_height="match_parent"
@@ -281,7 +283,8 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <View
+            <ImageView
+                android:contentDescription="@null"
                 android:id="@+id/div_head_2"
                 android:layout_width="1dp"
                 android:layout_height="match_parent"
@@ -318,7 +321,8 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <View
+            <ImageView
+                android:contentDescription="@null"
                 android:id="@+id/div_head_3"
                 android:layout_width="1dp"
                 android:layout_height="match_parent"
@@ -355,7 +359,8 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <View
+            <ImageView
+                android:contentDescription="@null"
                 android:id="@+id/div_head_4"
                 android:layout_width="1dp"
                 android:layout_height="match_parent"
@@ -392,7 +397,8 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <View
+            <ImageView
+                android:contentDescription="@null"
                 android:id="@+id/div_head_5"
                 android:layout_width="1dp"
                 android:layout_height="match_parent"
@@ -430,7 +436,8 @@
             </LinearLayout>
         </LinearLayout>
 
-        <View
+        <ImageView
+                android:contentDescription="@null"
             android:id="@+id/div_week_header_bottom"
             android:layout_width="match_parent"
             android:layout_height="1dp"
@@ -476,21 +483,28 @@
                 android:orientation="horizontal">
 
                 <LinearLayout android:id="@+id/cell_m_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_sm_0" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView
+                android:contentDescription="@null" android:id="@+id/div_sm_0" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_m_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_sm_1" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView
+                android:contentDescription="@null" android:id="@+id/div_sm_1" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_m_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_sm_2" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView
+                android:contentDescription="@null" android:id="@+id/div_sm_2" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_m_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_sm_3" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView
+                android:contentDescription="@null" android:id="@+id/div_sm_3" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_m_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_sm_4" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView
+                android:contentDescription="@null" android:id="@+id/div_sm_4" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_m_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_sm_5" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView
+                android:contentDescription="@null" android:id="@+id/div_sm_5" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_m_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
             </LinearLayout>
 
-            <View
+            <ImageView
+                android:contentDescription="@null"
                 android:id="@+id/div_sess_1"
                 android:layout_width="match_parent"
                 android:layout_height="1dp"
@@ -517,21 +531,28 @@
                 android:orientation="horizontal">
 
                 <LinearLayout android:id="@+id/cell_a_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_sa_0" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView
+                android:contentDescription="@null" android:id="@+id/div_sa_0" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_a_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_sa_1" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView
+                android:contentDescription="@null" android:id="@+id/div_sa_1" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_a_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_sa_2" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView
+                android:contentDescription="@null" android:id="@+id/div_sa_2" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_a_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_sa_3" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView
+                android:contentDescription="@null" android:id="@+id/div_sa_3" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_a_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_sa_4" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView
+                android:contentDescription="@null" android:id="@+id/div_sa_4" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_a_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_sa_5" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView
+                android:contentDescription="@null" android:id="@+id/div_sa_5" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_a_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
             </LinearLayout>
 
-            <View
+            <ImageView
+                android:contentDescription="@null"
                 android:id="@+id/div_sess_2"
                 android:layout_width="match_parent"
                 android:layout_height="1dp"
@@ -558,17 +579,17 @@
                 android:orientation="horizontal">
 
                 <LinearLayout android:id="@+id/cell_e_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_se_0" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView android:contentDescription="@null" android:id="@+id/div_se_0" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_e_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_se_1" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView android:contentDescription="@null" android:id="@+id/div_se_1" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_e_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_se_2" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView android:contentDescription="@null" android:id="@+id/div_se_2" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_e_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_se_3" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView android:contentDescription="@null" android:id="@+id/div_se_3" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_e_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_se_4" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView android:contentDescription="@null" android:id="@+id/div_se_4" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_e_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
-                <View android:id="@+id/div_se_5" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
+                <ImageView android:contentDescription="@null" android:id="@+id/div_se_5" android:layout_width="1dp" android:layout_height="match_parent" android:background="#2A2D3A" />
                 <LinearLayout android:id="@+id/cell_e_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:padding="2dp" />
             </LinearLayout>
         </LinearLayout>
