@@ -1867,6 +1867,9 @@ function switchTab(tabName) {
   if (window.StudyOSMotion && typeof window.StudyOSMotion.refreshAllSlidingPills === 'function') {
     requestAnimationFrame(() => window.StudyOSMotion.refreshAllSlidingPills(true));
   }
+  if (typeof window.__syncMobileMenuFab === 'function') {
+    window.__syncMobileMenuFab(tabName);
+  }
 }
 
 function jumpCalendarToDate(isoDate) {

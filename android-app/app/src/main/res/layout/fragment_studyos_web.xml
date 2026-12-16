@@ -1,159 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/studyos_bg_root"
-    android:orientation="vertical">
+    android:background="@color/studyos_bg_root">
 
-    <!-- Quick Module Switcher Bar -->
-    <LinearLayout
+    <WebView
+        android:id="@+id/studyos_webview"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/studyos_bg_surface"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="10dp"
-        android:paddingVertical="8dp">
-
-        <HorizontalScrollView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:overScrollMode="never"
-            android:scrollbars="none">
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/chip_web_mastery"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/popup_pill_selected"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:paddingHorizontal="11dp"
-                    android:paddingVertical="5dp"
-                    android:text="🌳 Chuyên đề"
-                    android:textColor="@color/studyos_accent"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/chip_web_focus"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/popup_pill_outline"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:paddingHorizontal="11dp"
-                    android:paddingVertical="5dp"
-                    android:text="⏱ Focus"
-                    android:textColor="@color/studyos_text_primary"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/chip_web_analytics"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/popup_pill_outline"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:paddingHorizontal="11dp"
-                    android:paddingVertical="5dp"
-                    android:text="📊 Biểu đồ"
-                    android:textColor="@color/studyos_text_primary"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/chip_web_journal"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/popup_pill_outline"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:paddingHorizontal="11dp"
-                    android:paddingVertical="5dp"
-                    android:text="📔 Nhật ký"
-                    android:textColor="@color/studyos_text_primary"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/chip_web_finance"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/popup_pill_outline"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:paddingHorizontal="11dp"
-                    android:paddingVertical="5dp"
-                    android:text="💰 Chi tiêu"
-                    android:textColor="@color/studyos_text_primary"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/chip_web_tens"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/popup_pill_outline"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:paddingHorizontal="11dp"
-                    android:paddingVertical="5dp"
-                    android:text="📐 TKB TENS"
-                    android:textColor="@color/studyos_text_primary"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-        </HorizontalScrollView>
-
-        <TextView
-            android:id="@+id/btn_web_reload"
-            android:layout_width="32dp"
-            android:layout_height="30dp"
-            android:layout_marginStart="6dp"
-            android:background="@drawable/popup_pill_outline"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="↻"
-            android:textColor="@color/studyos_text_primary"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/studyos_border" />
+        android:layout_height="match_parent"
+        android:background="@color/studyos_bg_root" />
 
     <ProgressBar
         android:id="@+id/pb_web_loading"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
         android:layout_height="2dp"
+        android:layout_gravity="top"
         android:indeterminate="false"
         android:max="100"
         android:progressTint="@color/studyos_accent"
         android:visibility="gone" />
 
-    <WebView
-        android:id="@+id/studyos_webview"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:background="@color/studyos_bg_root" />
-
-</LinearLayout>
+</FrameLayout>

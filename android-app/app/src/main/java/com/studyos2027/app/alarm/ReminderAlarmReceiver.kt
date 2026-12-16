@@ -79,7 +79,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                     requestCode = notifId + 2,
                     tab = MainActivity.TAB_TODAY,
                     isoDate = isoDate,
-                    webPath = null
+                    webPath = "?tab=today"
                 )
                 val notif = NotificationCompat.Builder(context, StudyOSAlarmScheduler.CHANNEL_JOURNAL)
                     .setSmallIcon(R.drawable.ic_studyos_notif)
@@ -99,7 +99,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                     requestCode = notifId + 1,
                     tab = MainActivity.TAB_CALENDAR,
                     isoDate = isoDate,
-                    webPath = null
+                    webPath = "?tab=calendar&date=$isoDate"
                 )
                 val openFocusPi = createMainPendingIntent(
                     context = context,

@@ -25,6 +25,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.switchmaterial.SwitchMaterial
 import com.studyos2027.app.BuildConfig
 import com.studyos2027.app.R
 import com.studyos2027.app.alarm.ReminderAlarmReceiver
@@ -66,6 +67,8 @@ class SettingsFragment : Fragment() {
     private lateinit var tvUpdateStatus: TextView
     private lateinit var btnSyncNow: MaterialButton
     private lateinit var btnCheckUpdate: MaterialButton
+    private lateinit var switchDesktopMode: SwitchMaterial
+    private var isBindingDesktopSwitch = false
 
     private val requestNotifPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -115,9 +118,21 @@ class SettingsFragment : Fragment() {
         tvUpdateStatus = root.findViewById(R.id.tv_update_status)
         btnSyncNow = root.findViewById(R.id.btn_sync_now)
         btnCheckUpdate = root.findViewById(R.id.btn_check_update)
+        switchDesktopMode = root.findViewById(R.id.switch_desktop_mode)
     }
 
     private fun setupListeners(root: View) {
+        switchDesktopMode.setOnCheckedChangeListener { _, isChecked ->
+            if (isBindingDesktopSwitch) return@setOnCheckedChangeListener
+            repo.setWebDesktopMode(isChecked)
+            val msg = if (isChecked) {
+                "Đã bật chế độ Xem kiểu máy tính (PC)"
+            } else {
+                "Đã tắt — dùng giao diện chuẩn điện thoại"
+            }
+            Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
+        }
+
         root.findViewById<MaterialButton>(R.id.btn_open_web).setOnClickListener {
             DeepLinkHelper.openWebInCustomTabs(requireContext(), "")
         }
@@ -413,6 +428,10 @@ class SettingsFragment : Fragment() {
 
     private fun refreshAllUi() {
         val ctx = context ?: return
+        isBindingDesktopSwitch = true
+        switchDesktopMode.isChecked = repo.isWebDesktopMode()
+        isBindingDesktopSwitch = false
+
         val creds = tokenStore.getCredentials()
         if (creds != null) {
             val accountLabel = creds.email.ifBlank { creds.uid }

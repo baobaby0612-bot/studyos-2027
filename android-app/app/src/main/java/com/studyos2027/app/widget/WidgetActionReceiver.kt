@@ -8,6 +8,7 @@ import com.studyos2027.app.data.ScheduleSource
 import com.studyos2027.app.data.SnapshotRepository
 import com.studyos2027.app.data.WidgetSyncWorker
 import com.studyos2027.app.ui.DeepLinkHelper
+import com.studyos2027.app.ui.MainActivity
 import java.time.LocalDate
 
 class WidgetActionReceiver : BroadcastReceiver() {
@@ -18,7 +19,11 @@ class WidgetActionReceiver : BroadcastReceiver() {
 
         if (action == ACTION_OPEN_WEB || opType == OP_OPEN_WEB) {
             val path = intent.getStringExtra(DeepLinkHelper.EXTRA_WEB_PATH).orEmpty()
-            DeepLinkHelper.openWebInCustomTabs(context, path)
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                putExtra(DeepLinkHelper.EXTRA_WEB_PATH, path)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            context.startActivity(launchIntent)
             return
         }
 

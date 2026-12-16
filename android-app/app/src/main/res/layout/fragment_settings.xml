@@ -52,6 +52,49 @@
                 app:strokeColor="@color/studyos_border" />
         </LinearLayout>
 
+        <!-- 0. Display Mode Card -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            app:cardBackgroundColor="@color/studyos_bg_card"
+            app:cardCornerRadius="16dp"
+            app:strokeColor="@color/studyos_border"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="🖥 Giao diện hiển thị trong App"
+                    android:textColor="@color/studyos_text_primary"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.switchmaterial.SwitchMaterial
+                    android:id="@+id/switch_desktop_mode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Chế độ xem kiểu máy tính (PC)"
+                    android:textColor="@color/studyos_text_primary"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="Hiển thị đầy đủ Sidebar trái + Lịch tuần 7 cột giống PC, hỗ trợ chụm 2 ngón phóng to/thu nhỏ."
+                    android:textColor="@color/studyos_text_muted"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
         <!-- 1. Account & Sync Card -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"

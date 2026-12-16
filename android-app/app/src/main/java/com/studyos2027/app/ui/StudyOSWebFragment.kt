@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -21,7 +22,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.ProgressBar
-import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,6 +44,7 @@ import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 class StudyOSWebFragment : Fragment() {
@@ -55,19 +56,14 @@ class StudyOSWebFragment : Fragment() {
 
     private var webView: WebView? = null
     private lateinit var progressBar: ProgressBar
-    private lateinit var chipMastery: TextView
-    private lateinit var chipFocus: TextView
-    private lateinit var chipAnalytics: TextView
-    private lateinit var chipJournal: TextView
-    private lateinit var chipFinance: TextView
-    private lateinit var chipTens: TextView
-    private lateinit var btnReload: TextView
 
     private var pendingWebPath: String = ""
     private var initialRequestedPath: String = ""
     private var isPageLoaded: Boolean = false
-    private var activeModuleKey: String = "mastery"
+    private var appliedDesktopMode: Boolean = false
     private var lastSyncedCalAt: Long = 0L
+    private var lastResumePullAt: Long = 0L
+    private var lastBackAt: Long = 0L
 
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
     private val googleFontsCssCache = ConcurrentHashMap<String, ByteArray>()
@@ -86,14 +82,14 @@ class StudyOSWebFragment : Fragment() {
         callback.onReceiveValue(uris)
     }
 
-    private val backCallback = object : OnBackPressedCallback(false) {
+    private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
             val wv = webView
             if (wv == null || !isPageLoaded) {
-                (activity as? MainActivity)?.openTodayTab()
+                handleExitBackPress()
                 return
             }
-            val closeModalJs = """
+            val handleBackJs = """
                 (function() {
                   var c = document.getElementById('modal-confirm');
                   if (c && !c.classList.contains('hidden')) {
@@ -108,22 +104,60 @@ class StudyOSWebFragment : Fragment() {
                       return 'closed_modal';
                     }
                   }
-                  if (document.body && document.body.classList.contains('mobile-menu-open')) {
-                    document.body.classList.remove('mobile-menu-open');
+                  var openModal = document.querySelector('.modal-backdrop:not(.hidden)');
+                  if (openModal) {
+                    openModal.classList.add('hidden');
+                    return 'closed_modal';
+                  }
+                  var musicPopover = document.querySelector('.pomo-music-popover:not(.hidden)');
+                  if (musicPopover) {
+                    var closeMusic = musicPopover.querySelector('[data-close]');
+                    if (closeMusic) closeMusic.click(); else musicPopover.remove();
+                    return 'closed_popover';
+                  }
+                  var drawerBackdrop = document.querySelector('.pomo-drawer-backdrop');
+                  if (drawerBackdrop) {
+                    drawerBackdrop.click();
                     return 'closed_drawer';
                   }
-                  return 'none';
+                  var openDrawer = document.querySelector('.pomo-drawer.open');
+                  if (openDrawer) {
+                    openDrawer.classList.remove('open');
+                    return 'closed_drawer';
+                  }
+                  if (document.body && document.body.classList.contains('mobile-menu-open')) {
+                    document.body.classList.remove('mobile-menu-open');
+                    return 'closed_sidebar';
+                  }
+                  var activeView = document.querySelector('.view.active');
+                  if (activeView && activeView.id && activeView.id !== 'view-today' && typeof window.switchTab === 'function') {
+                    window.switchTab('today');
+                    return 'switched_today';
+                  }
+                  return 'at_root';
                 })();
             """.trimIndent()
-            wv.evaluateJavascript(closeModalJs) { rawResult ->
+            wv.evaluateJavascript(handleBackJs) { rawResult ->
                 if (!isAdded) return@evaluateJavascript
-                if (rawResult == null || rawResult.contains("none")) {
+                if (rawResult == null || rawResult.contains("at_root")) {
                     if (wv.canGoBack()) {
                         wv.goBack()
                     } else {
-                        (activity as? MainActivity)?.openTodayTab()
+                        handleExitBackPress()
                     }
                 }
+            }
+        }
+    }
+
+    private fun handleExitBackPress() {
+        val now = System.currentTimeMillis()
+        if (now - lastBackAt < 2_000L) {
+            activity?.finish()
+        } else {
+            lastBackAt = now
+            context?.let {
+                Toast.makeText(it, "Nhấn Back lần nữa để thoát StudyOS", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -146,32 +180,46 @@ class StudyOSWebFragment : Fragment() {
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(appCtx))
             .build()
 
-        bindViews(view)
-        setupToolbarListeners()
+        progressBar = view.findViewById(R.id.pb_web_loading)
+        webView = view.findViewById(R.id.studyos_webview)
+
         setupWebView(appCtx)
         requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, backCallback)
-        backCallback.isEnabled = !isHidden
         observeNativeSyncBus()
 
-        val initialTarget = if (pendingWebPath.isNotEmpty()) pendingWebPath else "?tab=mastery"
+        val initialTarget = if (pendingWebPath.isNotEmpty()) pendingWebPath else "?tab=today"
         initialRequestedPath = initialTarget
-        updateChipSelectionFromPath(initialTarget)
         loadAssetUrl(initialTarget)
     }
 
     override fun onResume() {
         super.onResume()
-        backCallback.isEnabled = isAdded && !isHidden
-        if (isAdded && !isHidden && isPageLoaded) {
-            pushLatestAuthAndCalendarToWeb()
+        if (!isAdded || !isPageLoaded) return
+
+        val desiredDesktop = repo.isWebDesktopMode()
+        if (desiredDesktop != appliedDesktopMode) {
+            applyDesktopModeToWebView(desiredDesktop, showToast = false)
+        }
+        pushLatestAuthAndCalendarToWeb()
+
+        val now = System.currentTimeMillis()
+        if (repo.isPaired() && now - lastResumePullAt > 45_000L) {
+            lastResumePullAt = now
+            webView?.evaluateJavascript(
+                "window.__onStudyOSNativeResumeSync && window.__onStudyOSNativeResumeSync();",
+                null
+            )
         }
     }
 
-    override fun onHiddenChanged(hidden: Boolean) {
-        super.onHiddenChanged(hidden)
-        backCallback.isEnabled = isAdded && !hidden
-        if (!hidden && isAdded && isPageLoaded) {
-            pushLatestAuthAndCalendarToWeb()
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (isAdded && isPageLoaded && appliedDesktopMode) {
+            webView?.post {
+                if (isAdded && isPageLoaded) {
+                    applyDesktopModeToWebView(true, showToast = false)
+                }
+            }
         }
     }
 
@@ -197,37 +245,13 @@ class StudyOSWebFragment : Fragment() {
         pendingWebPath = ""
     }
 
-    private fun bindViews(root: View) {
-        progressBar = root.findViewById(R.id.pb_web_loading)
-        chipMastery = root.findViewById(R.id.chip_web_mastery)
-        chipFocus = root.findViewById(R.id.chip_web_focus)
-        chipAnalytics = root.findViewById(R.id.chip_web_analytics)
-        chipJournal = root.findViewById(R.id.chip_web_journal)
-        chipFinance = root.findViewById(R.id.chip_web_finance)
-        chipTens = root.findViewById(R.id.chip_web_tens)
-        btnReload = root.findViewById(R.id.btn_web_reload)
-        webView = root.findViewById(R.id.studyos_webview)
-    }
-
-    private fun setupToolbarListeners() {
-        chipMastery.setOnClickListener { openModuleTab("mastery") }
-        chipFocus.setOnClickListener { openModuleTab("pomodoro") }
-        chipAnalytics.setOnClickListener { openModuleTab("analytics") }
-        chipJournal.setOnClickListener { openModuleTab("journal") }
-        chipFinance.setOnClickListener { openModuleTab("finance") }
-        chipTens.setOnClickListener { openTenschoolModal() }
-        btnReload.setOnClickListener {
-            isPageLoaded = false
-            val target = if (activeModuleKey == "tens") "?tab=calendar" else "?tab=$activeModuleKey"
-            initialRequestedPath = target
-            loadAssetUrl(target)
-        }
-    }
-
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupWebView(appCtx: Context) {
         val wv = webView ?: return
         wv.setBackgroundColor(ContextCompat.getColor(appCtx, R.color.studyos_bg_root))
+
+        val desktop = repo.isWebDesktopMode()
+        appliedDesktopMode = desktop
 
         wv.settings.apply {
             javaScriptEnabled = true
@@ -238,10 +262,11 @@ class StudyOSWebFragment : Fragment() {
             mediaPlaybackRequiresUserGesture = false
             useWideViewPort = true
             loadWithOverviewMode = true
-            builtInZoomControls = false
+            setSupportZoom(desktop)
+            builtInZoomControls = desktop
             displayZoomControls = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString = "$userAgentString StudyOSAndroidApp/2.0"
+            userAgentString = "$userAgentString StudyOSAndroidApp/2.1"
         }
 
         bridge = NativeWebBridge(
@@ -253,11 +278,10 @@ class StudyOSWebFragment : Fragment() {
                 }
             },
             onOpenNativeTab = { tab ->
-                val act = activity as? MainActivity ?: return@NativeWebBridge
                 when (tab.lowercase()) {
-                    "calendar" -> act.openCalendarTab()
-                    "settings" -> act.openSettingsTab()
-                    else -> act.openTodayTab()
+                    "settings" -> (activity as? MainActivity)?.openSettingsScreen()
+                    "calendar" -> applyRouteInWebView("?tab=calendar")
+                    else -> applyRouteInWebView("?tab=today")
                 }
             },
             onPinWidget = { type ->
@@ -266,6 +290,19 @@ class StudyOSWebFragment : Fragment() {
             onOpenExternalUrl = { url ->
                 if (isAdded) {
                     DeepLinkHelper.openExternalUrlInCustomTabs(requireContext(), url)
+                }
+            },
+            onOpenNativeSettings = {
+                (activity as? MainActivity)?.openSettingsScreen()
+            },
+            onStartGooglePairing = {
+                if (isAdded) {
+                    DeepLinkHelper.openWebInCustomTabs(requireContext(), "?androidAuth=1")
+                }
+            },
+            onSetDesktopMode = { enabled ->
+                if (isAdded) {
+                    applyDesktopModeToWebView(enabled, showToast = true)
                 }
             }
         )
@@ -342,6 +379,9 @@ class StudyOSWebFragment : Fragment() {
                 isPageLoaded = true
                 progressBar.visibility = View.GONE
                 lastSyncedCalAt = repo.getCalendarDocumentStore().getCalendarUpdatedAt()
+                lastResumePullAt = System.currentTimeMillis()
+
+                applyDesktopModeToWebView(repo.isWebDesktopMode(), showToast = false)
 
                 if (pendingWebPath.isNotEmpty() && pendingWebPath != initialRequestedPath) {
                     applyRouteInWebView(pendingWebPath)
@@ -392,6 +432,29 @@ class StudyOSWebFragment : Fragment() {
         }
     }
 
+    private fun applyDesktopModeToWebView(enabled: Boolean, showToast: Boolean) {
+        appliedDesktopMode = enabled
+        val wv = webView ?: return
+        wv.settings.apply {
+            setSupportZoom(enabled)
+            builtInZoomControls = enabled
+            displayZoomControls = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+        }
+        if (!isPageLoaded) return
+
+        val dm = resources.displayMetrics
+        val dpWidth = (dm.widthPixels / dm.density).coerceAtLeast(320f)
+        val (desktopWidth, initScale) = NativeWebBridgeCodec.computeDesktopViewportSpec(dpWidth)
+        val scaleStr = String.format(Locale.US, "%.3f", initScale)
+
+        wv.evaluateJavascript(
+            "window.__applyStudyOSViewportMode && window.__applyStudyOSViewportMode($enabled, $desktopWidth, $scaleStr, $showToast);",
+            null
+        )
+    }
+
     private fun createFallbackChooserIntent(): Intent {
         return Intent(Intent.ACTION_GET_CONTENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -409,40 +472,7 @@ class StudyOSWebFragment : Fragment() {
         webView?.loadUrl("$BASE_ASSET_URL$query")
     }
 
-    private fun openModuleTab(tabKey: String) {
-        updateChipSelection(tabKey)
-        if (!isPageLoaded) {
-            pendingWebPath = "?tab=$tabKey"
-            return
-        }
-        val quotedTab = NativeWebBridgeCodec.quoteJsString(tabKey)
-        webView?.evaluateJavascript(
-            "window.switchTab && window.switchTab($quotedTab);",
-            null
-        )
-    }
-
-    private fun openTenschoolModal() {
-        updateChipSelection("tens")
-        if (!isPageLoaded) {
-            pendingWebPath = "?tab=calendar"
-            return
-        }
-        val script = """
-            (function() {
-              if (window.StudyOSTenschool && typeof window.StudyOSTenschool.openModal === 'function') {
-                window.StudyOSTenschool.openModal();
-                return;
-              }
-              var btn = document.getElementById('btn-open-tenschool-timetable');
-              if (btn) btn.click();
-            })();
-        """.trimIndent()
-        webView?.evaluateJavascript(script, null)
-    }
-
     private fun applyRouteInWebView(rawPath: String) {
-        updateChipSelectionFromPath(rawPath)
         val quoted = NativeWebBridgeCodec.quoteJsString(rawPath)
         val script = """
             (function() {
@@ -459,38 +489,6 @@ class StudyOSWebFragment : Fragment() {
             })();
         """.trimIndent()
         webView?.evaluateJavascript(script, null)
-    }
-
-    private fun updateChipSelectionFromPath(rawPath: String) {
-        val lower = rawPath.lowercase()
-        val key = when {
-            lower.contains("tab=pomodoro") -> "pomodoro"
-            lower.contains("tab=analytics") -> "analytics"
-            lower.contains("tab=journal") -> "journal"
-            lower.contains("tab=finance") -> "finance"
-            else -> "mastery"
-        }
-        updateChipSelection(key)
-    }
-
-    private fun updateChipSelection(key: String) {
-        activeModuleKey = key
-        val ctx = context ?: return
-        val selectedTextColor = ContextCompat.getColor(ctx, R.color.studyos_accent)
-        val normalTextColor = ContextCompat.getColor(ctx, R.color.studyos_text_primary)
-        val mapping = listOf(
-            "mastery" to chipMastery,
-            "pomodoro" to chipFocus,
-            "analytics" to chipAnalytics,
-            "journal" to chipJournal,
-            "finance" to chipFinance,
-            "tens" to chipTens
-        )
-        for ((chipKey, view) in mapping) {
-            val active = chipKey == key
-            view.setBackgroundResource(if (active) R.drawable.popup_pill_selected else R.drawable.popup_pill_outline)
-            view.setTextColor(if (active) selectedTextColor else normalTextColor)
-        }
     }
 
     private fun observeNativeSyncBus() {

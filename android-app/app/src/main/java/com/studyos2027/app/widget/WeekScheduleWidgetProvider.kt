@@ -16,6 +16,7 @@ import com.studyos2027.app.data.ScheduleFilter
 import com.studyos2027.app.data.ScheduleSource
 import com.studyos2027.app.data.SnapshotRepository
 import com.studyos2027.app.data.WeekLayoutMode
+import com.studyos2027.app.ui.DeepLinkHelper
 import com.studyos2027.app.ui.MainActivity
 import java.time.LocalDate
 import java.time.LocalTime
@@ -131,10 +132,21 @@ class WeekScheduleWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.btn_week_add, theme.onAccentColor)
 
             // Header button PendingIntents
-            views.setOnClickPendingIntent(
-                R.id.btn_week_today,
-                createWeekActionPi(context, 30_000 + appWidgetId * 10 + 0, WidgetActionReceiver.ACTION_WEEK_TODAY, appWidgetId)
-            )
+            val headerTapPi = if (model.header.isCurrentWeek) {
+                DeepLinkHelper.createWebPendingIntent(
+                    context,
+                    30_000 + appWidgetId * 10 + 0,
+                    "?tab=calendar&view=week&date=$todayIso"
+                )
+            } else {
+                createWeekActionPi(
+                    context,
+                    30_000 + appWidgetId * 10 + 0,
+                    WidgetActionReceiver.ACTION_WEEK_TODAY,
+                    appWidgetId
+                )
+            }
+            views.setOnClickPendingIntent(R.id.btn_week_today, headerTapPi)
             views.setOnClickPendingIntent(
                 R.id.btn_week_prev,
                 createWeekActionPi(context, 30_000 + appWidgetId * 10 + 1, WidgetActionReceiver.ACTION_WEEK_PREV, appWidgetId)

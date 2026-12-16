@@ -951,13 +951,23 @@
     const footer = document.querySelector('.sidebar-footer');
     if (!footer || document.getElementById('btn-open-widget-studio')) return;
 
+    const inNativeApp = isInNativeAndroidApp();
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.id = 'btn-open-widget-studio';
     btn.className = 'btn-ghost btn-sm full-btn ws-sidebar-btn';
-    btn.innerHTML = '📱 Widget Android';
+    btn.innerHTML = inNativeApp ? '📱 Widget & Cài đặt Android' : '📱 Widget Android';
     btn.addEventListener('click', () => {
       document.body.classList.remove('mobile-menu-open');
+      if (inNativeApp) {
+        const b = window.StudyOSNativeBridge;
+        if (b && typeof b.openNativeSettings === 'function') {
+          b.openNativeSettings();
+        } else {
+          b?.openNativeTab?.('settings');
+        }
+        return;
+      }
       openWidgetStudio('preview');
     });
 

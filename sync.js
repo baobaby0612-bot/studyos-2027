@@ -24,6 +24,7 @@ let pushTimer = null;
 let isApplyingRemote = false;
 let nativeAuthInfo = null;
 let nativeCbSeq = 0;
+let nativePullInFlight = false;
 const nativePendingCallbacks = new Map();
 
 const isConfigured =
@@ -155,8 +156,27 @@ function injectSyncPanel() {
 
   document.getElementById('btn-google-signin').addEventListener('click', handleSignIn);
   document.getElementById('btn-google-signout').addEventListener('click', handleSignOut);
-  document.getElementById('btn-sync-now').addEventListener('click', () => {
+  document.getElementById('btn-sync-now').addEventListener('click', async () => {
     if (!canSyncToCloud()) return;
+    if (isNativeBridgeMode()) {
+      if (pushTimer) {
+        clearTimeout(pushTimer);
+        pushTimer = null;
+        await pushAllToCloud(false);
+      }
+      if (finPushTimer) {
+        clearTimeout(finPushTimer);
+        finPushTimer = null;
+        await pushFinanceToCloud();
+      }
+      if (jrnPushTimer) {
+        clearTimeout(jrnPushTimer);
+        jrnPushTimer = null;
+        await pushJournalToCloud();
+      }
+      await nativePullAllDocs(true);
+      return;
+    }
     pushAllToCloud(true);
     pushFinanceToCloud();
     pushJournalToCloud();
@@ -174,7 +194,13 @@ function setSyncStatus(text, type = 'muted') {
 async function handleSignIn() {
   const bridge = getNativeBridge();
   if (bridge) {
-    bridge.openNativeTab?.('settings');
+    if (typeof bridge.startGooglePairing === 'function') {
+      bridge.startGooglePairing();
+    } else if (typeof bridge.openNativeSettings === 'function') {
+      bridge.openNativeSettings();
+    } else {
+      bridge.openNativeTab?.('settings');
+    }
     return;
   }
   if (!isConfigured || !auth || !fbSdk) {
@@ -203,7 +229,11 @@ async function handleSignIn() {
 async function handleSignOut() {
   const bridge = getNativeBridge();
   if (bridge) {
-    bridge.openNativeTab?.('settings');
+    if (typeof bridge.openNativeSettings === 'function') {
+      bridge.openNativeSettings();
+    } else {
+      bridge.openNativeTab?.('settings');
+    }
     return;
   }
   if (!auth || !fbSdk) return;
@@ -480,9 +510,11 @@ function stopCloudListeners() {
 
 let lastAppliedHsgMetaStamp = 0;
 
-async function nativePullAllDocs() {
+async function nativePullAllDocs(showDoneToast = false) {
   const bridge = getNativeBridge();
   if (!bridge || typeof bridge.pullAllDocs !== 'function') return;
+  if (nativePullInFlight) return;
+  nativePullInFlight = true;
   setSyncStatus(canSyncToCloud() ? '↻ Đang kết nối...' : 'Chưa ghép nối', canSyncToCloud() ? 'syncing' : 'muted');
 
   try {
@@ -591,12 +623,17 @@ async function nativePullAllDocs() {
     if (res?.ok) {
       scheduleWidgetSnapshotPush();
       setSyncStatus('● Đã đồng bộ', 'ok');
+      if (showDoneToast && typeof showToast === 'function') {
+        showToast('Đã đồng bộ dữ liệu mới nhất từ Cloud!');
+      }
     } else {
       setSyncStatus('Ngoại tuyến', 'muted');
     }
   } catch (err) {
     console.error('Native pull error:', err);
     setSyncStatus('Ngoại tuyến', 'muted');
+  } finally {
+    nativePullInFlight = false;
   }
 }
 
@@ -1525,11 +1562,11 @@ function applyNativeAuthUi(info) {
     if (nm) nm.textContent = info.displayName || info.email || 'StudyOS Android';
     const em = document.getElementById('sync-user-email');
     if (em) em.textContent = info.email || info.uid || '';
-    if (signOutBtn) signOutBtn.textContent = '⚙ Tài khoản';
+    if (signOutBtn) signOutBtn.textContent = '⚙ Cài đặt';
   } else {
     outBox?.classList.remove('hidden');
     inBox?.classList.add('hidden');
-    if (signInBtn) signInBtn.textContent = '🔗 Ghép nối trong Cài đặt';
+    if (signInBtn) signInBtn.textContent = '🔐 Đăng nhập Google 1 chạm';
     setSyncStatus('Chưa ghép nối', 'muted');
   }
 }
@@ -1558,6 +1595,125 @@ window.__onStudyOSNativeAuthChanged = function (authPayload) {
   }
 };
 
+window.__onStudyOSNativeResumeSync = function () {
+  if (
+    isNativeBridgeMode() &&
+    canSyncToCloud() &&
+    !pushTimer &&
+    !finPushTimer &&
+    !jrnPushTimer &&
+    !isApplyingRemote &&
+    !nativePullInFlight
+  ) {
+    nativePullAllDocs(false);
+  }
+};
+
+function ensureViewportMetaTag() {
+  let meta = document.querySelector('meta[name="viewport"]');
+  if (!meta) {
+    meta = document.createElement('meta');
+    meta.name = 'viewport';
+    document.head?.appendChild(meta);
+  }
+  return meta;
+}
+
+function updateNativeDesktopModeButtonUi(desktopEnabled) {
+  const btn = document.getElementById('btn-native-desktop-mode');
+  if (!btn) return;
+  const active = Boolean(desktopEnabled);
+  btn.classList.toggle('is-desktop-active', active);
+  btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  btn.textContent = active
+    ? '📱 Quay về giao diện điện thoại'
+    : '🖥 Xem kiểu máy tính (PC)';
+}
+
+window.__applyStudyOSViewportMode = function (
+  desktopEnabled,
+  desktopWidthPx = 1120,
+  initScale = 0.32,
+  showNotice = false
+) {
+  const enabled = Boolean(desktopEnabled);
+  const safeWidth = Math.max(980, Math.min(1440, Number(desktopWidthPx) || 1120));
+  const rawScale = Number(initScale);
+  const safeScale = Number.isFinite(rawScale) ? Math.max(0.25, Math.min(1.0, rawScale)) : 0.32;
+  const meta = ensureViewportMetaTag();
+
+  if (enabled) {
+    document.body.classList.remove('mobile-menu-open');
+    document.body.classList.add('android-desktop-mode');
+    meta.setAttribute(
+      'content',
+      `width=${safeWidth}, initial-scale=${safeScale.toFixed(3)}, minimum-scale=0.25, maximum-scale=3.0, user-scalable=yes`
+    );
+  } else {
+    document.body.classList.remove('android-desktop-mode');
+    meta.setAttribute(
+      'content',
+      'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no'
+    );
+    requestAnimationFrame(() => {
+      if (!document.body.classList.contains('android-desktop-mode')) {
+        meta.setAttribute('content', 'width=device-width, initial-scale=1.0');
+      }
+    });
+  }
+
+  updateNativeDesktopModeButtonUi(enabled);
+
+  setTimeout(() => {
+    window.dispatchEvent(new Event('resize'));
+    window.StudyOSMotion?.refreshAllSlidingPills?.(true);
+    const calView = document.getElementById('view-calendar');
+    if (calView && calView.classList.contains('active') && typeof window.renderCalendar === 'function') {
+      window.renderCalendar();
+    }
+  }, 90);
+
+  if (showNotice && typeof showToast === 'function') {
+    showToast(
+      enabled
+        ? 'Đã bật chế độ Xem kiểu máy tính (chụm 2 ngón để zoom)'
+        : 'Đã chuyển về giao diện chuẩn điện thoại'
+    );
+  }
+};
+
+function injectNativeDisplayModeButton() {
+  const bridge = getNativeBridge();
+  if (!bridge) return;
+  const footer = document.querySelector('.sidebar-footer');
+  const syncBox = document.getElementById('cloud-sync-box');
+  if (!footer || document.getElementById('btn-native-desktop-mode')) return;
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.id = 'btn-native-desktop-mode';
+  btn.className = 'btn-ghost btn-sm full-btn native-mode-toggle-btn';
+  btn.addEventListener('click', () => {
+    const b = getNativeBridge();
+    if (!b || typeof b.setDesktopMode !== 'function') return;
+    const current = typeof b.isDesktopMode === 'function'
+      ? Boolean(b.isDesktopMode())
+      : document.body.classList.contains('android-desktop-mode');
+    b.setDesktopMode(!current);
+  });
+
+  if (syncBox && syncBox.parentNode === footer) {
+    syncBox.insertAdjacentElement('afterend', btn);
+  } else {
+    footer.insertBefore(btn, footer.firstChild);
+  }
+
+  const initialDesktop = typeof bridge.isDesktopMode === 'function'
+    ? Boolean(bridge.isDesktopMode())
+    : document.body.classList.contains('android-desktop-mode');
+  updateNativeDesktopModeButtonUi(initialDesktop);
+}
+
 // ================= GIAO DIỆN MOBILE: CHỈ DÙNG NÚT ☰ GÓC TRÊN TRÁI =================
 function initMobileNavigation() {
   if (document.getElementById('mobile-menu-fab')) return;
@@ -1583,6 +1739,11 @@ function initMobileNavigation() {
   const syncMenuFabVisibility = (tabName) => {
     menuBtn.classList.toggle('hidden', tabName === 'pomodoro');
   };
+  window.__syncMobileMenuFab = syncMenuFabVisibility;
+  const activeViewId = document.querySelector('.view.active')?.id || '';
+  if (activeViewId.startsWith('view-')) {
+    syncMenuFabVisibility(activeViewId.slice(5));
+  }
 
   document.querySelector('.nav-menu')?.addEventListener('click', (e) => {
     const btn = e.target.closest('.nav-item');
@@ -1654,6 +1815,7 @@ async function initSyncModule() {
   window.StudyOSHsgSetsSync?.init?.();
 
   if (isNativeBridgeMode()) {
+    injectNativeDisplayModeButton();
     const info = readNativeAuthInfo();
     applyNativeAuthUi(info);
     window.dispatchEvent(new CustomEvent('studyos:auth-changed', {

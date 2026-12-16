@@ -37,8 +37,4 @@
         <item name="colorSurfaceVariant">@color/studyos_bg_card_elevated</item>
         <item name="colorOutline">@color/studyos_border</item>
     </style>
-
-    <style name="Widget.StudyOS.BottomNavIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
-        <item name="android:color">@color/studyos_accent_soft</item>
-    </style>
 </resources>

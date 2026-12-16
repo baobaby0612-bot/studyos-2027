@@ -126,4 +126,32 @@ class NativeWebBridgeTest {
         assertFalse(NativeWebBridgeCodec.isSafeExternalUrl("javascript:alert(1)"))
         assertFalse(NativeWebBridgeCodec.isSafeExternalUrl("file:///etc/passwd"))
     }
+
+    @Test
+    fun computeDesktopViewportSpec_scalesWithinBounds() {
+        val (wPhone, sPhone) = NativeWebBridgeCodec.computeDesktopViewportSpec(360f)
+        assertEquals(1120, wPhone)
+        assertEquals(360f / 1120f, sPhone, 0.001f)
+
+        val (wTiny, sTiny) = NativeWebBridgeCodec.computeDesktopViewportSpec(200f, 1440)
+        assertEquals(1440, wTiny)
+        assertEquals(0.25f, sTiny, 0.001f)
+
+        val (wTablet, sTablet) = NativeWebBridgeCodec.computeDesktopViewportSpec(1280f, 1120)
+        assertEquals(1120, wTablet)
+        assertEquals(1.0f, sTablet, 0.001f)
+    }
+
+    @Test
+    fun resolveRoutePathFromIntent_mapsTabsDatesAndPaths() {
+        assertEquals("?tab=pomodoro", NativeWebBridgeCodec.resolveRoutePathFromIntent("today", null, "?tab=pomodoro"))
+        assertEquals("?tab=mastery", NativeWebBridgeCodec.resolveRoutePathFromIntent(null, null, "tab=mastery"))
+        assertEquals("?tab=calendar&date=2026-12-16", NativeWebBridgeCodec.resolveRoutePathFromIntent("calendar", "2026-12-16", null))
+        assertEquals("?tab=calendar", NativeWebBridgeCodec.resolveRoutePathFromIntent("calendar", "bad-date", null))
+        assertEquals("?tab=journal&date=2026-12-16", NativeWebBridgeCodec.resolveRoutePathFromIntent("journal", "2026-12-16", ""))
+        assertEquals("?tab=pomodoro", NativeWebBridgeCodec.resolveRoutePathFromIntent("focus", null, null))
+        assertEquals("?tab=today", NativeWebBridgeCodec.resolveRoutePathFromIntent("today", "2026-12-16", null))
+        assertEquals("?tab=calendar&date=2026-12-16", NativeWebBridgeCodec.resolveRoutePathFromIntent(null, "2026-12-16", null))
+        assertEquals("", NativeWebBridgeCodec.resolveRoutePathFromIntent(null, null, null))
+    }
 }

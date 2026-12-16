@@ -1760,3 +1760,24 @@
     font-size: 11px;
   }
 }
+
+/* ===================== ANDROID NATIVE WEBVIEW HELPERS ===================== */
+.native-mode-toggle-btn {
+  margin-bottom: 6px;
+  text-align: center;
+  justify-content: center;
+  border-color: var(--border-light);
+}
+
+.native-mode-toggle-btn.is-desktop-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-hover);
+  font-weight: 600;
+}
+
+body.android-desktop-mode .mobile-menu-fab,
+body.android-desktop-mode .mobile-sidebar-backdrop {
+  display: none !important;
+}
+

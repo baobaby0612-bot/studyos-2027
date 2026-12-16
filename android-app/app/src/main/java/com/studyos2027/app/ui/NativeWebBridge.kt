@@ -152,6 +152,42 @@ object NativeWebBridgeCodec {
         }
     }
 
+    const val DESKTOP_VIEWPORT_WIDTH_PX = 1120
+
+    fun computeDesktopViewportSpec(
+        screenWidthDp: Float,
+        desktopWidthPx: Int = DESKTOP_VIEWPORT_WIDTH_PX
+    ): Pair<Int, Float> {
+        val safeWidth = desktopWidthPx.coerceIn(980, 1440)
+        val scale = (screenWidthDp.coerceAtLeast(320f) / safeWidth.toFloat()).coerceIn(0.25f, 1.0f)
+        return safeWidth to scale
+    }
+
+    private val ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+
+    fun resolveRoutePathFromIntent(
+        tab: String?,
+        dateIso: String?,
+        webPath: String?
+    ): String {
+        val cleanPath = webPath?.trim().orEmpty()
+        if (cleanPath.isNotEmpty()) {
+            return if (cleanPath.startsWith("?")) cleanPath else "?${cleanPath.trimStart('/')}"
+        }
+        val cleanDate = dateIso?.trim().orEmpty()
+        val validDate = ISO_DATE_REGEX.matches(cleanDate)
+        return when (tab?.trim()?.lowercase().orEmpty()) {
+            "calendar" -> if (validDate) "?tab=calendar&date=$cleanDate" else "?tab=calendar"
+            "journal" -> if (validDate) "?tab=journal&date=$cleanDate" else "?tab=journal"
+            "pomodoro", "focus" -> "?tab=pomodoro"
+            "mastery" -> "?tab=mastery"
+            "analytics" -> "?tab=analytics"
+            "finance" -> "?tab=finance"
+            "today" -> "?tab=today"
+            else -> if (validDate) "?tab=calendar&date=$cleanDate" else ""
+        }
+    }
+
     fun isSafeExternalUrl(rawUrl: String?): Boolean {
         val clean = rawUrl?.trim().orEmpty()
         if (clean.isEmpty()) return false
@@ -171,7 +207,10 @@ class NativeWebBridge(
     private val onEvaluateJs: (String) -> Unit,
     private val onOpenNativeTab: (String) -> Unit,
     private val onPinWidget: (String) -> Unit,
-    private val onOpenExternalUrl: (String) -> Unit
+    private val onOpenExternalUrl: (String) -> Unit,
+    private val onOpenNativeSettings: () -> Unit = {},
+    private val onStartGooglePairing: () -> Unit = {},
+    private val onSetDesktopMode: (Boolean) -> Unit = {}
 ) {
 
     private val appContext = context.applicationContext
@@ -416,7 +455,31 @@ class NativeWebBridge(
 
     @JavascriptInterface
     fun openNativeTab(tab: String) {
-        mainHandler.post { onOpenNativeTab(tab.trim()) }
+        val clean = tab.trim()
+        if (clean.equals("settings", ignoreCase = true)) {
+            mainHandler.post { onOpenNativeSettings() }
+        } else {
+            mainHandler.post { onOpenNativeTab(clean) }
+        }
+    }
+
+    @JavascriptInterface
+    fun openNativeSettings() {
+        mainHandler.post { onOpenNativeSettings() }
+    }
+
+    @JavascriptInterface
+    fun startGooglePairing() {
+        mainHandler.post { onStartGooglePairing() }
+    }
+
+    @JavascriptInterface
+    fun isDesktopMode(): Boolean = repo.isWebDesktopMode()
+
+    @JavascriptInterface
+    fun setDesktopMode(enabled: Boolean) {
+        repo.setWebDesktopMode(enabled)
+        mainHandler.post { onSetDesktopMode(enabled) }
     }
 
     @JavascriptInterface

@@ -4,9 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.studyos2027.app.R
 import com.studyos2027.app.alarm.StudyOSAlarmScheduler
 import com.studyos2027.app.data.AppSyncBus
@@ -22,15 +20,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var tokenStore: SecureTokenStore
     private lateinit var repo: SnapshotRepository
-    private lateinit var bottomNav: BottomNavigationView
-
-    private var todayFragment: TodayFragment? = null
-    private var calendarFragment: WeekCalendarFragment? = null
     private var studyOsFragment: StudyOSWebFragment? = null
-    private var settingsFragment: SettingsFragment? = null
-
-    private var currentTag: String = TAG_TODAY
-    private var isProgrammaticNavChange = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,17 +31,7 @@ class MainActivity : AppCompatActivity() {
         StudyOSAlarmScheduler.ensureChannels(this)
         WidgetSyncWorker.schedulePeriodic(this)
 
-        bottomNav = findViewById(R.id.bottom_nav)
-        initFragments(savedInstanceState)
-        setupBottomNav()
-
-        if (savedInstanceState == null) {
-            selectTab(TAB_TODAY)
-        } else {
-            val savedTab = savedInstanceState.getString(STATE_ACTIVE_TAB, TAB_TODAY)
-            selectTab(savedTab)
-        }
-
+        initWebFragment(savedInstanceState)
         handleIncomingIntent(intent)
         maybeTriggerBackgroundRefresh()
     }
@@ -62,129 +42,34 @@ class MainActivity : AppCompatActivity() {
         handleIncomingIntent(intent)
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putString(STATE_ACTIVE_TAB, tagToTabName(currentTag))
-    }
-
-    private fun initFragments(savedInstanceState: Bundle?) {
+    private fun initWebFragment(savedInstanceState: Bundle?) {
         val fm = supportFragmentManager
         if (savedInstanceState != null) {
-            todayFragment = fm.findFragmentByTag(TAG_TODAY) as? TodayFragment
-            calendarFragment = fm.findFragmentByTag(TAG_CALENDAR) as? WeekCalendarFragment
             studyOsFragment = fm.findFragmentByTag(TAG_STUDYOS) as? StudyOSWebFragment
-            settingsFragment = fm.findFragmentByTag(TAG_SETTINGS) as? SettingsFragment
-        }
-
-        val tx = fm.beginTransaction()
-        if (todayFragment == null) {
-            todayFragment = TodayFragment()
-            tx.add(R.id.main_fragment_container, todayFragment!!, TAG_TODAY)
-        }
-        if (calendarFragment == null) {
-            calendarFragment = WeekCalendarFragment()
-            tx.add(R.id.main_fragment_container, calendarFragment!!, TAG_CALENDAR).hide(calendarFragment!!)
         }
         if (studyOsFragment == null) {
             studyOsFragment = StudyOSWebFragment()
-            tx.add(R.id.main_fragment_container, studyOsFragment!!, TAG_STUDYOS).hide(studyOsFragment!!)
-        }
-        if (settingsFragment == null) {
-            settingsFragment = SettingsFragment()
-            tx.add(R.id.main_fragment_container, settingsFragment!!, TAG_SETTINGS).hide(settingsFragment!!)
-        }
-        tx.commitNow()
-    }
-
-    private fun setupBottomNav() {
-        bottomNav.setOnItemSelectedListener { item ->
-            if (isProgrammaticNavChange) return@setOnItemSelectedListener true
-            when (item.itemId) {
-                R.id.nav_today -> {
-                    showFragmentByTag(TAG_TODAY)
-                    true
-                }
-                R.id.nav_calendar -> {
-                    showFragmentByTag(TAG_CALENDAR)
-                    true
-                }
-                R.id.nav_studyos -> {
-                    showFragmentByTag(TAG_STUDYOS)
-                    true
-                }
-                R.id.nav_settings -> {
-                    showFragmentByTag(TAG_SETTINGS)
-                    true
-                }
-                else -> false
-            }
+            fm.beginTransaction()
+                .replace(R.id.main_fragment_container, studyOsFragment!!, TAG_STUDYOS)
+                .commitNow()
         }
     }
 
-    fun openTodayTab() = selectTab(TAB_TODAY)
-
-    fun openCalendarTab(isoDate: String? = null) {
-        if (!isoDate.isNullOrBlank()) {
-            calendarFragment?.focusDate(isoDate)
-        }
-        selectTab(TAB_CALENDAR)
+    fun openSettingsScreen() {
+        startActivity(Intent(this, SettingsActivity::class.java))
     }
 
-    fun openStudyOSTab(webPath: String? = null) {
-        studyOsFragment?.setPendingWebPath(webPath)
-        selectTab(TAB_STUDYOS)
-    }
-
-    fun openSettingsTab() = selectTab(TAB_SETTINGS)
-
-    private fun selectTab(tabName: String) {
-        val (tag, menuId) = when (tabName.lowercase()) {
-            TAB_CALENDAR -> TAG_CALENDAR to R.id.nav_calendar
-            TAB_STUDYOS -> TAG_STUDYOS to R.id.nav_studyos
-            TAB_SETTINGS -> TAG_SETTINGS to R.id.nav_settings
-            else -> TAG_TODAY to R.id.nav_today
-        }
-        showFragmentByTag(tag)
-        if (bottomNav.selectedItemId != menuId) {
-            isProgrammaticNavChange = true
-            bottomNav.selectedItemId = menuId
-            isProgrammaticNavChange = false
-        }
-    }
-
-    private fun showFragmentByTag(targetTag: String) {
-        currentTag = targetTag
-        val all: List<Pair<String, Fragment?>> = listOf(
-            TAG_TODAY to todayFragment,
-            TAG_CALENDAR to calendarFragment,
-            TAG_STUDYOS to studyOsFragment,
-            TAG_SETTINGS to settingsFragment
-        )
-        val tx = supportFragmentManager.beginTransaction()
-        for ((tag, frag) in all) {
-            if (frag == null) continue
-            if (tag == targetTag) {
-                tx.show(frag)
-            } else {
-                tx.hide(frag)
-            }
-        }
-        tx.commitAllowingStateLoss()
-    }
-
-    private fun tagToTabName(tag: String): String {
-        return when (tag) {
-            TAG_CALENDAR -> TAB_CALENDAR
-            TAG_STUDYOS -> TAB_STUDYOS
-            TAG_SETTINGS -> TAB_SETTINGS
-            else -> TAB_TODAY
+    fun openStudyOSRoute(webPath: String?) {
+        val clean = webPath?.trim().orEmpty()
+        if (clean.isNotEmpty()) {
+            studyOsFragment?.setPendingWebPath(clean)
         }
     }
 
     private fun handleIncomingIntent(incoming: Intent?) {
         if (incoming == null) return
 
-        // 1. Deep-link studyos://pair?payload=...
+        // 1. Deep-link studyos://pair?payload=... or studyos://open?...
         val data = incoming.data
         if (data != null && data.scheme.equals("studyos", ignoreCase = true)) {
             if (data.host.equals("pair", ignoreCase = true)) {
@@ -195,33 +80,28 @@ class MainActivity : AppCompatActivity() {
                 val qTab = data.getQueryParameter("tab")
                 val qDate = data.getQueryParameter("date")
                 val qWeb = data.getQueryParameter("path")
-                routeToTab(qTab, qDate, qWeb)
+                routeFromIntent(qTab, qDate, qWeb)
                 return
             }
         }
 
-        // 2. Notification / Shortcut Intent extras
+        // 2. Notification / Shortcut / Widget Intent extras
         val openTab = incoming.getStringExtra(EXTRA_OPEN_TAB)
         val openDate = incoming.getStringExtra(EXTRA_OPEN_DATE)
         val webPath = incoming.getStringExtra(EXTRA_WEB_PATH)
         if (!openTab.isNullOrBlank() || !openDate.isNullOrBlank() || !webPath.isNullOrBlank()) {
-            routeToTab(openTab, openDate, webPath)
+            routeFromIntent(openTab, openDate, webPath)
         }
     }
 
-    private fun routeToTab(tab: String?, dateIso: String?, webPath: String?) {
-        when (tab?.trim()?.lowercase()) {
-            TAB_CALENDAR -> openCalendarTab(dateIso)
-            TAB_STUDYOS -> openStudyOSTab(webPath)
-            TAB_SETTINGS -> openSettingsTab()
-            TAB_TODAY -> openTodayTab()
-            else -> {
-                if (!dateIso.isNullOrBlank()) {
-                    openCalendarTab(dateIso)
-                } else if (!webPath.isNullOrBlank()) {
-                    openStudyOSTab(webPath)
-                }
-            }
+    private fun routeFromIntent(tab: String?, dateIso: String?, webPath: String?) {
+        if (tab?.trim().equals(TAB_SETTINGS, ignoreCase = true)) {
+            openSettingsScreen()
+            return
+        }
+        val resolvedRoute = NativeWebBridgeCodec.resolveRoutePathFromIntent(tab, dateIso, webPath)
+        if (resolvedRoute.isNotEmpty()) {
+            openStudyOSRoute(resolvedRoute)
         }
     }
 
@@ -237,11 +117,12 @@ class MainActivity : AppCompatActivity() {
         }
         tokenStore.savePairing(parsed)
         WidgetSyncWorker.schedulePeriodic(this)
-        AppSyncBus.notifyUpdated()
-        selectTab(TAB_SETTINGS)
+        AppSyncBus.notifyUpdated(fromWeb = false)
+
+        val accountLabel = parsed.email.ifEmpty { parsed.uid }
         Toast.makeText(
             this,
-            "Đã ghép nối 1 chạm (${parsed.email.ifEmpty { parsed.uid }})!",
+            "Đã ghép nối 1 chạm ($accountLabel) — Đang tải dữ liệu StudyOS!",
             Toast.LENGTH_SHORT
         ).show()
 
@@ -274,10 +155,6 @@ class MainActivity : AppCompatActivity() {
         const val TAB_STUDYOS = "studyos"
         const val TAB_SETTINGS = "settings"
 
-        private const val TAG_TODAY = "frag_today"
-        private const val TAG_CALENDAR = "frag_calendar"
         private const val TAG_STUDYOS = "frag_studyos"
-        private const val TAG_SETTINGS = "frag_settings"
-        private const val STATE_ACTIVE_TAB = "state_active_tab"
     }
 }

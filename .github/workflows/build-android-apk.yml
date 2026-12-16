@@ -91,10 +91,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-latest
-          name: StudyOS 2027 Android Hybrid (Latest)
+          name: StudyOS 2027 Android v2.1.0 (Latest)
           body: |
             Bản dựng tự động từ commit `${{ github.sha }}`.
-            - Tải `StudyOS-2027.apk` để cài đặt App Hybrid All-in-One trên Android 8.0+ (Tab Native Hôm nay & Lịch tuần + WebEngine Offline-First + 4 Home Screen Widgets + Nhắc lịch Native).
+            - Tải `StudyOS-2027.apk` để cài đặt trên Android 8.0+ (Giao diện StudyOS Web toàn màn hình giống hệt máy tính + nút bật/tắt Xem kiểu máy tính PC + 4 Home Screen Widgets + Popup chỉnh nhanh + Nhắc lịch Native).
           files: android-app/StudyOS-2027.apk
           prerelease: false
           make_latest: true

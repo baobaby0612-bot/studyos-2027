@@ -13,6 +13,7 @@ import com.studyos2027.app.R
 import com.studyos2027.app.data.ScheduleFilter
 import com.studyos2027.app.data.ScheduleTimelineBuilder
 import com.studyos2027.app.data.SnapshotRepository
+import com.studyos2027.app.ui.DeepLinkHelper
 import com.studyos2027.app.ui.MainActivity
 import java.time.LocalDate
 import java.time.LocalTime
@@ -64,14 +65,13 @@ class TodayScheduleWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.tv_sched_header, headerText)
             views.setTextViewText(R.id.tv_sched_count, items.size.toString())
 
-            val dayOverviewPi = WidgetUpdater.createDayOverviewPendingIntent(
+            val openCalendarPi = DeepLinkHelper.createWebPendingIntent(
                 context,
                 2000 + appWidgetId,
-                appWidgetId,
-                todayIso
+                "?tab=calendar&date=$todayIso"
             )
-            views.setOnClickPendingIntent(R.id.tv_sched_header, dayOverviewPi)
-            views.setOnClickPendingIntent(R.id.tv_sched_count, dayOverviewPi)
+            views.setOnClickPendingIntent(R.id.tv_sched_header, openCalendarPi)
+            views.setOnClickPendingIntent(R.id.tv_sched_count, openCalendarPi)
 
             val refreshIntent = Intent(context, WidgetActionReceiver::class.java).apply {
                 action = WidgetActionReceiver.ACTION_REFRESH_WIDGETS

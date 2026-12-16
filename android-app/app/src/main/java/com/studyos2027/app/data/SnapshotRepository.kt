@@ -402,6 +402,12 @@ class SnapshotRepository(context: Context) : CalendarStateStorage {
         }
     }
 
+    fun isWebDesktopMode(): Boolean = prefs.getBoolean(KEY_WEB_DESKTOP_MODE, false)
+
+    fun setWebDesktopMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WEB_DESKTOP_MODE, enabled).apply()
+    }
+
     private fun configKey(appWidgetId: Int) = "widget_cfg_$appWidgetId"
     private fun weekOffsetKey(appWidgetId: Int) = "widget_week_offset_$appWidgetId"
 
@@ -414,5 +420,6 @@ class SnapshotRepository(context: Context) : CalendarStateStorage {
         private const val KEY_LAST_SYNC_AT = "last_sync_at"
         private const val KEY_LAST_SYNC_ERROR = "last_sync_error"
         private const val KEY_CLIENT_ID = "client_id"
+        private const val KEY_WEB_DESKTOP_MODE = "web_desktop_mode"
     }
 }

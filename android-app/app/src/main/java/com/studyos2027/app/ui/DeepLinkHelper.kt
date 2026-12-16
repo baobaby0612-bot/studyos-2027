@@ -60,9 +60,9 @@ object DeepLinkHelper {
     }
 
     fun createWebPendingIntent(context: Context, requestCode: Int, relativePath: String): PendingIntent {
-        val intent = Intent(context, WebLauncherActivity::class.java).apply {
+        val intent = Intent(context, MainActivity::class.java).apply {
             putExtra(EXTRA_WEB_PATH, relativePath)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         return PendingIntent.getActivity(
             context,
