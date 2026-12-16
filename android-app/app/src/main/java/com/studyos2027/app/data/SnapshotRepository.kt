@@ -49,19 +49,23 @@ object SnapshotActionOverlay {
     }
 }
 
-class SnapshotRepository(context: Context) {
+class SnapshotRepository(context: Context) : CalendarStateStorage {
 
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE)
     private val widgetPrefs = appContext.getSharedPreferences(WIDGET_CONFIG_PREFS, Context.MODE_PRIVATE)
     private val tokenStore = SecureTokenStore(appContext)
     private val restClient = FirebaseRestClient(tokenStore)
+    private val calendarStore = CalendarDocumentStore(appContext)
+    private val syncEngine = CalendarSyncEngine(RestCalendarRemoteGateway(restClient), this)
 
     fun isPaired(): Boolean = tokenStore.getCredentials() != null
 
     fun getPairedEmail(): String = tokenStore.getCredentials()?.email.orEmpty()
 
-    fun getClientId(): String {
+    fun getCalendarDocumentStore(): CalendarDocumentStore = calendarStore
+
+    override fun getClientId(): String {
         val existing = prefs.getString(KEY_CLIENT_ID, "")?.trim().orEmpty()
         if (existing.isNotEmpty()) return existing
         val created = "and_" + UUID.randomUUID().toString().replace("-", "").take(10)
@@ -73,7 +77,19 @@ class SnapshotRepository(context: Context) {
 
     fun getLastSyncError(): String = prefs.getString(KEY_LAST_SYNC_ERROR, "").orEmpty()
 
-    fun loadCachedSnapshotJson(): JSONObject? {
+    override fun loadCachedCalendarJson(): JSONObject? = calendarStore.loadCalendarJson()
+
+    override fun saveCachedCalendarJson(json: JSONObject, updatedAt: Long) {
+        calendarStore.saveCalendarJson(json, updatedAt)
+    }
+
+    override fun getPendingMutations(): List<CalendarMutation> = calendarStore.getPendingMutations()
+
+    override fun clearPendingMutations(syncedIds: Set<String>?) {
+        calendarStore.clearPendingMutations(syncedIds)
+    }
+
+    override fun loadCachedSnapshotJson(): JSONObject? {
         val raw = prefs.getString(KEY_SNAPSHOT_JSON, null) ?: return null
         return try {
             JSONObject(raw)
@@ -82,15 +98,64 @@ class SnapshotRepository(context: Context) {
         }
     }
 
+    override fun saveSyncSuccess(snapshotJson: JSONObject, syncAt: Long) {
+        prefs.edit()
+            .putString(KEY_SNAPSHOT_JSON, snapshotJson.toString())
+            .putLong(KEY_LAST_SYNC_AT, syncAt)
+            .putString(KEY_LAST_SYNC_ERROR, "")
+            .apply()
+    }
+
+    override fun saveSyncError(message: String) {
+        prefs.edit().putString(KEY_LAST_SYNC_ERROR, message).apply()
+    }
+
     fun loadCachedSnapshot(): WidgetSnapshot {
         val today = LocalDate.now().toString()
         val json = loadCachedSnapshotJson() ?: return WidgetSnapshot(todayISO = today)
         return SnapshotParser.parse(json, today)
     }
 
-    fun getPendingActions(): List<PendingWidgetAction> = readActionList(KEY_PENDING_ACTIONS)
+    fun getPendingMutationCount(): Int = calendarStore.getPendingMutations().size + getLegacyPendingActions().size
 
-    private fun getReconcilingActions(): List<PendingWidgetAction> = readActionList(KEY_RECONCILING_ACTIONS)
+    fun getPendingActions(): List<PendingWidgetAction> {
+        val legacy = getLegacyPendingActions()
+        val fromCal = calendarStore.getPendingMutations().map { m ->
+            when (m) {
+                is CalendarMutation.ToggleGoal -> PendingWidgetAction(
+                    id = m.id,
+                    type = m.type,
+                    isoDate = m.isoDate,
+                    goalId = m.goalId,
+                    goalIndex = m.goalIndex,
+                    done = m.done,
+                    createdAt = m.createdAt
+                )
+                else -> PendingWidgetAction(
+                    id = m.id,
+                    type = m.type,
+                    isoDate = LocalDate.now().toString(),
+                    goalId = "",
+                    goalIndex = -1,
+                    done = false,
+                    createdAt = m.createdAt
+                )
+            }
+        }
+        return (legacy + fromCal).distinctBy { it.id }
+    }
+
+    override fun getLegacyPendingActions(): List<PendingWidgetAction> = readActionList(KEY_PENDING_ACTIONS)
+
+    override fun clearLegacyPendingActions() {
+        writeActionList(KEY_PENDING_ACTIONS, emptyList())
+    }
+
+    override fun getLegacyReconcilingActions(): List<PendingWidgetAction> = readActionList(KEY_RECONCILING_ACTIONS)
+
+    override fun saveLegacyReconcilingActions(actions: List<PendingWidgetAction>) {
+        writeActionList(KEY_RECONCILING_ACTIONS, actions)
+    }
 
     private fun readActionList(key: String): List<PendingWidgetAction> {
         val raw = prefs.getString(key, null) ?: return emptyList()
@@ -111,6 +176,24 @@ class SnapshotRepository(context: Context) {
         val arr = JSONArray()
         actions.forEach { arr.put(it.toJson()) }
         prefs.edit().putString(key, arr.toString()).apply()
+    }
+
+    @Synchronized
+    fun enqueueMutation(mutation: CalendarMutation): Boolean {
+        val baseSnapshot = loadCachedSnapshotJson()
+        if (calendarStore.loadCalendarJson() == null && baseSnapshot != null) {
+            val seeded = seedCalendarFromSnapshot(baseSnapshot)
+            calendarStore.saveCalendarJson(seeded, System.currentTimeMillis())
+        }
+        calendarStore.enqueueMutation(mutation)
+        val updatedCal = calendarStore.applyMutationLocally(mutation, getClientId())
+        val rebuiltSnapshot = calendarStore.buildSnapshotFromCalendar(
+            calendarJson = updatedCal,
+            baseSnapshotJson = baseSnapshot,
+            todayIso = LocalDate.now().toString()
+        )
+        prefs.edit().putString(KEY_SNAPSHOT_JSON, rebuiltSnapshot.toString()).apply()
+        return true
     }
 
     @Synchronized
@@ -141,18 +224,16 @@ class SnapshotRepository(context: Context) {
         prefs.edit().putString(KEY_SNAPSHOT_JSON, json.toString()).apply()
 
         val now = System.currentTimeMillis()
-        val act = PendingWidgetAction(
+        val resolvedGoalId = targetObj.optString("id", goalId)
+        val mutation = CalendarMutation.ToggleGoal(
             id = "wa_${now}_${UUID.randomUUID().toString().take(6)}",
-            type = "toggle_goal",
+            createdAt = now,
             isoDate = isoDate,
-            goalId = targetObj.optString("id", goalId),
+            goalId = resolvedGoalId,
             goalIndex = resolvedIndex,
-            done = newDone,
-            createdAt = now
+            done = newDone
         )
-        val pending = getPendingActions().toMutableList()
-        pending.add(act)
-        writeActionList(KEY_PENDING_ACTIONS, pending.takeLast(50))
+        enqueueMutation(mutation)
         return true
     }
 
@@ -160,71 +241,25 @@ class SnapshotRepository(context: Context) {
         if (!isPaired()) {
             return SyncOutcome.Error("Chưa kết nối tài khoản StudyOS")
         }
+        return syncEngine.syncCalendarAndWidgets(LocalDate.now().toString())
+    }
 
-        var pushedCount = 0
-        val pending = getPendingActions()
-        val reconciling = getReconcilingActions()
-            .filter { System.currentTimeMillis() - it.createdAt < 24 * 60 * 60 * 1000L }
-
-        if (pending.isNotEmpty()) {
-            val combinedToSend = (reconciling + pending)
-                .distinctBy { it.id }
-                .takeLast(40)
-            val arr = JSONArray()
-            combinedToSend.forEach { arr.put(it.toJson()) }
-
-            val payload = JSONObject()
-                .put("updatedAt", System.currentTimeMillis())
-                .put("clientId", getClientId())
-                .put("actions", arr)
-
-            when (val pushRes = restClient.pushWidgetActions(payload)) {
-                is ActionsPushResult.Success -> {
-                    pushedCount = pending.size
-                    writeActionList(KEY_PENDING_ACTIONS, emptyList())
-                    writeActionList(KEY_RECONCILING_ACTIONS, combinedToSend)
-                }
-                is ActionsPushResult.Error -> {
-                    prefs.edit().putString(KEY_LAST_SYNC_ERROR, pushRes.message).apply()
-                    return SyncOutcome.Error(pushRes.message)
-                }
-            }
+    private fun seedCalendarFromSnapshot(snapshotJson: JSONObject): JSONObject {
+        val settings = JSONObject()
+        snapshotJson.optJSONObject("countdowns")?.let { cd ->
+            settings.put("hsgDate", cd.optString("hsgDate", "2027-01-26"))
+            settings.put("thptDate", cd.optString("thptDate", "2027-06-11"))
         }
+        snapshotJson.optJSONObject("widgetStudio")?.let { settings.put("widgetStudio", it) }
+        snapshotJson.optJSONObject("reminders")?.let { settings.put("reminders", it) }
 
-        return when (val fetchRes = restClient.fetchWidgetSnapshot()) {
-            is SnapshotFetchResult.Success -> {
-                val remoteJson = fetchRes.data
-                val remoteGenAt = remoteJson.optLong("generatedAt", 0L)
-                val stillPending = getPendingActions()
-                val activeReconciling = getReconcilingActions()
-                    .filter { remoteGenAt <= it.createdAt + 2000L }
-
-                SnapshotActionOverlay.applyActionsToSnapshotJson(
-                    snapshotJson = remoteJson,
-                    actions = activeReconciling + stillPending,
-                    onlyIfNewerThanGeneratedAt = true
-                )
-
-                writeActionList(KEY_RECONCILING_ACTIONS, activeReconciling)
-                prefs.edit()
-                    .putString(KEY_SNAPSHOT_JSON, remoteJson.toString())
-                    .putLong(KEY_LAST_SYNC_AT, System.currentTimeMillis())
-                    .putString(KEY_LAST_SYNC_ERROR, "")
-                    .apply()
-
-                val parsed = SnapshotParser.parse(remoteJson, LocalDate.now().toString())
-                SyncOutcome.Success(parsed, pushedCount)
-            }
-            is SnapshotFetchResult.NotFound -> {
-                val msg = "Chưa có dữ liệu Widget trên Cloud. Hãy mở StudyOS Web → 📱 Widget Android → Đẩy lại dữ liệu."
-                prefs.edit().putString(KEY_LAST_SYNC_ERROR, msg).apply()
-                SyncOutcome.NotFound(msg)
-            }
-            is SnapshotFetchResult.Error -> {
-                prefs.edit().putString(KEY_LAST_SYNC_ERROR, fetchRes.message).apply()
-                SyncOutcome.Error(fetchRes.message)
-            }
-        }
+        return JSONObject()
+            .put("settings", settings)
+            .put("fixedTkb", snapshotJson.optJSONArray("fixedTkb") ?: JSONArray())
+            .put("schoolSchedule", snapshotJson.optJSONObject("schoolSchedule") ?: JSONObject())
+            .put("schoolDayTasks", snapshotJson.optJSONObject("schoolDayTasks") ?: JSONObject())
+            .put("tasks", snapshotJson.optJSONArray("tasks") ?: JSONArray())
+            .put("goals", snapshotJson.optJSONObject("goalsByDate") ?: JSONObject())
     }
 
     fun getWidgetConfig(appWidgetId: Int, snapshot: WidgetSnapshot = loadCachedSnapshot()): WidgetConfig {

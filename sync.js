@@ -975,9 +975,141 @@ function encodeBase64UrlUtf8(str) {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
+const isAndroidAuthMode = (() => {
+  try {
+    return new URLSearchParams(window.location.search).get('androidAuth') === '1';
+  } catch {
+    return false;
+  }
+})();
+
+let androidAuthAutoRedirected = false;
+let androidAuthDismissed = false;
+
+function getAndroidPairingUri() {
+  const payload = window.StudyOSCloudAuth?.getPairingPayload?.();
+  return payload ? `studyos://pair?payload=${encodeURIComponent(payload)}` : null;
+}
+
+function escapeBannerHtml(str) {
+  if (typeof window.escapeHtml === 'function') return window.escapeHtml(str);
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderAndroidAuthBanner() {
+  const existing = document.getElementById('android-auth-banner');
+  if (!isAndroidAuthMode || androidAuthDismissed) {
+    existing?.remove();
+    return;
+  }
+
+  let banner = existing;
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'android-auth-banner';
+    banner.className = 'android-auth-banner';
+    banner.setAttribute('role', 'region');
+    banner.setAttribute('aria-label', 'Ghép nối App StudyOS Android');
+    document.body.appendChild(banner);
+  }
+
+  if (!currentUser) {
+    banner.innerHTML = `
+      <div class="aa-banner-head">
+        <div class="aa-banner-title">📱 Kết nối App StudyOS Android</div>
+        <button type="button" class="btn-icon aa-close-btn" id="btn-aa-close" aria-label="Đóng">✕</button>
+      </div>
+      <p class="aa-banner-desc">
+        Đăng nhập tài khoản Google của bạn để tự động ghép nối &amp; đồng bộ 2 chiều với Widget và App StudyOS Android.
+      </p>
+      <div class="aa-banner-actions">
+        <button type="button" class="btn-primary aa-main-btn" id="btn-aa-signin">
+          🔐 Đăng nhập Google để ghép nối App Android
+        </button>
+      </div>
+    `;
+    document.getElementById('btn-aa-close')?.addEventListener('click', () => {
+      androidAuthDismissed = true;
+      banner.remove();
+    });
+    document.getElementById('btn-aa-signin')?.addEventListener('click', () => {
+      handleSignIn();
+    });
+    return;
+  }
+
+  const payload = window.StudyOSCloudAuth?.getPairingPayload?.();
+  const pairUri = payload ? `studyos://pair?payload=${encodeURIComponent(payload)}` : null;
+  const userLabel = currentUser.email || currentUser.displayName || currentUser.uid || 'Tài khoản Google';
+
+  banner.innerHTML = `
+    <div class="aa-banner-head">
+      <div class="aa-banner-title">${pairUri ? '✅ Sẵn sàng quay lại App StudyOS Android' : '⚠ Chưa tạo được mã ghép nối'}</div>
+      <button type="button" class="btn-icon aa-close-btn" id="btn-aa-close" aria-label="Đóng">✕</button>
+    </div>
+    <p class="aa-banner-desc">
+      Đã đăng nhập: <strong>${escapeBannerHtml(userLabel)}</strong>.
+      ${pairUri
+        ? 'Nếu trình duyệt không tự mở lại App, hãy bấm nút bên dưới hoặc sao chép mã dự phòng.'
+        : 'Hãy thử đăng xuất rồi đăng nhập lại Google để cấp lại phiên ghép nối.'}
+    </p>
+    ${pairUri ? `
+      <div class="aa-banner-actions">
+        <button type="button" class="btn-primary aa-main-btn" id="btn-aa-return">
+          📲 Quay lại App StudyOS Android
+        </button>
+        <button type="button" class="btn-ghost aa-copy-btn" id="btn-aa-copy">
+          📋 Sao chép mã dự phòng
+        </button>
+      </div>
+    ` : ''}
+  `;
+
+  document.getElementById('btn-aa-close')?.addEventListener('click', () => {
+    androidAuthDismissed = true;
+    banner.remove();
+  });
+
+  if (pairUri) {
+    document.getElementById('btn-aa-return')?.addEventListener('click', () => {
+      pushWidgetSnapshotToCloud(false);
+      window.location.href = pairUri;
+    });
+
+    document.getElementById('btn-aa-copy')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(payload);
+        if (typeof showToast === 'function') {
+          showToast('Đã sao chép mã kết nối dự phòng!');
+        }
+      } catch {
+        window.prompt('Sao chép mã kết nối dự phòng dưới đây:', payload);
+      }
+    });
+
+    if (!androidAuthAutoRedirected) {
+      androidAuthAutoRedirected = true;
+      pushWidgetSnapshotToCloud(false);
+      setTimeout(() => {
+        try {
+          window.location.href = pairUri;
+        } catch {}
+      }, 350);
+    }
+  }
+}
+
 window.StudyOSCloudAuth = {
   isSignedIn() {
     return Boolean(currentUser);
+  },
+  isAndroidAuthMode() {
+    return isAndroidAuthMode;
   },
   getUserSummary() {
     if (!currentUser) return null;
@@ -998,6 +1130,9 @@ window.StudyOSCloudAuth = {
       projectId: firebaseConfig.projectId
     };
     return encodeBase64UrlUtf8(JSON.stringify(raw));
+  },
+  getPairingUri() {
+    return getAndroidPairingUri();
   },
   pushWidgetSnapshotNow(showDoneToast = true) {
     return pushWidgetSnapshotToCloud(showDoneToast);
@@ -1101,6 +1236,9 @@ function initSyncModule() {
   initMobileNavigation();
   initMobileCalendarSync();
   window.StudyOSHsgSetsSync?.init?.();
+  if (isAndroidAuthMode) {
+    renderAndroidAuthBanner();
+  }
 
   if (!isConfigured || !auth) {
     setSyncStatus('Chưa cấu hình', 'muted');
@@ -1130,7 +1268,10 @@ function initSyncModule() {
       inBox?.classList.add('hidden');
       setSyncStatus('Chưa đăng nhập', 'muted');
     }
-    window.dispatchEvent(new CustomEvent('studyos:auth-changed', { detail: { signedIn: Boolean(user) } }));
+    if (isAndroidAuthMode) {
+      renderAndroidAuthBanner();
+    }
+    window.dispatchEvent(new CustomEvent('studyos:auth-changed', { detail: { signedIn: Boolean(user), androidAuth: isAndroidAuthMode } }));
   });
 }
 

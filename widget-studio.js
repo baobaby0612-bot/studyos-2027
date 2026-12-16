@@ -489,36 +489,14 @@
       const pairBtn = document.getElementById('btn-ws-pair-deeplink');
       if (pairBtn) {
         pairBtn.addEventListener('click', () => {
-          const payload = window.StudyOSCloudAuth?.getPairingPayload?.();
-          if (!payload) {
-            if (typeof window.showToast === 'function') {
-              window.showToast('Không lấy được phiên đăng nhập Google. Hãy thử đăng xuất và đăng nhập lại.');
-            }
-            return;
-          }
-          window.StudyOSCloudAuth?.pushWidgetSnapshotNow?.(false);
-          window.location.href = `studyos://pair?payload=${encodeURIComponent(payload)}`;
+          pairWithAndroidApp({ copyOnly: false });
         });
       }
 
       const copyBtn = document.getElementById('btn-ws-copy-pair');
       if (copyBtn) {
-        copyBtn.addEventListener('click', async () => {
-          const payload = window.StudyOSCloudAuth?.getPairingPayload?.();
-          if (!payload) {
-            if (typeof window.showToast === 'function') {
-              window.showToast('Không lấy được mã kết nối. Hãy đăng nhập Google trước.');
-            }
-            return;
-          }
-          try {
-            await navigator.clipboard.writeText(payload);
-            if (typeof window.showToast === 'function') {
-              window.showToast('Đã sao chép mã kết nối! Mở App Android → Dán mã để ghép nối.');
-            }
-          } catch {
-            window.prompt('Sao chép mã kết nối dự phòng dưới đây:', payload);
-          }
+        copyBtn.addEventListener('click', () => {
+          pairWithAndroidApp({ copyOnly: true });
         });
       }
 
@@ -529,6 +507,34 @@
         });
       }
     }
+  }
+
+  async function pairWithAndroidApp(opts = {}) {
+    const copyOnly = Boolean(opts && opts.copyOnly);
+    const payload = window.StudyOSCloudAuth?.getPairingPayload?.();
+    if (!payload) {
+      if (typeof window.showToast === 'function') {
+        window.showToast('Không lấy được phiên đăng nhập Google. Hãy đăng nhập lại rồi thử lại.');
+      }
+      return false;
+    }
+
+    if (copyOnly) {
+      try {
+        await navigator.clipboard.writeText(payload);
+        if (typeof window.showToast === 'function') {
+          window.showToast('Đã sao chép mã kết nối! Mở App Android → Dán mã để ghép nối.');
+        }
+      } catch {
+        window.prompt('Sao chép mã kết nối dự phòng dưới đây:', payload);
+      }
+      return true;
+    }
+
+    window.StudyOSCloudAuth?.pushWidgetSnapshotNow?.(false);
+    const uri = window.StudyOSCloudAuth?.getPairingUri?.() || `studyos://pair?payload=${encodeURIComponent(payload)}`;
+    window.location.href = uri;
+    return true;
   }
 
   function ensureModalExists() {
@@ -621,7 +627,8 @@
 
   window.StudyOSWidgetStudio = {
     open: openWidgetStudio,
-    render: renderStudioBody
+    render: renderStudioBody,
+    pairWithAndroid: pairWithAndroidApp
   };
 
   if (document.readyState === 'loading') {

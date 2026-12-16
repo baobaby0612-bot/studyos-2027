@@ -134,4 +134,47 @@ class SnapshotParserTest {
 
         assertNull(PairingPayloadParser.parse("invalid_garbage"))
     }
+
+    @Test
+    fun parse_schoolDayTasksSupportsSlotKeyAndLegacyFormats() {
+        val raw = JSONObject(
+            """
+            {
+              "todayISO": "2026-12-16",
+              "schoolDayTasks": {
+                "2026-12-16_s3": [
+                  { "id": "st_1", "tag": "BTVN", "text": "Làm đề số 04 câu 1-5", "done": false },
+                  { "id": "st_2", "tag": "Kiểm tra", "text": "KT 15p", "done": true }
+                ],
+                "2026-12-16_s4": [
+                  { "id": "st_3", "tag": "Chuẩn bị", "text": "Mang máy tính", "done": false }
+                ],
+                "2026-12-17": [
+                  { "title": "Legacy item", "done": true, "period": "s1" }
+                ]
+              }
+            }
+            """.trimIndent()
+        )
+
+        val snap = SnapshotParser.parse(raw, "2026-12-16")
+        val day16 = snap.schoolDayTasks["2026-12-16"].orEmpty()
+        assertEquals(3, day16.size)
+        val st1 = day16.first { it.id == "st_1" }
+        val st2 = day16.first { it.id == "st_2" }
+        val st3 = day16.first { it.id == "st_3" }
+        assertEquals("BTVN", st1.tag)
+        assertEquals("Làm đề số 04 câu 1-5", st1.title)
+        assertEquals("s3", st1.period)
+        assertFalse(st1.done)
+        assertTrue(st2.done)
+        assertEquals("s4", st3.period)
+        assertEquals("st_1", day16[0].id)
+
+        val day17 = snap.schoolDayTasks["2026-12-17"].orEmpty()
+        assertEquals(1, day17.size)
+        assertEquals("Legacy item", day17[0].title)
+        assertEquals("s1", day17[0].period)
+        assertTrue(day17[0].done)
+    }
 }

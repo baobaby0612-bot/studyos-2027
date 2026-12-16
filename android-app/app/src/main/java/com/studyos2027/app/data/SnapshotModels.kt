@@ -66,7 +66,9 @@ data class SchoolScheduleCell(
 data class SchoolDayTaskItem(
     val title: String,
     val done: Boolean = false,
-    val period: String? = null
+    val period: String? = null,
+    val id: String = "",
+    val tag: String = ""
 )
 
 data class TaskItem(
@@ -77,7 +79,8 @@ data class TaskItem(
     val endMin: Int,
     val subject: String = "other",
     val status: String = "todo",
-    val reminder: ReminderConfig? = null
+    val reminder: ReminderConfig? = null,
+    val notes: String = ""
 )
 
 data class JournalCompact(
@@ -147,6 +150,25 @@ enum class ScheduleSource {
     SCHOOL, FIXED, TASK
 }
 
+enum class ScheduleSession {
+    MORNING, AFTERNOON, EVENING
+}
+
+fun resolveSession(startMin: Int): ScheduleSession {
+    return when {
+        startMin < 720 -> ScheduleSession.MORNING
+        startMin in 720 until 1050 -> ScheduleSession.AFTERNOON
+        else -> ScheduleSession.EVENING
+    }
+}
+
+fun compactConsecutiveSchoolPeriods(
+    items: List<ScheduleTimelineItem>,
+    schoolPeriods: List<SchoolPeriod>
+): List<ScheduleTimelineItem> {
+    return ScheduleTimelineBuilder.compactConsecutiveSchoolPeriods(items, schoolPeriods)
+}
+
 data class ScheduleFilter(
     val showSchoolTkb: Boolean = true,
     val showFixedTkb: Boolean = true,
@@ -168,7 +190,11 @@ data class ScheduleTimelineItem(
     val isUpcoming: Boolean = false,
     val dayNote: String = "",
     val reminderEnabled: Boolean = false,
-    val leadMinutes: Int = 15
+    val leadMinutes: Int = 15,
+    val groupedPeriodIds: List<String> = emptyList(),
+    val rawId: String = "",
+    val notes: String = "",
+    val slotKey: String = ""
 )
 
 data class DayScheduleGroup(
@@ -198,6 +224,7 @@ data class WidgetConfig(
 
 object SnapshotParser {
     val VALID_DASHBOARD_MODULES = setOf("countdown", "goals", "schedule", "journal")
+    private val SCHOOL_SLOT_KEY_REGEX = Regex("^(\\d{4}-\\d{2}-\\d{2})_([a-zA-Z0-9]+)$")
 
     fun parse(json: JSONObject, fallbackTodayIso: String = LocalDate.now().toString()): WidgetSnapshot {
         val todayIso = json.optString("todayISO", "").trim().ifEmpty { fallbackTodayIso }
@@ -303,26 +330,48 @@ object SnapshotParser {
             }
         }
 
-        val schoolDayTasks = linkedMapOf<String, List<SchoolDayTaskItem>>()
+        val schoolDayTasks = linkedMapOf<String, MutableList<SchoolDayTaskItem>>()
         val sdtObj = json.optJSONObject("schoolDayTasks")
         if (sdtObj != null) {
-            val keys = sdtObj.keys()
-            while (keys.hasNext()) {
-                val iso = keys.next()
-                val rawVal = sdtObj.opt(iso)
-                val parsed = mutableListOf<SchoolDayTaskItem>()
+            val sortedKeys = sdtObj.keys().asSequence().toList().sorted()
+            for (rawKey in sortedKeys) {
+                val rawVal = sdtObj.opt(rawKey)
+                val slotMatch = SCHOOL_SLOT_KEY_REGEX.matchEntire(rawKey)
+                val targetIso = slotMatch?.groupValues?.get(1) ?: rawKey
+                val forcedPeriod = slotMatch?.groupValues?.get(2)
+                val bucket = schoolDayTasks.getOrPut(targetIso) { mutableListOf() }
+
                 when (rawVal) {
                     is JSONArray -> {
                         for (i in 0 until rawVal.length()) {
                             when (val elem = rawVal.opt(i)) {
-                                is String -> if (elem.isNotBlank()) parsed.add(SchoolDayTaskItem(elem.trim()))
+                                is String -> if (elem.isNotBlank()) {
+                                    bucket.add(
+                                        SchoolDayTaskItem(
+                                            title = elem.trim(),
+                                            done = false,
+                                            period = forcedPeriod
+                                        )
+                                    )
+                                }
                                 is JSONObject -> {
-                                    val title = elem.optString("title", elem.optString("text", "")).trim()
+                                    val title = elem.optString("title", "").trim()
+                                        .ifEmpty { elem.optString("text", "").trim() }
                                     if (title.isNotEmpty()) {
                                         val periodStr = if (elem.has("period") && !elem.isNull("period")) {
-                                            elem.opt("period")?.toString()?.trim()
-                                        } else null
-                                        parsed.add(SchoolDayTaskItem(title, elem.optBoolean("done", false), periodStr))
+                                            elem.opt("period")?.toString()?.trim()?.ifEmpty { forcedPeriod }
+                                        } else {
+                                            forcedPeriod
+                                        }
+                                        bucket.add(
+                                            SchoolDayTaskItem(
+                                                title = title,
+                                                done = elem.optBoolean("done", false),
+                                                period = periodStr,
+                                                id = elem.optString("id", "").trim(),
+                                                tag = elem.optString("tag", "").trim()
+                                            )
+                                        )
                                     }
                                 }
                             }
@@ -334,12 +383,18 @@ object SnapshotParser {
                             val pKey = pKeys.next()
                             val txt = rawVal.optString(pKey, "").trim()
                             if (txt.isNotEmpty()) {
-                                parsed.add(SchoolDayTaskItem(txt, false, pKey))
+                                bucket.add(
+                                    SchoolDayTaskItem(
+                                        title = txt,
+                                        done = false,
+                                        period = forcedPeriod ?: pKey
+                                    )
+                                )
                             }
                         }
                     }
                 }
-                if (parsed.isNotEmpty()) schoolDayTasks[iso] = parsed
+                if (bucket.isEmpty()) schoolDayTasks.remove(targetIso)
             }
         }
 
@@ -359,7 +414,8 @@ object SnapshotParser {
                         endMin = t.optInt("endMin", 540),
                         subject = t.optString("subject", "other").trim().ifEmpty { "other" },
                         status = t.optString("status", "todo").trim().ifEmpty { "todo" },
-                        reminder = parseReminder(t.optJSONObject("reminder"))
+                        reminder = parseReminder(t.optJSONObject("reminder")),
+                        notes = t.optString("notes", "").trim()
                     )
                 )
             }
@@ -402,7 +458,7 @@ object SnapshotParser {
             fixedTkb = fixedTkb,
             schoolPeriods = schoolPeriods,
             schoolSchedule = schoolSchedule,
-            schoolDayTasks = schoolDayTasks,
+            schoolDayTasks = schoolDayTasks.mapValues { it.value.toList() },
             tasks = tasks,
             journal = journal,
             reminders = reminders
@@ -424,6 +480,10 @@ object SnapshotParser {
 }
 
 object ScheduleTimelineBuilder {
+
+    fun resolveSession(startMin: Int): ScheduleSession {
+        return com.studyos2027.app.data.resolveSession(startMin)
+    }
 
     fun subjectColor(subject: String): String {
         return when (subject.lowercase()) {
@@ -480,9 +540,14 @@ object ScheduleTimelineBuilder {
                 val cell = snapshot.schoolSchedule[cellKey] ?: continue
                 if (cell.name.isBlank()) continue
 
-                val matchingNote = daySchoolNotes.firstOrNull {
+                val matchingNotes = daySchoolNotes.filter {
                     it.period != null && (it.period == period.id || "${dow}_${it.period}" == cellKey)
-                }?.title.orEmpty()
+                }
+                val matchingNote = matchingNotes.joinToString(" · ") { n ->
+                    val prefix = if (n.done) "✓ " else ""
+                    val tagPrefix = if (n.tag.isNotBlank()) "${n.tag}: " else ""
+                    "$prefix$tagPrefix${n.title}"
+                }
 
                 val remEnabled = remCfg.enabled && when {
                     cell.reminder != null -> cell.reminder.enabled
@@ -492,6 +557,7 @@ object ScheduleTimelineBuilder {
 
                 val isOngoing = nowMinutesOfDay >= 0 && nowMinutesOfDay in period.startMin until period.endMin
                 val isUpcoming = nowMinutesOfDay >= 0 && !isOngoing && period.startMin > nowMinutesOfDay
+                val isSelfStudy = cell.kind == "self_study"
 
                 out.add(
                     ScheduleTimelineItem(
@@ -502,13 +568,16 @@ object ScheduleTimelineBuilder {
                         endMin = period.endMin,
                         title = cell.name,
                         tag = period.label.ifEmpty { "Tiết ${period.id}" },
-                        subject = "school",
-                        colorHex = "#7aa2f7",
+                        subject = if (isSelfStudy) "self_study" else "school",
+                        colorHex = if (isSelfStudy) "#78DCE8" else "#7aa2f7",
                         isOngoing = isOngoing,
                         isUpcoming = isUpcoming,
                         dayNote = matchingNote,
                         reminderEnabled = remEnabled,
-                        leadMinutes = lead
+                        leadMinutes = lead,
+                        groupedPeriodIds = listOf(period.id),
+                        rawId = cellKey,
+                        slotKey = "${isoDate}_${period.id}"
                     )
                 )
             }
@@ -536,7 +605,8 @@ object ScheduleTimelineBuilder {
                         isOngoing = isOngoing,
                         isUpcoming = isUpcoming,
                         reminderEnabled = remEnabled,
-                        leadMinutes = lead
+                        leadMinutes = lead,
+                        rawId = fixed.id
                     )
                 )
             }
@@ -567,7 +637,9 @@ object ScheduleTimelineBuilder {
                         isOngoing = isOngoing,
                         isUpcoming = isUpcoming,
                         reminderEnabled = remEnabled,
-                        leadMinutes = lead
+                        leadMinutes = lead,
+                        rawId = task.id,
+                        notes = task.notes
                     )
                 )
             }
@@ -575,6 +647,110 @@ object ScheduleTimelineBuilder {
 
         out.sortWith(compareBy<ScheduleTimelineItem> { it.startMin }.thenBy { it.endMin }.thenBy { it.title })
         return out
+    }
+
+    fun compactConsecutiveSchoolPeriods(
+        items: List<ScheduleTimelineItem>,
+        schoolPeriods: List<SchoolPeriod>
+    ): List<ScheduleTimelineItem> {
+        if (items.isEmpty()) return emptyList()
+
+        val periodIndexById = linkedMapOf<String, Int>()
+        val periodSessionById = linkedMapOf<String, String>()
+        schoolPeriods.forEachIndexed { index, p ->
+            periodIndexById[p.id] = index
+            periodSessionById[p.id] = p.session.trim().lowercase()
+        }
+
+        fun extractPeriodId(item: ScheduleTimelineItem): String {
+            if (item.groupedPeriodIds.isNotEmpty()) return item.groupedPeriodIds.first()
+            val slotPart = item.slotKey.substringAfter('_', "")
+            if (slotPart.isNotEmpty()) return slotPart
+            val rawPart = item.rawId.substringAfter('_', "")
+            if (rawPart.isNotEmpty()) return rawPart
+            return ""
+        }
+
+        val others = items.filter { it.source != ScheduleSource.SCHOOL }
+        val schoolItems = items.filter { it.source == ScheduleSource.SCHOOL }
+            .sortedWith(
+                compareBy<ScheduleTimelineItem> {
+                    val pid = extractPeriodId(it)
+                    periodIndexById[pid] ?: Int.MAX_VALUE
+                }.thenBy { it.startMin }
+            )
+
+        val compactedSchool = mutableListOf<ScheduleTimelineItem>()
+        var i = 0
+        while (i < schoolItems.size) {
+            val first = schoolItems[i]
+            val run = mutableListOf(first)
+            var j = i + 1
+            while (j < schoolItems.size) {
+                val prev = run.last()
+                val curr = schoolItems[j]
+
+                val prevPid = extractPeriodId(prev)
+                val currPid = extractPeriodId(curr)
+                val prevIdx = periodIndexById[prevPid]
+                val currIdx = periodIndexById[currPid]
+
+                val areAdjacent = if (prevIdx != null && currIdx != null) {
+                    currIdx == prevIdx + 1
+                } else {
+                    curr.startMin - prev.endMin <= 30 && curr.startMin >= prev.endMin
+                }
+
+                val sameResolvedSession = resolveSession(prev.startMin) == resolveSession(curr.startMin)
+                val prevDeclaredSession = periodSessionById[prevPid].orEmpty()
+                val currDeclaredSession = periodSessionById[currPid].orEmpty()
+                val sameDeclaredSession = prevDeclaredSession.isEmpty() || currDeclaredSession.isEmpty() || prevDeclaredSession == currDeclaredSession
+
+                val sameTitle = prev.title.trim().equals(curr.title.trim(), ignoreCase = true)
+                val sameSubjectAndColor = prev.subject == curr.subject && prev.colorHex.equals(curr.colorHex, ignoreCase = true)
+
+                if (areAdjacent && sameResolvedSession && sameDeclaredSession && sameTitle && sameSubjectAndColor) {
+                    run.add(curr)
+                    j++
+                } else {
+                    break
+                }
+            }
+
+            if (run.size == 1) {
+                val singlePid = extractPeriodId(first)
+                val periodList = if (first.groupedPeriodIds.isNotEmpty()) first.groupedPeriodIds else if (singlePid.isNotEmpty()) listOf(singlePid) else emptyList()
+                compactedSchool.add(first.copy(groupedPeriodIds = periodList))
+            } else {
+                val last = run.last()
+                val periodIds = run.flatMap { item ->
+                    if (item.groupedPeriodIds.isNotEmpty()) item.groupedPeriodIds
+                    else listOfNotNull(extractPeriodId(item).takeIf { it.isNotEmpty() })
+                }
+                val combinedNotes = run.mapNotNull { it.dayNote.trim().takeIf { n -> n.isNotEmpty() } }
+                    .distinct()
+                    .joinToString(" · ")
+                val baseTitle = first.title.trim()
+                compactedSchool.add(
+                    first.copy(
+                        uid = "school_grp:${first.isoDate}:${periodIds.joinToString(",")}",
+                        endMin = last.endMin,
+                        title = "$baseTitle ×${run.size}",
+                        tag = "${first.tag}–${last.tag}",
+                        isOngoing = run.any { it.isOngoing },
+                        isUpcoming = !run.any { it.isOngoing } && run.any { it.isUpcoming },
+                        dayNote = combinedNotes,
+                        reminderEnabled = run.any { it.reminderEnabled },
+                        groupedPeriodIds = periodIds
+                    )
+                )
+            }
+            i = j
+        }
+
+        return (compactedSchool + others).sortedWith(
+            compareBy<ScheduleTimelineItem> { it.startMin }.thenBy { it.endMin }.thenBy { it.title }
+        )
     }
 
     fun buildWeekScheduleItems(

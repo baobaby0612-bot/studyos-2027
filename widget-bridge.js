@@ -200,30 +200,73 @@
   function buildSchoolDayTasksWindow(st, todayISO) {
     const src = st && st.schoolDayTasks && typeof st.schoolDayTasks === 'object' ? st.schoolDayTasks : {};
     const out = {};
-    for (let d = -1; d <= 5; d++) {
-      const iso = addDaysISO(todayISO, d);
-      const dayVal = src[iso];
+    const minISO = addDaysISO(todayISO, -1);
+    const maxISO = addDaysISO(todayISO, 5);
+
+    for (const [key, dayVal] of Object.entries(src)) {
       if (!dayVal) continue;
-      if (Array.isArray(dayVal)) {
-        const cleaned = dayVal.slice(0, 12).map((x) => {
-          if (typeof x === 'string') return { title: trimText(x, 100), done: false };
-          if (x && typeof x === 'object') {
-            return {
-              title: trimText(x.title || x.text || x.name || '', 100),
-              done: Boolean(x.done),
-              period: x.period != null ? Number(x.period) : undefined
-            };
-          }
-          return null;
-        }).filter((x) => x && x.title);
-        if (cleaned.length) out[iso] = cleaned;
-      } else if (typeof dayVal === 'object') {
-        const cleanedMap = {};
-        for (const [k, v] of Object.entries(dayVal)) {
-          const text = typeof v === 'string' ? trimText(v, 100) : trimText(v && (v.title || v.text || v.note), 100);
-          if (text) cleanedMap[k] = text;
+
+      // Định dạng chuẩn của app.js: "${isoDate}_${periodId}" (VD: "2026-12-16_s3")
+      const slotMatch = /^(\d{4}-\d{2}-\d{2})_([a-zA-Z0-9]+)$/.exec(key);
+      if (slotMatch) {
+        const iso = slotMatch[1];
+        const periodId = slotMatch[2];
+        if (iso < minISO || iso > maxISO) continue;
+        if (Array.isArray(dayVal)) {
+          const cleaned = dayVal.slice(0, 12).map((x, idx) => {
+            if (typeof x === 'string') {
+              const text = trimText(x, 100);
+              return text ? { id: `st_${idx}`, tag: '', text, done: false, period: periodId } : null;
+            }
+            if (x && typeof x === 'object') {
+              const text = trimText(x.text || x.title || x.name || '', 100);
+              if (!text) return null;
+              return {
+                id: trimText(x.id || '', 64),
+                tag: trimText(x.tag || '', 24),
+                text,
+                done: Boolean(x.done),
+                period: periodId
+              };
+            }
+            return null;
+          }).filter(Boolean);
+          if (cleaned.length) out[key] = cleaned;
         }
-        if (Object.keys(cleanedMap).length) out[iso] = cleanedMap;
+        continue;
+      }
+
+      // Định dạng legacy theo isoDate: "YYYY-MM-DD"
+      if (/^\d{4}-\d{2}-\d{2}$/.test(key)) {
+        if (key < minISO || key > maxISO) continue;
+        if (Array.isArray(dayVal)) {
+          const cleaned = dayVal.slice(0, 12).map((x) => {
+            if (typeof x === 'string') return { title: trimText(x, 100), done: false };
+            if (x && typeof x === 'object') {
+              const title = trimText(x.title || x.text || x.name || '', 100);
+              if (!title) return null;
+              const pVal = x.period != null
+                ? (/^\d+$/.test(String(x.period).trim()) ? Number(x.period) : trimText(x.period, 16))
+                : undefined;
+              return {
+                id: trimText(x.id || '', 64),
+                tag: trimText(x.tag || '', 24),
+                title,
+                done: Boolean(x.done),
+                period: pVal
+              };
+            }
+            return null;
+          }).filter((x) => x && x.title);
+          if (cleaned.length) out[key] = cleaned;
+        } else if (typeof dayVal === 'object') {
+          const cleanedMap = {};
+          for (const [k, v] of Object.entries(dayVal)) {
+            const text = typeof v === 'string' ? trimText(v, 100) : trimText(v && (v.title || v.text || v.note), 100);
+            if (text) cleanedMap[k] = text;
+          }
+          if (Object.keys(cleanedMap).length) out[key] = cleanedMap;
+        }
       }
     }
     return out;
@@ -357,6 +400,18 @@
   }
 
   // ================= 3. APPLY INCOMING WIDGET ACTIONS (IDEMPOTENT) =================
+  function resolveSlotKey(act) {
+    const rawKey = trimText(act.slotKey || '', 40);
+    const m = /^(\d{4}-\d{2}-\d{2})_([a-zA-Z0-9]+)$/.exec(rawKey);
+    if (m) return { slotKey: rawKey, isoDate: m[1], periodId: m[2] };
+    const isoDate = trimText(act.isoDate || '', 16);
+    const periodId = trimText(act.periodId || '', 16);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(isoDate) && /^[a-zA-Z0-9]+$/.test(periodId)) {
+      return { slotKey: `${isoDate}_${periodId}`, isoDate, periodId };
+    }
+    return null;
+  }
+
   function applyIncomingWidgetActions(actionsDoc, opts) {
     const result = { appliedCount: 0, appliedIds: [], changedDates: [] };
     if (!actionsDoc || !Array.isArray(actionsDoc.actions) || !actionsDoc.actions.length) {
@@ -367,12 +422,24 @@
     if (!st) return result;
     if (!st.settings || typeof st.settings !== 'object') st.settings = {};
     if (!st.goals || typeof st.goals !== 'object') st.goals = {};
+    if (!Array.isArray(st.tasks)) st.tasks = [];
+    if (!st.schoolDayTasks || typeof st.schoolDayTasks !== 'object') st.schoolDayTasks = {};
 
     const appliedList = Array.isArray(st.settings.appliedWidgetActionIds)
       ? st.settings.appliedWidgetActionIds.map(String)
       : [];
     const appliedSet = new Set(appliedList);
     const changedDateSet = new Set();
+
+    const markApplied = (actId, dateStr) => {
+      appliedSet.add(actId);
+      appliedList.push(actId);
+      result.appliedIds.push(actId);
+      result.appliedCount += 1;
+      if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+        changedDateSet.add(dateStr);
+      }
+    };
 
     for (let i = 0; i < actionsDoc.actions.length; i++) {
       const act = actionsDoc.actions[i];
@@ -408,11 +475,136 @@
 
         if (target && typeof target === 'object') {
           target.done = Boolean(act.done);
-          appliedSet.add(actId);
-          appliedList.push(actId);
-          result.appliedIds.push(actId);
-          result.appliedCount += 1;
-          changedDateSet.add(isoDate);
+          markApplied(actId, isoDate);
+        }
+      } else if (act.type === 'toggle_task_status') {
+        const taskId = trimText(act.taskId || (act.payload && act.payload.taskId) || '', 64);
+        if (!taskId) continue;
+        const target = st.tasks.find((t) => t && t.id === taskId);
+        if (!target) continue;
+        const nextStatus = trimText(act.status || (act.done === true ? 'done' : act.done === false ? 'todo' : ''), 24)
+          || (target.status === 'done' ? 'todo' : 'done');
+        target.status = nextStatus;
+        markApplied(actId, target.date || '');
+      } else if (act.type === 'upsert_task') {
+        const src = (act.task && typeof act.task === 'object')
+          ? act.task
+          : ((act.payload && typeof act.payload === 'object') ? act.payload : act);
+        const taskId = trimText(src.id || act.taskId || '', 64);
+        if (!taskId) continue;
+
+        const existing = st.tasks.find((t) => t && t.id === taskId) || null;
+        if (existing) {
+          if (src.title != null) {
+            const title = trimText(src.title, 160);
+            if (title) existing.title = title;
+          }
+          if (src.date != null) {
+            const d = trimText(src.date, 16);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(d)) existing.date = d;
+          }
+          if (src.startMin != null && Number.isFinite(Number(src.startMin))) {
+            existing.startMin = Math.max(0, Math.min(1440, Math.round(Number(src.startMin))));
+          }
+          if (src.endMin != null && Number.isFinite(Number(src.endMin))) {
+            existing.endMin = Math.max(0, Math.min(1440, Math.round(Number(src.endMin))));
+          }
+          if (src.subject != null) {
+            existing.subject = trimText(src.subject, 32) || existing.subject || 'other';
+          }
+          if (src.status != null) {
+            existing.status = trimText(src.status, 24) || existing.status || 'todo';
+          }
+          if (src.notes !== undefined) {
+            existing.notes = src.notes == null ? '' : String(src.notes);
+          }
+          if (src.reminder !== undefined) {
+            existing.reminder = src.reminder === null
+              ? null
+              : (normalizeReminderCompact(src.reminder) || existing.reminder);
+          }
+          markApplied(actId, existing.date || '');
+        } else {
+          const date = trimText(src.date || '', 16);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+          const startMin = Number.isFinite(Number(src.startMin))
+            ? Math.max(0, Math.min(1440, Math.round(Number(src.startMin))))
+            : 480;
+          const endMinRaw = Number.isFinite(Number(src.endMin))
+            ? Math.max(0, Math.min(1440, Math.round(Number(src.endMin))))
+            : Math.min(1440, startMin + 60);
+          const endMin = Math.max(startMin + 5, endMinRaw);
+          const newTask = {
+            id: taskId,
+            title: trimText(src.title || 'Việc cần làm', 160) || 'Việc cần làm',
+            date,
+            startMin,
+            endMin,
+            subject: trimText(src.subject || 'other', 32) || 'other',
+            status: trimText(src.status || 'todo', 24) || 'todo',
+            notes: src.notes == null ? '' : String(src.notes),
+            lessonLinks: [],
+            attachments: []
+          };
+          const rem = normalizeReminderCompact(src.reminder);
+          if (rem) newTask.reminder = rem;
+          st.tasks.push(newTask);
+          markApplied(actId, date);
+        }
+      } else if (act.type === 'delete_task') {
+        const taskId = trimText(act.taskId || (act.payload && act.payload.taskId) || '', 64);
+        if (!taskId) continue;
+        const idx = st.tasks.findIndex((t) => t && t.id === taskId);
+        if (idx !== -1) {
+          const removedDate = st.tasks[idx]?.date || '';
+          st.tasks.splice(idx, 1);
+          markApplied(actId, removedDate);
+        }
+      } else if (act.type === 'add_school_day_task') {
+        const slot = resolveSlotKey(act);
+        if (!slot) continue;
+        const src = (act.item && typeof act.item === 'object')
+          ? act.item
+          : ((act.payload && typeof act.payload === 'object') ? act.payload : act);
+        const text = trimText(src.text || src.title || '', 200);
+        if (!text) continue;
+        const itemId = trimText(src.id || act.itemId || '', 64) || `st_${actId}`;
+        const tag = trimText(src.tag || 'BTVN', 24) || 'BTVN';
+        const done = Boolean(src.done);
+
+        if (!Array.isArray(st.schoolDayTasks[slot.slotKey])) {
+          st.schoolDayTasks[slot.slotKey] = [];
+        }
+        const list = st.schoolDayTasks[slot.slotKey];
+        if (!list.some((x) => x && x.id === itemId)) {
+          list.push({ id: itemId, tag, text, done });
+        }
+        markApplied(actId, slot.isoDate);
+      } else if (act.type === 'toggle_school_day_task') {
+        const slot = resolveSlotKey(act);
+        if (!slot) continue;
+        const list = Array.isArray(st.schoolDayTasks[slot.slotKey]) ? st.schoolDayTasks[slot.slotKey] : null;
+        if (!list || !list.length) continue;
+        const itemId = trimText(act.itemId || (act.payload && act.payload.itemId) || '', 64);
+        let target = itemId ? list.find((x) => x && x.id === itemId) : null;
+        if (!target && Number.isInteger(act.itemIndex) && act.itemIndex >= 0 && act.itemIndex < list.length) {
+          target = list[act.itemIndex];
+        }
+        if (!target) continue;
+        target.done = act.done !== undefined ? Boolean(act.done) : !target.done;
+        markApplied(actId, slot.isoDate);
+      } else if (act.type === 'delete_school_day_task') {
+        const slot = resolveSlotKey(act);
+        if (!slot) continue;
+        const list = Array.isArray(st.schoolDayTasks[slot.slotKey]) ? st.schoolDayTasks[slot.slotKey] : null;
+        if (!list || !list.length) continue;
+        const itemId = trimText(act.itemId || (act.payload && act.payload.itemId) || '', 64);
+        if (!itemId) continue;
+        const nextList = list.filter((x) => x && x.id !== itemId);
+        if (nextList.length !== list.length) {
+          if (nextList.length) st.schoolDayTasks[slot.slotKey] = nextList;
+          else delete st.schoolDayTasks[slot.slotKey];
+          markApplied(actId, slot.isoDate);
         }
       }
     }

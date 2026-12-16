@@ -20,6 +20,17 @@ sealed class ActionsPushResult {
     data class Error(val message: String, val code: Int = -1) : ActionsPushResult()
 }
 
+sealed class DocFetchResult {
+    data class Success(val data: JSONObject, val updateTime: String = "") : DocFetchResult()
+    object NotFound : DocFetchResult()
+    data class Error(val message: String, val code: Int = -1) : DocFetchResult()
+}
+
+sealed class DocPushResult {
+    object Success : DocPushResult()
+    data class Error(val message: String, val code: Int = -1) : DocPushResult()
+}
+
 class FirebaseRestClient(private val tokenStore: SecureTokenStore) {
 
     fun refreshIdToken(creds: PairingCredentials, forceRefresh: Boolean = false): Result<PairingCredentials> {
@@ -73,16 +84,20 @@ class FirebaseRestClient(private val tokenStore: SecureTokenStore) {
         }
     }
 
-    fun fetchWidgetSnapshot(): SnapshotFetchResult {
+    fun fetchDoc(section: String): DocFetchResult {
+        val cleanSection = section.trim()
+        if (cleanSection.isEmpty()) {
+            return DocFetchResult.Error("Tên document không hợp lệ")
+        }
         val initialCreds = tokenStore.getCredentials()
-            ?: return SnapshotFetchResult.Error("Chưa kết nối tài khoản StudyOS")
+            ?: return DocFetchResult.Error("Chưa kết nối tài khoản StudyOS")
 
         var authCreds = refreshIdToken(initialCreds, forceRefresh = false).getOrElse { err ->
-            return SnapshotFetchResult.Error(err.message ?: "Không thể làm mới phiên đăng nhập")
+            return DocFetchResult.Error(err.message ?: "Không thể làm mới phiên đăng nhập")
         }
 
         for (attempt in 0..1) {
-            val urlStr = buildDocUrl(authCreds, "widget_snapshot")
+            val urlStr = buildDocUrl(authCreds, cleanSection)
             try {
                 val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
@@ -98,43 +113,52 @@ class FirebaseRestClient(private val tokenStore: SecureTokenStore) {
 
                 if (code == 401 && attempt == 0) {
                     authCreds = refreshIdToken(authCreds, forceRefresh = true).getOrElse { err ->
-                        return SnapshotFetchResult.Error(err.message ?: "Hết hạn phiên đăng nhập", 401)
+                        return DocFetchResult.Error(err.message ?: "Hết hạn phiên đăng nhập", 401)
                     }
                     continue
                 }
 
                 if (code == 404) {
-                    return SnapshotFetchResult.NotFound
+                    return DocFetchResult.NotFound
                 }
 
                 if (code !in 200..299) {
-                    return SnapshotFetchResult.Error("Lỗi tải dữ liệu ($code): ${extractErrorMessage(body)}", code)
+                    return DocFetchResult.Error("Lỗi tải $cleanSection ($code): ${extractErrorMessage(body)}", code)
                 }
 
                 val docJson = JSONObject(body)
+                val updateTime = docJson.optString("updateTime", "").trim()
                 val converted = FirestoreValueConverter.fromFirestoreDocument(docJson)
-                return SnapshotFetchResult.Success(converted)
+                return DocFetchResult.Success(converted, updateTime)
             } catch (e: Exception) {
                 if (attempt == 1) {
-                    return SnapshotFetchResult.Error("Lỗi mạng: ${e.message ?: "Không thể kết nối"}")
+                    return DocFetchResult.Error("Lỗi mạng khi tải $cleanSection: ${e.message ?: "Không thể kết nối"}")
                 }
             }
         }
-        return SnapshotFetchResult.Error("Không thể tải dữ liệu Widget")
+        return DocFetchResult.Error("Không thể tải document $cleanSection")
     }
 
-    fun pushWidgetActions(actionsPayload: JSONObject): ActionsPushResult {
+    fun patchDoc(section: String, payload: JSONObject): DocPushResult {
+        val cleanSection = section.trim()
+        if (cleanSection.isEmpty()) {
+            return DocPushResult.Error("Tên document không hợp lệ")
+        }
         val initialCreds = tokenStore.getCredentials()
-            ?: return ActionsPushResult.Error("Chưa kết nối tài khoản StudyOS")
+            ?: return DocPushResult.Error("Chưa kết nối tài khoản StudyOS")
 
         var authCreds = refreshIdToken(initialCreds, forceRefresh = false).getOrElse { err ->
-            return ActionsPushResult.Error(err.message ?: "Không thể làm mới phiên đăng nhập")
+            return DocPushResult.Error(err.message ?: "Không thể làm mới phiên đăng nhập")
         }
 
-        val firestoreDoc = FirestoreValueConverter.toFirestoreFields(actionsPayload).toString()
+        val firestoreDoc = FirestoreValueConverter.toFirestoreFields(payload).toString()
+        val byteSize = firestoreDoc.toByteArray(StandardCharsets.UTF_8).size
+        if (byteSize > MAX_PATCH_BYTES) {
+            safeLogWarn("Document $cleanSection kích thước ${byteSize / 1024} KB vượt ngưỡng an toàn ${MAX_PATCH_BYTES / 1024} KB")
+        }
 
         for (attempt in 0..1) {
-            val urlStr = buildDocUrl(authCreds, "widget_actions")
+            val urlStr = buildDocUrl(authCreds, cleanSection)
             try {
                 val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                     requestMethod = "PATCH"
@@ -154,22 +178,37 @@ class FirebaseRestClient(private val tokenStore: SecureTokenStore) {
 
                 if (code == 401 && attempt == 0) {
                     authCreds = refreshIdToken(authCreds, forceRefresh = true).getOrElse { err ->
-                        return ActionsPushResult.Error(err.message ?: "Hết hạn phiên đăng nhập", 401)
+                        return DocPushResult.Error(err.message ?: "Hết hạn phiên đăng nhập", 401)
                     }
                     continue
                 }
 
                 if (code !in 200..299) {
-                    return ActionsPushResult.Error("Lỗi đẩy thao tác ($code): ${extractErrorMessage(body)}", code)
+                    return DocPushResult.Error("Lỗi lưu $cleanSection ($code): ${extractErrorMessage(body)}", code)
                 }
-                return ActionsPushResult.Success
+                return DocPushResult.Success
             } catch (e: Exception) {
                 if (attempt == 1) {
-                    return ActionsPushResult.Error("Lỗi mạng khi gửi thao tác: ${e.message ?: "Unknown"}")
+                    return DocPushResult.Error("Lỗi mạng khi lưu $cleanSection: ${e.message ?: "Unknown"}")
                 }
             }
         }
-        return ActionsPushResult.Error("Không thể gửi thao tác Widget")
+        return DocPushResult.Error("Không thể lưu document $cleanSection")
+    }
+
+    fun fetchWidgetSnapshot(): SnapshotFetchResult {
+        return when (val res = fetchDoc("widget_snapshot")) {
+            is DocFetchResult.Success -> SnapshotFetchResult.Success(res.data)
+            is DocFetchResult.NotFound -> SnapshotFetchResult.NotFound
+            is DocFetchResult.Error -> SnapshotFetchResult.Error(res.message, res.code)
+        }
+    }
+
+    fun pushWidgetActions(actionsPayload: JSONObject): ActionsPushResult {
+        return when (val res = patchDoc("widget_actions", actionsPayload)) {
+            is DocPushResult.Success -> ActionsPushResult.Success
+            is DocPushResult.Error -> ActionsPushResult.Error(res.message, res.code)
+        }
     }
 
     private fun buildDocUrl(creds: PairingCredentials, docName: String): String {
@@ -192,9 +231,17 @@ class FirebaseRestClient(private val tokenStore: SecureTokenStore) {
         }
     }
 
+    private fun safeLogWarn(msg: String) {
+        try {
+            android.util.Log.w("FirebaseRestClient", msg)
+        } catch (_: Throwable) {
+        }
+    }
+
     companion object {
         const val REFERER_ORIGIN = "https://baobaby0612-bot.github.io/"
-        const val CLIENT_VERSION = "StudyOS-Android/1.0"
+        const val CLIENT_VERSION = "StudyOS-Android/1.1"
+        const val MAX_PATCH_BYTES = 800 * 1024
         private const val TIMEOUT_MS = 15_000
     }
 }

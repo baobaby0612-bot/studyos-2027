@@ -35,10 +35,12 @@ class WidgetSyncWorker(
             }
             is SyncOutcome.NotFound -> {
                 WidgetUpdater.updateAllWidgets(applicationContext)
+                StudyOSAlarmScheduler.rescheduleAll(applicationContext)
                 Result.success()
             }
             is SyncOutcome.Error -> {
                 WidgetUpdater.updateAllWidgets(applicationContext)
+                StudyOSAlarmScheduler.rescheduleAll(applicationContext)
                 if (runAttemptCount < 3) Result.retry() else Result.failure()
             }
         }

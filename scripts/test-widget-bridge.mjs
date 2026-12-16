@@ -172,4 +172,142 @@ console.log('=== Testing widget-bridge.js ===');
   console.log('✓ 4. appliedWidgetActionIds max 100 cap passed');
 }
 
+// 5. Test schoolDayTasks "${isoDate}_${periodId}" schema + legacy fallback
+{
+  const mockState = {
+    settings: {},
+    schoolDayTasks: {
+      '2026-12-16_s3': [
+        { id: 'st_1', tag: 'BTVN', text: 'Làm đề số 04 câu 1-5', done: false },
+        { id: 'st_2', tag: 'Kiểm tra', text: 'KT 15p Đại số', done: true }
+      ],
+      '2026-12-17': [
+        { title: 'Legacy task', done: false, period: 's1' }
+      ],
+      '2026-12-01_s1': [
+        { id: 'st_old', tag: 'BTVN', text: 'Ngoài cửa sổ ngày', done: false }
+      ]
+    }
+  };
+  const snap = bridge.buildWidgetSnapshot(new Date(2026, 11, 16, 10, 0, 0), {
+    state: mockState,
+    schoolPeriods: [{ id: 's3', label: 'Sáng Tiết 3', startMin: 540, endMin: 585, session: 'Sáng' }]
+  });
+  assert.ok(Array.isArray(snap.schoolDayTasks['2026-12-16_s3']));
+  assert.equal(snap.schoolDayTasks['2026-12-16_s3'].length, 2);
+  assert.equal(snap.schoolDayTasks['2026-12-16_s3'][0].id, 'st_1');
+  assert.equal(snap.schoolDayTasks['2026-12-16_s3'][0].tag, 'BTVN');
+  assert.equal(snap.schoolDayTasks['2026-12-16_s3'][0].text, 'Làm đề số 04 câu 1-5');
+  assert.equal(snap.schoolDayTasks['2026-12-16_s3'][0].period, 's3');
+  assert.equal(snap.schoolDayTasks['2026-12-16_s3'][1].done, true);
+  assert.ok(Array.isArray(snap.schoolDayTasks['2026-12-17']));
+  assert.equal(snap.schoolDayTasks['2026-12-01_s1'], undefined);
+  console.log('✓ 5. schoolDayTasks "${isoDate}_${periodId}" + legacy fallback passed');
+}
+
+// 6. Test applyIncomingWidgetActions for upsert_task, toggle_task_status, delete_task & school_day_task actions
+{
+  const mockState = {
+    settings: { appliedWidgetActionIds: [] },
+    tasks: [
+      {
+        id: 't_web_1',
+        title: 'Ôn Hình Oxyz',
+        date: '2026-12-16',
+        startMin: 1140,
+        endMin: 1230,
+        subject: 'toan',
+        status: 'todo',
+        notes: 'Cũ',
+        lessonLinks: [{ title: 'Video 1', url: 'https://example.com' }],
+        attachments: [{ name: 'de.png', dataUrl: 'data:image/png;base64,AAAA' }],
+        masteryExamRef: { subjectId: 'toan', nodeId: 'n1' },
+        focusedSeconds: 1800
+      }
+    ],
+    schoolDayTasks: {}
+  };
+
+  const res = bridge.applyIncomingWidgetActions(
+    {
+      actions: [
+        {
+          id: 'wa_upsert_existing',
+          type: 'upsert_task',
+          task: {
+            id: 't_web_1',
+            title: 'Ôn Hình Oxyz (đã sửa từ Android)',
+            startMin: 1170,
+            endMin: 1260,
+            status: 'in_progress'
+          }
+        },
+        {
+          id: 'wa_upsert_new',
+          type: 'upsert_task',
+          task: {
+            id: 't_and_2',
+            title: 'Luyện đề HSG 06',
+            date: '2026-12-17',
+            startMin: 840,
+            endMin: 960,
+            subject: 'hsg',
+            status: 'todo'
+          }
+        },
+        {
+          id: 'wa_toggle_task',
+          type: 'toggle_task_status',
+          taskId: 't_and_2',
+          status: 'done'
+        },
+        {
+          id: 'wa_sdt_add',
+          type: 'add_school_day_task',
+          slotKey: '2026-12-16_s3',
+          item: { id: 'sdt_1', tag: 'BTVN', text: 'Làm bài 1-4 SGK', done: false }
+        },
+        {
+          id: 'wa_sdt_tog',
+          type: 'toggle_school_day_task',
+          slotKey: '2026-12-16_s3',
+          itemId: 'sdt_1',
+          done: true
+        }
+      ]
+    },
+    { state: mockState, skipSave: true, skipRender: true }
+  );
+
+  assert.equal(res.appliedCount, 5);
+  const webTask = mockState.tasks.find((t) => t.id === 't_web_1');
+  assert.equal(webTask.title, 'Ôn Hình Oxyz (đã sửa từ Android)');
+  assert.equal(webTask.startMin, 1170);
+  assert.equal(webTask.status, 'in_progress');
+  // Preserve Web-only rich fields
+  assert.equal(webTask.lessonLinks.length, 1);
+  assert.equal(webTask.attachments[0].dataUrl, 'data:image/png;base64,AAAA');
+  assert.equal(webTask.masteryExamRef.nodeId, 'n1');
+  assert.equal(webTask.focusedSeconds, 1800);
+
+  const andTask = mockState.tasks.find((t) => t.id === 't_and_2');
+  assert.equal(andTask.status, 'done');
+  assert.equal(mockState.schoolDayTasks['2026-12-16_s3'][0].done, true);
+
+  // Delete task + delete school day task
+  const resDel = bridge.applyIncomingWidgetActions(
+    {
+      actions: [
+        { id: 'wa_del_task', type: 'delete_task', taskId: 't_and_2' },
+        { id: 'wa_sdt_del', type: 'delete_school_day_task', slotKey: '2026-12-16_s3', itemId: 'sdt_1' }
+      ]
+    },
+    { state: mockState, skipSave: true, skipRender: true }
+  );
+  assert.equal(resDel.appliedCount, 2);
+  assert.equal(mockState.tasks.length, 1);
+  assert.equal(mockState.schoolDayTasks['2026-12-16_s3'], undefined);
+  console.log('✓ 6. Task & schoolDayTask incoming widget actions passed');
+}
+
 console.log('=== ALL widget-bridge.js TESTS PASSED ===');
