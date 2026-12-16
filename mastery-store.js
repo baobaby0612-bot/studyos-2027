@@ -189,6 +189,24 @@
     ];
   }
 
+  function normalizeGoal(rawGoal) {
+    if (!rawGoal || typeof rawGoal !== 'object') return undefined;
+    const rawScore = rawGoal.targetScore;
+    const numScore = (rawScore !== null && rawScore !== undefined && rawScore !== '') ? Number(rawScore) : NaN;
+    const targetScore = Number.isFinite(numScore) && numScore > 0 ? round2(numScore) : null;
+    const rawDeadline = typeof rawGoal.targetDeadline === 'string' ? rawGoal.targetDeadline.trim() : '';
+    const targetDeadline = /^\d{4}-\d{2}-\d{2}$/.test(rawDeadline) ? rawDeadline : '';
+    const targetNote = typeof rawGoal.targetNote === 'string' ? rawGoal.targetNote.trim().slice(0, 140) : '';
+    if (targetScore === null && !targetDeadline && !targetNote) {
+      return undefined;
+    }
+    return {
+      targetScore,
+      targetDeadline,
+      targetNote
+    };
+  }
+
   function normalizeNode(node, depth = 1) {
     const target = (node && typeof node === 'object') ? node : {};
     if (typeof target.id !== 'string' || !target.id.trim()) {
@@ -278,6 +296,14 @@
       target.nodeKind = target.examId ? 'exam' : 'topic';
     }
 
+    if (target.nodeKind === 'exam_set') {
+      const cleanGoal = normalizeGoal(target.goal);
+      if (cleanGoal) target.goal = cleanGoal;
+      else delete target.goal;
+    } else {
+      delete target.goal;
+    }
+
     return target;
   }
 
@@ -298,6 +324,9 @@
       if (typeof sub.id !== 'string' || !sub.id.trim()) sub.id = 'sub_' + safeUid();
       if (typeof sub.name !== 'string' || !sub.name.trim()) sub.name = 'Môn học';
       if (!sub.color) sub.color = SUBJECT_COLORS[sIdx % SUBJECT_COLORS.length];
+      const cleanSubGoal = normalizeGoal(sub.goal);
+      if (cleanSubGoal) sub.goal = cleanSubGoal;
+      else delete sub.goal;
       if (!Array.isArray(sub.topics)) sub.topics = [];
       for (let i = sub.topics.length - 1; i >= 0; i--) {
         if (!sub.topics[i] || typeof sub.topics[i] !== 'object') {
@@ -908,6 +937,17 @@
       else delete node.examMaxScore;
     }
     if (p.syncToHsg !== undefined) node.syncToHsg = Boolean(p.syncToHsg);
+    if (p.goal !== undefined) {
+      if (node.nodeKind === 'exam_set') {
+        const cleanGoal = normalizeGoal(p.goal);
+        if (cleanGoal) node.goal = cleanGoal;
+        else delete node.goal;
+      } else {
+        delete node.goal;
+      }
+    } else if (node.nodeKind !== 'exam_set' && node.goal) {
+      delete node.goal;
+    }
 
     if (typeof p.name === 'string' && p.name.trim() && node.examCategoryId && Array.isArray(st?.examCategories)) {
       const linkedCat = st.examCategories.find(c => c && c.id === node.examCategoryId && c.masterySetNodeId === node.id);
@@ -2708,6 +2748,308 @@
     return { ok: true };
   }
 
+  function getSuggestedDeadlineForSubject(subId) {
+    if (subId === 'hsg') return '2027-01-26';
+    if (subId === 'toan' || subId === 'ly' || subId === 'hoa') {
+      const raw = getGlobalState()?.settings?.thptDate;
+      return typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim()) ? raw.trim() : '2027-06-11';
+    }
+    return '';
+  }
+
+  function setSubjectGoal(subId, goalPatch, opts = {}) {
+    ensureState();
+    const sub = getSubject(subId);
+    if (!sub) return { ok: false, reason: 'SUBJECT_NOT_FOUND' };
+    const clean = normalizeGoal(goalPatch);
+    if (clean) sub.goal = clean;
+    else delete sub.goal;
+
+    commitMutation({
+      action: 'goal-update',
+      subjectId: sub.id
+    }, opts);
+
+    return { ok: true, goal: sub.goal || null, subject: sub };
+  }
+
+  function setNodeGoal(subId, nodeId, goalPatch, opts = {}) {
+    ensureState();
+    const found = findNode(nodeId, subId);
+    if (!found) return { ok: false, reason: 'NOT_FOUND' };
+    if (found.node.nodeKind !== 'exam_set') {
+      return { ok: false, reason: 'INVALID_NODE_KIND' };
+    }
+    const clean = normalizeGoal(goalPatch);
+    if (clean) found.node.goal = clean;
+    else delete found.node.goal;
+
+    commitMutation({
+      action: 'goal-update',
+      subjectId: found.subject.id,
+      nodeId: found.node.id
+    }, opts);
+
+    return { ok: true, goal: found.node.goal || null, node: found.node };
+  }
+
+  function getSubjectDefaultMaxScore(subId) {
+    if (subId === 'hsg') return 20;
+    if (typeof SUBJECTS !== 'undefined' && SUBJECTS?.[subId]?.maxScore) {
+      return round2(Number(SUBJECTS[subId].maxScore));
+    }
+    if (root?.SUBJECTS?.[subId]?.maxScore) {
+      return round2(Number(root.SUBJECTS[subId].maxScore));
+    }
+    return 10;
+  }
+
+  function mapSubjectIdToExamKey(subObj) {
+    if (!subObj) return '';
+    if (VALID_EXAM_SUBJECTS.has(subObj.id)) return subObj.id;
+    const low = stripDiacritics(String(subObj.name || '')).toLowerCase().trim();
+    if (low.includes('hsg')) return 'hsg';
+    if (low.includes('toan')) return 'toan';
+    if (low.includes('ly') || low.includes('li')) return 'ly';
+    if (low.includes('hoa')) return 'hoa';
+    return '';
+  }
+
+  function parseLocalMidnight(dateInput) {
+    if (dateInput instanceof Date && !isNaN(dateInput.getTime())) {
+      return new Date(dateInput.getFullYear(), dateInput.getMonth(), dateInput.getDate());
+    }
+    if (typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim())) {
+      const [y, m, d] = dateInput.trim().split('-').map(Number);
+      const parsed = new Date(y, m - 1, d);
+      if (!isNaN(parsed.getTime())) return parsed;
+    }
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  }
+
+  function computeGoalPacing(params = {}) {
+    const p = params && typeof params === 'object' ? params : {};
+    const subjectObj = p.subjectObj || null;
+    const nodeObj = p.nodeObj || null;
+    const st = getGlobalState();
+    const examList = Array.isArray(p.exams) ? p.exams : (Array.isArray(st?.exams) ? st.exams : []);
+
+    const examsById = new Map();
+    const examsByNodeId = new Map();
+    for (let i = 0; i < examList.length; i++) {
+      const ex = examList[i];
+      if (!ex || typeof ex !== 'object') continue;
+      if (ex.id) examsById.set(ex.id, ex);
+      if (ex.masteryRef && ex.masteryRef.nodeId) {
+        examsByNodeId.set(ex.masteryRef.nodeId, ex);
+      }
+    }
+
+    const lookupLinkedExam = (exNode) => {
+      if (!exNode) return null;
+      if (exNode.examId && examsById.has(exNode.examId)) return examsById.get(exNode.examId);
+      if (exNode.id && examsByNodeId.has(exNode.id)) return examsByNodeId.get(exNode.id);
+      return null;
+    };
+
+    const isExamGraded = (ex) => Boolean(
+      ex && !ex.pending && ex.totalScore !== null && ex.totalScore !== undefined && Number.isFinite(Number(ex.totalScore))
+    );
+
+    let maxScore = 10;
+    let totalExams = 0;
+    let doneExams = 0;
+    let pendingExams = 0;
+    let gradedCount = 0;
+    let scoreSum = 0;
+    let bestScoreRaw = null;
+    let goal = null;
+
+    if (nodeObj) {
+      const resolvedSub = resolveExamSubject(subjectObj?.id || '', nodeObj, []);
+      const examEntries = [];
+      const seenNodeIds = new Set();
+      walkNode(nodeObj, 1, null, (n) => {
+        if (!n || n.nodeKind !== 'exam' || seenNodeIds.has(n.id)) return;
+        seenNodeIds.add(n.id);
+        examEntries.push({ node: n, linked: lookupLinkedExam(n) });
+      }, []);
+
+      if (Number(nodeObj.scoringTemplate?.maxScore) > 0) {
+        maxScore = round2(Number(nodeObj.scoringTemplate.maxScore));
+      } else if (Number(nodeObj.examMaxScore) > 0) {
+        maxScore = round2(Number(nodeObj.examMaxScore));
+      } else {
+        const observedMaxes = new Set();
+        examEntries.forEach(({ node: n, linked }) => {
+          const mx = Number(linked?.maxScore) || Number(n.examMaxScore) || 0;
+          if (mx > 0) observedMaxes.add(round2(mx));
+        });
+        if (observedMaxes.size === 1) {
+          maxScore = Array.from(observedMaxes)[0];
+        } else {
+          maxScore = getSubjectDefaultMaxScore(resolvedSub);
+        }
+      }
+
+      examEntries.forEach(({ node: n, linked }) => {
+        totalExams++;
+        if (isExamGraded(linked)) {
+          doneExams++;
+          gradedCount++;
+          const exMax = Number(linked.maxScore) > 0 ? Number(linked.maxScore) : maxScore;
+          const normScore = exMax === maxScore
+            ? Number(linked.totalScore)
+            : (Number(linked.totalScore) / exMax) * maxScore;
+          scoreSum += normScore;
+          if (bestScoreRaw === null || normScore > bestScoreRaw) {
+            bestScoreRaw = normScore;
+          }
+        } else {
+          if (linked && linked.pending) pendingExams++;
+          if (n.status === 'done') doneExams++;
+        }
+      });
+
+      goal = normalizeGoal(nodeObj.goal) || null;
+    } else if (subjectObj) {
+      const subId = subjectObj.id || '';
+      const mappedExamKey = mapSubjectIdToExamKey(subjectObj);
+      maxScore = getSubjectDefaultMaxScore(mappedExamKey || subId);
+
+      const seenExamIds = new Set();
+      const treeExamNodeIds = new Set();
+
+      walkSubject(subjectObj, (n) => {
+        if (!n) return;
+        if (n.nodeKind === 'exam') {
+          treeExamNodeIds.add(n.id);
+          totalExams++;
+          const linked = lookupLinkedExam(n);
+          if (linked && linked.id) seenExamIds.add(linked.id);
+          if (n.examId) seenExamIds.add(n.examId);
+          if (isExamGraded(linked)) {
+            doneExams++;
+            gradedCount++;
+            const exMax = Number(linked.maxScore) > 0 ? Number(linked.maxScore) : maxScore;
+            const normScore = exMax === maxScore
+              ? Number(linked.totalScore)
+              : (Number(linked.totalScore) / exMax) * maxScore;
+            scoreSum += normScore;
+            if (bestScoreRaw === null || normScore > bestScoreRaw) {
+              bestScoreRaw = normScore;
+            }
+          } else {
+            if (linked && linked.pending) pendingExams++;
+            if (n.status === 'done') doneExams++;
+          }
+        }
+      });
+
+      const allSubjects = Array.isArray(st?.mastery) ? st.mastery : [];
+      const anyTreeNodeIds = new Set();
+      allSubjects.forEach(s => {
+        walkSubject(s, (n) => { if (n && n.id) anyTreeNodeIds.add(n.id); });
+      });
+
+      if (mappedExamKey) {
+        for (let i = 0; i < examList.length; i++) {
+          const ex = examList[i];
+          if (!ex || ex.subject !== mappedExamKey) continue;
+          if (ex.id && seenExamIds.has(ex.id)) continue;
+          if (ex.masteryRef?.nodeId && (treeExamNodeIds.has(ex.masteryRef.nodeId) || anyTreeNodeIds.has(ex.masteryRef.nodeId))) {
+            continue;
+          }
+          if (ex.id) seenExamIds.add(ex.id);
+          totalExams++;
+          if (isExamGraded(ex)) {
+            doneExams++;
+            gradedCount++;
+            const exMax = Number(ex.maxScore) > 0 ? Number(ex.maxScore) : maxScore;
+            const normScore = exMax === maxScore
+              ? Number(ex.totalScore)
+              : (Number(ex.totalScore) / exMax) * maxScore;
+            scoreSum += normScore;
+            if (bestScoreRaw === null || normScore > bestScoreRaw) {
+              bestScoreRaw = normScore;
+            }
+          } else if (ex.pending) {
+            pendingExams++;
+          }
+        }
+      }
+
+      goal = normalizeGoal(subjectObj.goal) || null;
+    }
+
+    const remainingExams = Math.max(0, totalExams - doneExams);
+    const currentAvg = gradedCount > 0 ? round2(scoreSum / gradedCount) : null;
+    const bestScore = gradedCount > 0 && bestScoreRaw !== null ? round2(bestScoreRaw) : null;
+
+    const todayMidnight = parseLocalMidnight(p.nowDate);
+    let daysLeft = null;
+    let weeksLeft = 0;
+    let neededPerWeek = 0;
+    if (goal && goal.targetDeadline) {
+      const [y, m, d] = goal.targetDeadline.split('-').map(Number);
+      const deadlineMidnight = new Date(y, m - 1, d);
+      if (!isNaN(deadlineMidnight.getTime())) {
+        daysLeft = Math.round((deadlineMidnight - todayMidnight) / 86400000);
+        if (daysLeft >= 0) {
+          weeksLeft = Math.max(0.25, daysLeft / 7);
+          if (remainingExams > 0) {
+            neededPerWeek = Math.round((remainingExams / weeksLeft) * 10) / 10;
+          }
+        }
+      }
+    }
+
+    const scoreReached = Boolean(
+      goal && goal.targetScore !== null && goal.targetScore !== undefined && currentAvg !== null && currentAvg >= goal.targetScore
+    );
+
+    let paceStatus = 'on_track';
+    if ((remainingExams === 0 && doneExams > 0 && (!goal || goal.targetScore == null || scoreReached)) || (scoreReached && remainingExams === 0)) {
+      paceStatus = 'achieved';
+    } else if (!goal || !goal.targetDeadline) {
+      paceStatus = 'no_deadline';
+    } else if (daysLeft !== null && daysLeft < 0 && (remainingExams > 0 || !scoreReached)) {
+      paceStatus = 'behind';
+    } else if (neededPerWeek > 6) {
+      paceStatus = 'behind';
+    } else if (neededPerWeek > 3) {
+      paceStatus = 'tight';
+    } else {
+      paceStatus = 'on_track';
+    }
+
+    let progressPct = 0;
+    if (goal && goal.targetScore > 0) {
+      progressPct = currentAvg !== null ? Math.min(100, Math.max(0, Math.round((currentAvg / goal.targetScore) * 100))) : 0;
+    } else if (totalExams > 0) {
+      progressPct = Math.round((doneExams / totalExams) * 100);
+    }
+
+    return {
+      hasGoal: Boolean(goal),
+      goal,
+      scope: nodeObj ? 'exam_set' : 'subject',
+      maxScore,
+      currentAvg,
+      bestScore,
+      totalExams,
+      doneExams,
+      pendingExams,
+      remainingExams,
+      scoreReached,
+      progressPct,
+      daysLeft,
+      neededPerWeek,
+      paceStatus
+    };
+  }
+
   const api = {
     MAX_DEPTH,
     SUBJECT_COLORS,
@@ -2719,6 +3061,7 @@
     VALID_VIEW_MODES,
     DEPTH_LABELS,
     getDefaultMasteryData,
+    normalizeGoal,
     normalizeNode,
     ensureState,
     classifyNodeKind,
@@ -2735,6 +3078,10 @@
     getLinkedExam,
     getNodeMetrics,
     getSubjectMetrics,
+    getSuggestedDeadlineForSubject,
+    setSubjectGoal,
+    setNodeGoal,
+    computeGoalPacing,
     suggestLevelFromScore,
     suggestNextExamNameInSet,
     resolveExamSubject,

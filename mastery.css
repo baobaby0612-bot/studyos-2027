@@ -3295,3 +3295,290 @@ body:not([data-motion="off"]) .hm-cell.is-just-picked {
     justify-content: center;
   }
 }
+
+/* ================= PHASE 3 (EXP): GOAL & PACING 2-LEVEL UI ================= */
+.ms-goal-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(17, 18, 22, 0.55);
+  border: 1px solid var(--border);
+  margin-top: 2px;
+}
+.ms-goal-strip.is-empty {
+  padding: 0;
+  background: transparent;
+  border: none;
+  margin-top: 0;
+  flex-direction: row;
+  align-items: center;
+}
+.ms-goal-strip.is-achieved,
+.ms-goal-strip.is-on_track {
+  border-color: rgba(129, 201, 149, 0.35);
+  background: rgba(129, 201, 149, 0.06);
+}
+.ms-goal-strip.is-tight {
+  border-color: rgba(253, 214, 99, 0.38);
+  background: rgba(253, 214, 99, 0.06);
+}
+.ms-goal-strip.is-behind {
+  border-color: rgba(242, 139, 130, 0.42);
+  background: rgba(242, 139, 130, 0.07);
+}
+.ms-goal-empty-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border-radius: 99px;
+  border: 1px dashed rgba(159, 133, 247, 0.45);
+  background: rgba(159, 133, 247, 0.08);
+  color: var(--accent-hover);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.ms-goal-empty-pill:hover {
+  background: rgba(159, 133, 247, 0.16);
+  border-color: var(--accent);
+}
+.ms-goal-strip-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ms-goal-metrics {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.ms-goal-metrics strong {
+  color: var(--text-main);
+  font-family: 'JetBrains Mono', monospace;
+}
+.ms-goal-main-lbl {
+  color: var(--text-main);
+  font-weight: 600;
+}
+.ms-goal-sep {
+  opacity: 0.5;
+}
+.ms-goal-score-ok-chip {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: rgba(129, 201, 149, 0.18);
+  color: #81c995;
+  border: 1px solid rgba(129, 201, 149, 0.4);
+}
+.ms-goal-pace-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.ms-pace-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.ms-pace-badge.is-achieved,
+.ms-pace-badge.is-on_track {
+  background: rgba(129, 201, 149, 0.18);
+  border: 1px solid rgba(129, 201, 149, 0.45);
+  color: #81c995;
+}
+.ms-pace-badge.is-tight {
+  background: rgba(253, 214, 99, 0.16);
+  border: 1px solid rgba(253, 214, 99, 0.45);
+  color: #fdd663;
+}
+.ms-pace-badge.is-behind {
+  background: rgba(242, 139, 130, 0.16);
+  border: 1px solid rgba(242, 139, 130, 0.48);
+  color: #f28b82;
+}
+.ms-pace-badge.is-no_deadline {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-light);
+  color: var(--text-muted);
+}
+.ms-goal-pace-text {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--text-main);
+}
+.ms-goal-deadline-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.ms-goal-bar-track {
+  position: relative;
+  height: 7px;
+  border-radius: 99px;
+  background: var(--bg-elevated);
+  overflow: visible;
+}
+.ms-goal-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+.ms-goal-bar-fill.is-achieved,
+.ms-goal-bar-fill.is-on_track { background: #81c995; }
+.ms-goal-bar-fill.is-tight { background: #fdd663; }
+.ms-goal-bar-fill.is-behind { background: #f28b82; }
+.ms-goal-marker {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2.5px;
+  border-radius: 2px;
+  background: #ffffff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.65);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.ms-goal-note {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+/* Exam Set Goal Bar & Pill */
+.ms-set-goal-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px;
+}
+.ms-set-goal-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  border: 1px solid var(--border-light);
+  background: var(--bg-elevated);
+  color: var(--text-main);
+  transition: filter 0.14s ease, transform 0.12s ease;
+}
+.ms-set-goal-pill:hover {
+  filter: brightness(1.1);
+}
+.ms-set-goal-pill.is-achieved,
+.ms-set-goal-pill.is-on_track {
+  background: rgba(129, 201, 149, 0.16);
+  border-color: rgba(129, 201, 149, 0.45);
+  color: #81c995;
+}
+.ms-set-goal-pill.is-tight {
+  background: rgba(253, 214, 99, 0.15);
+  border-color: rgba(253, 214, 99, 0.45);
+  color: #fdd663;
+}
+.ms-set-goal-pill.is-behind {
+  background: rgba(242, 139, 130, 0.16);
+  border-color: rgba(242, 139, 130, 0.48);
+  color: #f28b82;
+}
+.ms-set-goal-pill.is-no_deadline {
+  background: rgba(159, 133, 247, 0.12);
+  border-color: rgba(159, 133, 247, 0.35);
+  color: var(--accent-hover);
+}
+.ms-set-goal-detail {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.ms-set-goal-note {
+  font-size: 11px;
+  color: var(--text-dim);
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms-set-goal-btn.has-goal {
+  border-color: rgba(159, 133, 247, 0.5);
+  background: rgba(159, 133, 247, 0.14);
+}
+
+/* Modal Goal Editor */
+.ms-goal-modal-stats {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg-root);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+.ms-goal-modal-stats strong {
+  color: var(--text-main);
+  font-family: 'JetBrains Mono', monospace;
+}
+.ms-goal-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+@media (max-width: 640px) {
+  .ms-goal-strip {
+    padding: 8px 9px;
+    gap: 5px;
+  }
+  .ms-goal-strip-top {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+  }
+  .ms-goal-metrics {
+    font-size: 11.5px;
+    gap: 4px;
+  }
+  .ms-goal-pace-wrap {
+    font-size: 11px;
+    gap: 5px;
+  }
+  .ms-set-goal-note {
+    max-width: 100%;
+    white-space: normal;
+  }
+  .ms-goal-preset-row > button {
+    flex: 1 1 auto;
+    justify-content: center;
+    text-align: center;
+    white-space: normal;
+    line-height: 1.25;
+  }
+}

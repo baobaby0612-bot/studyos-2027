@@ -109,6 +109,7 @@
   const knownHistoryGroupIds = new Set();
   let editingNodeRef = null; // { subId, nodeId, origLevel, origStatus, origKind }
   let editingSubjectId = null;
+  let editingGoalCtx = null; // { scope: 'subject'|'exam_set', subId, nodeId, maxScore, title }
   const expandedNodeIds = new Set();
   const justExpandedNodeIds = new Set();
   let justPickedLevelNodeId = null;
@@ -1074,6 +1075,16 @@
                     <input type="text" id="edit-mn-scoring-maxes" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="VD: 4, 4, 3, 3, 3, 3" />
                   </div>
                 </div>
+                <div class="form-row-2" id="edit-mn-goal-row" style="margin-top:8px;">
+                  <div class="form-group" style="margin:0;">
+                    <label for="edit-mn-goal-score">🎯 Mục tiêu điểm Bộ đề</label>
+                    <input type="number" id="edit-mn-goal-score" step="0.25" min="0" max="100" placeholder="VD: 18.5 (để trống = không đặt)" />
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label for="edit-mn-goal-deadline">📅 Hạn hoàn thành Bộ đề</label>
+                    <input type="date" id="edit-mn-goal-deadline" />
+                  </div>
+                </div>
                 <div class="mastery-auto-level-controls">
                   <button type="button" class="btn-ghost btn-sm" id="btn-mn-apply-cat-to-exams">Áp dụng Loại đề này cho các đề đã chấm bên trong</button>
                 </div>
@@ -1563,6 +1574,53 @@
         </div>`;
       document.body.appendChild(wrap.firstElementChild);
     }
+
+    if (!document.getElementById('modal-goal-editor')) {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = `
+        <div class="modal-backdrop hidden" id="modal-goal-editor">
+          <div class="modal-box" style="max-width:460px;">
+            <div class="modal-header">
+              <div style="min-width:0;">
+                <h2 id="goal-editor-title">🎯 Đặt mục tiêu điểm &amp; nhịp độ</h2>
+                <div class="mastery-modal-breadcrumb" id="goal-editor-context"></div>
+              </div>
+              <button type="button" class="btn-icon" data-close-modal="modal-goal-editor">✕</button>
+            </div>
+            <form class="modal-body" id="form-goal-editor" autocomplete="off">
+              <div class="ms-goal-modal-stats hidden" id="goal-editor-stats"></div>
+              <div class="form-group">
+                <label for="goal-editor-score">Điểm mục tiêu (<span id="goal-editor-max-label">thang 20</span>)</label>
+                <input type="number" id="goal-editor-score" step="0.25" min="0" max="100" placeholder="VD: 18.5" />
+              </div>
+              <div class="form-group">
+                <label for="goal-editor-deadline">Hạn hoàn thành</label>
+                <input type="date" id="goal-editor-deadline" />
+                <div class="ms-goal-preset-row">
+                  <button type="button" class="btn-ghost btn-sm" id="btn-goal-preset-hsg">📅 Ngày thi HSG (26/01/2027)</button>
+                  <button type="button" class="btn-ghost btn-sm" id="btn-goal-preset-thpt">📅 Ngày thi TN THPT</button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label for="goal-editor-note">Ghi chú mục tiêu (tùy chọn)</label>
+                <input type="text" id="goal-editor-note" maxlength="140" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="VD: Ưu tiên giữ sạch lỗi câu 1–3" />
+              </div>
+              <div class="modal-footer">
+                <button type="button" class="btn-danger hidden" id="btn-goal-editor-delete">Xóa mục tiêu</button>
+                <div class="modal-footer-right">
+                  <button type="button" class="btn-ghost" data-close-modal="modal-goal-editor">Hủy</button>
+                  <button type="submit" class="btn-primary">Lưu mục tiêu</button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>`;
+      const modalEl = wrap.firstElementChild;
+      document.body.appendChild(modalEl);
+      if (typeof window.hardenVietnameseTextInputs === 'function') {
+        window.hardenVietnameseTextInputs(modalEl);
+      }
+    }
   }
 
   // ================= 2. TODAY DASHBOARD (MÀN HÌNH HÔM NAY) =================
@@ -2025,6 +2083,19 @@
       populateScoringPresetSelect(scoringPresetSel, tpl.presetKey);
       scoringMaxesInp.value = tpl.questions.map(q => q.max).join(', ');
       updateEditScoringHint();
+    }
+
+    const goalScoreInp = document.getElementById('edit-mn-goal-score');
+    const goalDeadlineInp = document.getElementById('edit-mn-goal-deadline');
+    if (goalScoreInp) {
+      const eCtxMax = (M && typeof M.computeGoalPacing === 'function')
+        ? M.computeGoalPacing({ subjectObj: subject, nodeObj: node }).maxScore
+        : (Number(node.scoringTemplate?.maxScore) || Number(node.examMaxScore) || 20);
+      goalScoreInp.max = String(eCtxMax);
+      goalScoreInp.value = node.goal?.targetScore != null ? String(node.goal.targetScore) : '';
+    }
+    if (goalDeadlineInp) {
+      goalDeadlineInp.value = node.goal?.targetDeadline || '';
     }
 
     const examResultEl = document.getElementById('edit-mn-exam-result-info');
@@ -2894,6 +2965,236 @@
     `;
   }
 
+  function formatGoalNumber(num) {
+    const n = Number(num);
+    if (!Number.isFinite(n)) return '0';
+    return n.toFixed(2).replace(/\.?0+$/, '');
+  }
+
+  function getPaceBadgeText(pacing) {
+    if (!pacing) return '';
+    switch (pacing.paceStatus) {
+      case 'achieved': return '✓ Đạt mục tiêu!';
+      case 'on_track': return 'Đúng nhịp';
+      case 'tight': return 'Hơi gấp';
+      case 'behind':
+        return (pacing.daysLeft !== null && pacing.daysLeft < 0 && (pacing.remainingExams > 0 || !pacing.scoreReached))
+          ? 'Quá hạn'
+          : 'Cần tăng tốc';
+      case 'no_deadline': return 'Chưa đặt hạn';
+      default: return '';
+    }
+  }
+
+  function buildGoalPacingLabel(pacing, opts = {}) {
+    if (!pacing) return '';
+    const compact = Boolean(opts.compact);
+    if (pacing.paceStatus === 'achieved') {
+      return pacing.totalExams > 0 ? `Đã xong ${pacing.doneExams}/${pacing.totalExams} đề` : '✓ Đạt mục tiêu!';
+    }
+    const parts = [];
+    if (pacing.remainingExams > 0) {
+      parts.push(`Còn ${pacing.remainingExams} đề`);
+    } else if (pacing.totalExams === 0) {
+      parts.push('Chưa có đề');
+    } else {
+      parts.push(`Đã xong ${pacing.doneExams}/${pacing.totalExams} đề`);
+    }
+
+    if (pacing.paceStatus === 'no_deadline') {
+      parts.push('Chưa đặt hạn');
+    } else if (pacing.daysLeft !== null) {
+      if (pacing.daysLeft < 0) {
+        parts.push(`Quá hạn ${Math.abs(pacing.daysLeft)} ngày`);
+      } else {
+        if (pacing.neededPerWeek > 0) {
+          parts.push(`~${pacing.neededPerWeek} đề/tuần`);
+        }
+        if (!compact) {
+          parts.push(pacing.daysLeft === 0 ? 'hạn hôm nay' : `còn ${pacing.daysLeft} ngày`);
+        } else if (pacing.goal?.targetDeadline) {
+          parts.push(`trước ${formatDateVN(pacing.goal.targetDeadline).slice(0, 5)}`);
+        }
+      }
+    }
+    return parts.join(' · ');
+  }
+
+  function renderSubjectGoalStripHtml(curSub) {
+    const M = window.StudyOSMastery;
+    if (!curSub || !M || typeof M.computeGoalPacing !== 'function') return '';
+    const pacing = M.computeGoalPacing({ subjectObj: curSub });
+    if (!pacing.hasGoal) {
+      return `
+        <div class="ms-goal-strip is-empty">
+          <button type="button" class="ms-goal-empty-pill" id="btn-mastery-sub-goal">+ 🎯 Đặt mục tiêu điểm</button>
+        </div>
+      `;
+    }
+    const g = pacing.goal;
+    const maxStr = formatGoalNumber(pacing.maxScore);
+    const targetText = g.targetScore != null
+      ? `Mục tiêu: <strong>${formatGoalNumber(g.targetScore)}/${maxStr}</strong>`
+      : 'Mục tiêu tiến độ';
+    const avgText = pacing.currentAvg !== null
+      ? `Hiện TB: <strong>${formatGoalNumber(pacing.currentAvg)}/${maxStr}</strong>`
+      : 'Chưa có điểm TB';
+    const bestText = pacing.bestScore !== null
+      ? ` · Kỷ lục: <strong>${formatGoalNumber(pacing.bestScore)}/${maxStr}</strong>`
+      : '';
+    const paceBadgeText = getPaceBadgeText(pacing);
+    const pacingText = buildGoalPacingLabel(pacing);
+    const deadlineText = g.targetDeadline ? formatDateVN(g.targetDeadline) : '';
+
+    const fillPct = g.targetScore > 0
+      ? (pacing.currentAvg !== null ? Math.min(100, Math.max(0, Math.round((pacing.currentAvg / pacing.maxScore) * 100))) : 0)
+      : pacing.progressPct;
+    const markerPct = g.targetScore > 0
+      ? Math.min(100, Math.max(0, Math.round((g.targetScore / pacing.maxScore) * 100)))
+      : null;
+
+    return `
+      <div class="ms-goal-strip is-${pacing.paceStatus}">
+        <div class="ms-goal-strip-top">
+          <div class="ms-goal-metrics">
+            <span class="ms-goal-main-lbl">🎯 ${targetText}</span>
+            <span class="ms-goal-sep">·</span>
+            <span>${avgText}${bestText}</span>
+            ${pacing.scoreReached && pacing.paceStatus !== 'achieved' ? `<span class="ms-goal-score-ok-chip">✓ Đạt TB</span>` : ''}
+          </div>
+          <div class="ms-goal-pace-wrap">
+            <span class="ms-pace-badge is-${pacing.paceStatus}">${escapeHtml(paceBadgeText)}</span>
+            ${pacingText ? `<span class="ms-goal-pace-text">${escapeHtml(pacingText)}</span>` : ''}
+            ${deadlineText ? `<span class="ms-goal-deadline-tag">📅 ${escapeHtml(deadlineText)}</span>` : ''}
+          </div>
+        </div>
+        <div class="ms-goal-bar-track" title="${g.targetScore != null ? `Mục tiêu ${formatGoalNumber(g.targetScore)}/${maxStr}` : `Hoàn thành ${pacing.progressPct}%`}">
+          <div class="ms-goal-bar-fill is-${pacing.paceStatus}" style="width:${fillPct}%;"></div>
+          ${markerPct !== null ? `<div class="ms-goal-marker" style="left:${markerPct}%;" title="Mốc mục tiêu: ${formatGoalNumber(g.targetScore)}/${maxStr}"></div>` : ''}
+        </div>
+        ${g.targetNote ? `<div class="ms-goal-note">📝 ${escapeHtml(g.targetNote)}</div>` : ''}
+      </div>
+    `;
+  }
+
+  function renderExamSetGoalBarHtml(curSub, node) {
+    const M = window.StudyOSMastery;
+    if (!curSub || !node || node.nodeKind !== 'exam_set' || !M || typeof M.computeGoalPacing !== 'function') {
+      return '';
+    }
+    const pacing = M.computeGoalPacing({ subjectObj: curSub, nodeObj: node });
+    if (!pacing.hasGoal) return '';
+
+    const g = pacing.goal;
+    const maxStr = formatGoalNumber(pacing.maxScore);
+    const pillLabel = pacing.paceStatus === 'achieved'
+      ? '✓ Đạt mục tiêu!'
+      : (g.targetScore != null ? `🎯 Mục tiêu ${formatGoalNumber(g.targetScore)}/${maxStr}` : '🎯 Có mục tiêu');
+
+    const details = [];
+    if (pacing.currentAvg !== null) {
+      details.push(`TB ${formatGoalNumber(pacing.currentAvg)}/${maxStr}`);
+    }
+    const paceLabel = buildGoalPacingLabel(pacing, { compact: true });
+    if (paceLabel) details.push(paceLabel);
+
+    return `
+      <div class="ms-set-goal-bar is-${pacing.paceStatus}">
+        <button type="button" class="ms-set-goal-pill is-${pacing.paceStatus}" data-mn-edit-goal="${escapeHtml(node.id)}" title="Nhấn để sửa mục tiêu Bộ đề">${escapeHtml(pillLabel)}</button>
+        ${details.length ? `<span class="ms-set-goal-detail">${escapeHtml(details.join(' · '))}</span>` : ''}
+        ${g.targetNote ? `<span class="ms-set-goal-note" title="${escapeHtml(g.targetNote)}">· ${escapeHtml(g.targetNote)}</span>` : ''}
+      </div>
+    `;
+  }
+
+  function openGoalEditorModal(opts = {}) {
+    ensureMasteryState();
+    const M = window.StudyOSMastery;
+    const modal = document.getElementById('modal-goal-editor');
+    if (!M || !modal) return;
+
+    const scope = opts.scope === 'exam_set' ? 'exam_set' : 'subject';
+    const sub = M.getSubject(opts.subId || activeMasterySubId);
+    if (!sub) return;
+
+    let node = null;
+    if (scope === 'exam_set') {
+      const found = M.findNode(opts.nodeId, sub.id);
+      if (!found || found.node.nodeKind !== 'exam_set') return;
+      node = found.node;
+    }
+
+    const pacing = M.computeGoalPacing({ subjectObj: sub, nodeObj: node });
+    const existingGoal = node ? node.goal : sub.goal;
+    editingGoalCtx = {
+      scope,
+      subId: sub.id,
+      nodeId: node ? node.id : null,
+      maxScore: pacing.maxScore,
+      title: node ? node.name : sub.name
+    };
+
+    const titleEl = document.getElementById('goal-editor-title');
+    const ctxEl = document.getElementById('goal-editor-context');
+    const maxLblEl = document.getElementById('goal-editor-max-label');
+    const statsEl = document.getElementById('goal-editor-stats');
+    const scoreInp = document.getElementById('goal-editor-score');
+    const deadlineInp = document.getElementById('goal-editor-deadline');
+    const noteInp = document.getElementById('goal-editor-note');
+    const delBtn = document.getElementById('btn-goal-editor-delete');
+    const thptBtn = document.getElementById('btn-goal-preset-thpt');
+
+    if (titleEl) {
+      titleEl.textContent = scope === 'exam_set' ? '🎯 Mục tiêu Bộ đề' : '🎯 Mục tiêu Môn học';
+    }
+    if (ctxEl) {
+      ctxEl.textContent = scope === 'exam_set'
+        ? `${sub.name} › ${node.name} (Thang ${formatGoalNumber(pacing.maxScore)}đ)`
+        : `Môn: ${sub.name} (Thang ${formatGoalNumber(pacing.maxScore)}đ)`;
+    }
+    if (maxLblEl) {
+      maxLblEl.textContent = `thang ${formatGoalNumber(pacing.maxScore)}`;
+    }
+    if (statsEl) {
+      if (pacing.totalExams > 0 || pacing.currentAvg !== null) {
+        const avgStr = pacing.currentAvg !== null ? `${formatGoalNumber(pacing.currentAvg)}/${formatGoalNumber(pacing.maxScore)}` : 'Chưa có';
+        statsEl.innerHTML = `Hiện TB: <strong>${avgStr}</strong> · Đã làm <strong>${pacing.doneExams}/${pacing.totalExams}</strong> đề${pacing.bestScore !== null ? ` · Kỷ lục: <strong>${formatGoalNumber(pacing.bestScore)}</strong>` : ''}`;
+        statsEl.classList.remove('hidden');
+      } else {
+        statsEl.innerHTML = '';
+        statsEl.classList.add('hidden');
+      }
+    }
+
+    if (scoreInp) {
+      scoreInp.max = String(pacing.maxScore);
+      scoreInp.placeholder = `VD: ${pacing.maxScore >= 20 ? '18.5' : (pacing.maxScore >= 10 ? '9.0' : formatGoalNumber(pacing.maxScore * 0.85))}`;
+      scoreInp.value = existingGoal?.targetScore != null ? String(existingGoal.targetScore) : '';
+    }
+    if (deadlineInp) {
+      deadlineInp.value = existingGoal?.targetDeadline || '';
+    }
+    if (noteInp) {
+      noteInp.value = existingGoal?.targetNote || '';
+    }
+    if (delBtn) {
+      delBtn.classList.toggle('hidden', !existingGoal);
+    }
+    if (thptBtn) {
+      const thptIso = typeof M.getSuggestedDeadlineForSubject === 'function'
+        ? M.getSuggestedDeadlineForSubject('toan')
+        : (state.settings?.thptDate || '2027-06-11');
+      thptBtn.textContent = `📅 Ngày thi TN THPT (${formatDateVN(thptIso)})`;
+      thptBtn.dataset.presetDate = thptIso;
+    }
+
+    modal.classList.remove('hidden');
+    if (typeof window.hardenVietnameseTextInputs === 'function') {
+      window.hardenVietnameseTextInputs(modal);
+    }
+    setTimeout(() => scoreInp?.focus(), 30);
+  }
+
   function renderMasteryNode(sub, node, depth, idx, siblingCount, ctx) {
     const M = window.StudyOSMastery;
     const maxDepth = getMaxDepth();
@@ -3000,6 +3301,8 @@
       `;
     }
 
+    const setGoalBarHtml = isExamSet ? renderExamSetGoalBarHtml(sub, node) : '';
+
     const pillCls = depth === 1 ? 'mastery-lvl-pill' : 'mastery-lvl-pill mastery-lvl-pill-sm';
     let pillHtml = '';
     if (isPureExamSet) {
@@ -3015,6 +3318,10 @@
     } else {
       pillHtml = `<button type="button" class="${pillCls} lvl-${lvl.key}${justPickedLevelNodeId === node.id ? ' is-just-picked' : ''}" data-mn-cycle="${node.id}" title="Chạm để đổi mức độ làm chủ">${lvl.label}</button>`;
     }
+
+    const setGoalBtnHtml = isExamSet
+      ? `<button type="button" class="btn-icon ms-set-goal-btn ${node.goal ? 'has-goal' : ''}" data-mn-edit-goal="${node.id}" title="${node.goal ? 'Sửa mục tiêu Bộ đề' : 'Đặt mục tiêu điểm & hạn Bộ đề'}">🎯</button>`
+      : '';
 
     const quickSetExamBtnHtml = isExamSet && (depth === 1 || !isExpanded)
       ? `<button type="button" class="btn-ghost btn-sm mastery-quick-exam-btn" data-mn-quick-add-exam="${node.id}" title="Thêm kết quả đề thi vào bộ đề này">+ Đề</button>`
@@ -3199,6 +3506,7 @@
                   ${badgesHtml}
                 </div>
                 ${subMetaHtml}
+                ${setGoalBarHtml}
                 ${node.note ? `<div class="mastery-topic-note">${escapeHtml(node.note)}</div>` : ''}
               </div>
             </div>
@@ -3207,6 +3515,7 @@
               ${focusBtnHtml}
               ${quickSetExamBtnHtml}
               ${pillHtml}
+              ${setGoalBtnHtml}
               <button type="button" class="btn-icon" data-mn-edit="${node.id}" title="Chỉnh sửa mục">✎</button>
               <button type="button" class="btn-icon" data-mn-del="${node.id}" title="Xóa mục">✕</button>
             </div>
@@ -3233,6 +3542,7 @@
                 ${badgesHtml}
               </div>
               ${subMetaHtml}
+              ${setGoalBarHtml}
               ${node.note ? `<div class="mastery-sub-note">${escapeHtml(node.note)}</div>` : ''}
             </div>
           </div>
@@ -3241,6 +3551,7 @@
             ${focusBtnHtml}
             ${quickSetExamBtnHtml}
             ${pillHtml}
+            ${setGoalBtnHtml}
             <button type="button" class="btn-icon" data-mn-edit="${node.id}" title="Chỉnh sửa mục">✎</button>
             <button type="button" class="btn-icon" data-mn-del="${node.id}" title="Xóa mục">✕</button>
           </div>
@@ -4079,6 +4390,7 @@
         ? Math.round((m.examDoneCount / m.examCount) * 100)
         : g.pct;
 
+      const setGoalBarHm = isExamSet ? renderExamSetGoalBarHtml(curSub, g.topNode) : '';
       const allGroupSel = bulkMode && g.cells.length > 0 && g.cells.every(c => selectedBulkIds.has(c.id));
       const groupSelBtnHtml = bulkMode && g.cells.length > 0
         ? `<button type="button" class="btn-ghost btn-sm hm-group-sel-btn ${allGroupSel ? 'is-active' : ''}" data-hm-select-group="${escapeHtml(g.id)}">${allGroupSel ? '☑ Bỏ nhóm' : '☑ Chọn nhóm'}</button>`
@@ -4154,6 +4466,7 @@
               <button type="button" class="btn-ghost btn-sm hm-jump-btn" data-hm-jump-tree="${escapeHtml(g.id)}" title="Mở nhánh này ở chế độ Cây">🌳 Mở trên Cây</button>
             </div>
           </div>
+          ${setGoalBarHm}
           <div class="hm-group-progress">
             <div class="hm-group-fill lvl-${lvl.key}" style="width:${barPct}%;"></div>
           </div>
@@ -4427,6 +4740,11 @@
       ? ` · <span class="mastery-focus-time-inline">⏱ ${escapeHtml(formatFocusTime(subMetrics.totalSeconds))}</span>`
       : '';
 
+    const subGoalBtnHtml = curSub.goal
+      ? `<button type="button" class="btn-ghost btn-sm" id="btn-mastery-sub-goal" title="Đặt hoặc sửa mục tiêu điểm &amp; hạn của môn">🎯 Mục tiêu</button>`
+      : '';
+    const subGoalStripHtml = renderSubjectGoalStripHtml(curSub);
+
     summaryWrap.innerHTML = `
       <div class="mastery-sum-top">
         <div style="min-width:0;">
@@ -4437,6 +4755,7 @@
         </div>
         <div class="mastery-sum-actions">
           <span class="mastery-pct-badge" id="mastery-summary-pct" style="color:${curSub.color};">${subMetrics.pct}%</span>
+          ${subGoalBtnHtml}
           <button type="button" class="btn-ghost btn-sm" id="btn-mastery-edit-sub" title="Đổi tên hoặc màu môn này">✎ Sửa môn</button>
           ${state.mastery.length > 1 ? `<button type="button" class="btn-icon" id="btn-mastery-del-sub" title="Xóa môn này">✕</button>` : ''}
         </div>
@@ -4444,6 +4763,7 @@
       <div class="mastery-progress-track">
         <div class="mastery-progress-fill" style="width:${subMetrics.pct}%;background:${curSub.color};"></div>
       </div>
+      ${subGoalStripHtml}
     `;
 
     const pctEl = document.getElementById('mastery-summary-pct');
@@ -5209,21 +5529,71 @@
     }
 
     const M = window.StudyOSMastery;
+    const isExamGradedNow = Boolean(
+      exam && !exam.pending && exam.totalScore !== null && exam.totalScore !== undefined && Number.isFinite(Number(exam.totalScore))
+    );
     const wasNewlyGraded = Boolean(
-      exam && !exam.pending &&
+      isExamGradedNow &&
       (detail?.prevPending || detail?.prevTotalScore === null || detail?.prevTotalScore === undefined)
     );
-    if (wasNewlyGraded && exam.masteryRef?.nodeId && M && typeof M.findNode === 'function') {
+    let setAnc = null;
+    let setSubject = null;
+    if (exam?.masteryRef?.nodeId && M && typeof M.findNode === 'function') {
       const hit = M.findNode(exam.masteryRef.nodeId, exam.masteryRef.subjectId);
-      const setAnc = hit?.path?.slice().reverse().find(n => n.nodeKind === 'exam_set');
-      if (setAnc && typeof M.getNodeMetrics === 'function') {
-        const sm = M.getNodeMetrics(setAnc, 1);
-        if (sm && sm.examCount > 0 && sm.examDoneCount === sm.examCount) {
-          if (!detail?.isNewRecord) {
-            window.StudyOSMotion?.celebrate?.({ title: 'Hoàn thành 100% Bộ đề!' });
-          }
-          showToast(`🎉 Hoàn thành 100% Bộ đề "${setAnc.name}"!`, { type: 'success', durationMs: 4200 });
+      setAnc = hit?.path?.slice().reverse().find(n => n.nodeKind === 'exam_set') || null;
+      setSubject = hit?.subject || null;
+    }
+    let celebratedGoal = false;
+    if (isExamGradedNow && M && typeof M.computeGoalPacing === 'function') {
+      const prevExams = (state.exams || []).map(ex => {
+        if (!ex || ex.id !== exam.id) return ex;
+        if (detail?.prevTotalScore === undefined && detail?.prevPending === undefined) {
+          return null;
         }
+        return {
+          ...ex,
+          pending: Boolean(detail.prevPending),
+          totalScore: detail.prevTotalScore
+        };
+      }).filter(Boolean);
+
+      if (setAnc && setAnc.goal?.targetScore > 0) {
+        const prevSetPacing = M.computeGoalPacing({ subjectObj: setSubject, nodeObj: setAnc, exams: prevExams });
+        const afterSetPacing = M.computeGoalPacing({ subjectObj: setSubject, nodeObj: setAnc });
+        if (!prevSetPacing.scoreReached && afterSetPacing.scoreReached) {
+          celebratedGoal = true;
+          window.StudyOSMotion?.celebrate?.({ title: 'Đạt mục tiêu Bộ đề!' });
+          showToast(
+            `🎯 Chúc mừng! Bạn đã chạm mục tiêu ${formatGoalNumber(afterSetPacing.goal.targetScore)}/${formatGoalNumber(afterSetPacing.maxScore)} của "${setAnc.name}" (TB: ${formatGoalNumber(afterSetPacing.currentAvg)})!`,
+            { type: 'success', durationMs: 4800 }
+          );
+        }
+      }
+
+      const targetSubObj = setSubject || state.mastery.find(s => s.id === exam.subject || mapMasterySubToExamSubKey(s) === exam.subject);
+      if (targetSubObj && targetSubObj.goal?.targetScore > 0) {
+        const prevSubPacing = M.computeGoalPacing({ subjectObj: targetSubObj, exams: prevExams });
+        const afterSubPacing = M.computeGoalPacing({ subjectObj: targetSubObj });
+        if (!prevSubPacing.scoreReached && afterSubPacing.scoreReached) {
+          if (!celebratedGoal) {
+            celebratedGoal = true;
+            window.StudyOSMotion?.celebrate?.({ title: 'Đạt mục tiêu Môn!' });
+          }
+          showToast(
+            `🎯 Chúc mừng! Bạn đã chạm mục tiêu ${formatGoalNumber(afterSubPacing.goal.targetScore)}/${formatGoalNumber(afterSubPacing.maxScore)} môn ${targetSubObj.name} (TB: ${formatGoalNumber(afterSubPacing.currentAvg)})!`,
+            { type: 'success', durationMs: 4800 }
+          );
+        }
+      }
+    }
+
+    if (wasNewlyGraded && setAnc && typeof M.getNodeMetrics === 'function') {
+      const sm = M.getNodeMetrics(setAnc, 1);
+      if (sm && sm.examCount > 0 && sm.examDoneCount === sm.examCount) {
+        if (!detail?.isNewRecord && !celebratedGoal) {
+          window.StudyOSMotion?.celebrate?.({ title: 'Hoàn thành 100% Bộ đề!' });
+        }
+        showToast(`🎉 Hoàn thành 100% Bộ đề "${setAnc.name}"!`, { type: 'success', durationMs: 4200 });
       }
     }
 
@@ -5929,6 +6299,13 @@
       const M = window.StudyOSMastery;
       if (!curSub || !M) return;
 
+      const goalEditBtn = e.target.closest('[data-mn-edit-goal]');
+      if (goalEditBtn) {
+        e.stopPropagation();
+        openGoalEditorModal({ scope: 'exam_set', subId: curSub.id, nodeId: goalEditBtn.dataset.mnEditGoal });
+        return;
+      }
+
       const jumpBtn = e.target.closest('[data-hm-jump-tree]');
       if (jumpBtn) {
         e.stopPropagation();
@@ -6299,6 +6676,11 @@
       const curSub = state.mastery.find(s => s.id === activeMasterySubId);
       if (!curSub) return;
 
+      if (e.target.closest('#btn-mastery-sub-goal')) {
+        openGoalEditorModal({ scope: 'subject', subId: curSub.id });
+        return;
+      }
+
       if (e.target.closest('#btn-mastery-edit-sub')) {
         openSubjectModal(curSub);
         return;
@@ -6318,6 +6700,80 @@
         renderMastery();
         showToast('Đã xóa môn học.');
       }
+    });
+
+    const closeGoalEditorModal = () => {
+      document.getElementById('modal-goal-editor')?.classList.add('hidden');
+      editingGoalCtx = null;
+    };
+    document.getElementById('modal-goal-editor')?.addEventListener('click', (e) => {
+      if (e.target.id === 'modal-goal-editor' || e.target.closest('[data-close-modal="modal-goal-editor"]')) {
+        closeGoalEditorModal();
+      }
+    });
+    document.getElementById('btn-goal-preset-hsg')?.addEventListener('click', () => {
+      const M = window.StudyOSMastery;
+      const d = M && typeof M.getSuggestedDeadlineForSubject === 'function'
+        ? M.getSuggestedDeadlineForSubject('hsg')
+        : '2027-01-26';
+      const inp = document.getElementById('goal-editor-deadline');
+      if (inp) inp.value = d || '2027-01-26';
+    });
+    document.getElementById('btn-goal-preset-thpt')?.addEventListener('click', (e) => {
+      const M = window.StudyOSMastery;
+      const d = e.currentTarget.dataset.presetDate
+        || (M && typeof M.getSuggestedDeadlineForSubject === 'function' ? M.getSuggestedDeadlineForSubject('toan') : '')
+        || state.settings?.thptDate
+        || '2027-06-11';
+      const inp = document.getElementById('goal-editor-deadline');
+      if (inp) inp.value = d;
+    });
+    document.getElementById('btn-goal-editor-delete')?.addEventListener('click', () => {
+      if (!editingGoalCtx || !window.StudyOSMastery) return;
+      const M = window.StudyOSMastery;
+      if (editingGoalCtx.scope === 'exam_set' && editingGoalCtx.nodeId) {
+        M.setNodeGoal(editingGoalCtx.subId, editingGoalCtx.nodeId, null, { source: 'mastery-ui' });
+      } else {
+        M.setSubjectGoal(editingGoalCtx.subId, null, { source: 'mastery-ui' });
+      }
+      closeGoalEditorModal();
+      renderMastery();
+      showToast('Đã xóa mục tiêu.');
+    });
+    document.getElementById('form-goal-editor')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!editingGoalCtx || !window.StudyOSMastery) return;
+      const M = window.StudyOSMastery;
+      const rawScore = (document.getElementById('goal-editor-score')?.value || '').trim();
+      const rawDeadline = (document.getElementById('goal-editor-deadline')?.value || '').trim();
+      const rawNote = (document.getElementById('goal-editor-note')?.value || '').trim();
+
+      let targetScore = null;
+      if (rawScore !== '') {
+        const num = Number(rawScore);
+        if (!Number.isFinite(num) || num <= 0) {
+          showToast('Điểm mục tiêu phải lớn hơn 0.', { type: 'warn' });
+          return;
+        }
+        if (editingGoalCtx.maxScore > 0 && num > editingGoalCtx.maxScore) {
+          showToast(`Điểm mục tiêu không được vượt quá thang ${formatGoalNumber(editingGoalCtx.maxScore)}đ!`, { type: 'warn' });
+          return;
+        }
+        targetScore = num;
+      }
+
+      const goalPatch = (targetScore !== null || rawDeadline || rawNote)
+        ? { targetScore, targetDeadline: rawDeadline, targetNote: rawNote }
+        : null;
+
+      if (editingGoalCtx.scope === 'exam_set' && editingGoalCtx.nodeId) {
+        M.setNodeGoal(editingGoalCtx.subId, editingGoalCtx.nodeId, goalPatch, { source: 'mastery-ui' });
+      } else {
+        M.setSubjectGoal(editingGoalCtx.subId, goalPatch, { source: 'mastery-ui' });
+      }
+      closeGoalEditorModal();
+      renderMastery();
+      showToast(goalPatch ? '✓ Đã lưu mục tiêu!' : 'Đã xóa mục tiêu trống.', { type: goalPatch ? 'success' : 'info' });
     });
 
     document.getElementById('form-mastery-add-topic')?.addEventListener('submit', (e) => {
@@ -7172,6 +7628,14 @@
         return;
       }
 
+      // Đặt / sửa mục tiêu Bộ đề
+      const editGoalBtn = e.target.closest('[data-mn-edit-goal]');
+      if (editGoalBtn) {
+        e.stopPropagation();
+        openGoalEditorModal({ scope: 'exam_set', subId: curSub.id, nodeId: editGoalBtn.dataset.mnEditGoal });
+        return;
+      }
+
       // Chỉnh sửa mục (mọi cấp 1..4)
       const editBtn = e.target.closest('[data-mn-edit]');
       if (editBtn) {
@@ -7422,6 +7886,22 @@
             patch.scoringTemplate = parsedTpl;
             patch.examMaxScore = parsedTpl.maxScore;
           }
+        }
+        const gScoreStr = (document.getElementById('edit-mn-goal-score')?.value || '').trim();
+        const gDeadlineStr = (document.getElementById('edit-mn-goal-deadline')?.value || '').trim();
+        const gPrevNote = found.node.goal?.targetNote || '';
+        const gMaxScale = patch.examMaxScore || Number(found.node.scoringTemplate?.maxScore) || Number(found.node.examMaxScore) || 20;
+        if (gScoreStr !== '') {
+          const gScoreNum = Number(gScoreStr);
+          if (!Number.isFinite(gScoreNum) || gScoreNum <= 0 || gScoreNum > gMaxScale) {
+            showToast(`Điểm mục tiêu Bộ đề phải trong khoảng (0, ${formatGoalNumber(gMaxScale)}đ].`, { type: 'warn' });
+            return;
+          }
+          patch.goal = { targetScore: gScoreNum, targetDeadline: gDeadlineStr, targetNote: gPrevNote };
+        } else if (gDeadlineStr || gPrevNote) {
+          patch.goal = { targetScore: null, targetDeadline: gDeadlineStr, targetNote: gPrevNote };
+        } else {
+          patch.goal = null;
         }
       } else if (newKind === 'exam') {
         const exDur = Math.max(0, parseInt(document.getElementById('edit-mn-exam-dur')?.value, 10) || 0);

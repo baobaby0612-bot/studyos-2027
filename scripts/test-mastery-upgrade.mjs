@@ -299,5 +299,194 @@ test('restoreSubjectSnapshot khôi phục nguyên trạng sau bulkUpdateNodes & 
   assert.equal(globalThis.state.exams.find(e => e.id === 'ex_graded_1').masteryRef.setNodeId, 'set_1');
 });
 
+console.log('\nRunning StudyOSMastery Phase 3 Goal & Pacing Tests...');
+
+test('normalizeGoal, ensureState và normalizeNode chuẩn hóa sạch và không lưu object rỗng', () => {
+  assert.equal(M.normalizeGoal(null), undefined);
+  assert.equal(M.normalizeGoal({ targetScore: 0, targetDeadline: 'bad-date', targetNote: '   ' }), undefined);
+
+  const valid = M.normalizeGoal({ targetScore: 18.556, targetDeadline: '2027-01-26', targetNote: '  Giữ sạch câu 1-3  ' });
+  assert.deepEqual(valid, {
+    targetScore: 18.56,
+    targetDeadline: '2027-01-26',
+    targetNote: 'Giữ sạch câu 1-3'
+  });
+
+  // topic node không giữ goal; exam_set node giữ goal; subject giữ goal
+  const tpGoal = M.normalizeNode({ name: 'Chuyên đề', nodeKind: 'topic', goal: { targetScore: 15 } }, 1);
+  assert.equal(tpGoal.goal, undefined);
+
+  const setGoal = M.normalizeNode({ name: 'Bộ đề', nodeKind: 'exam_set', goal: { targetScore: 18, targetDeadline: '2027-01-20' } }, 1);
+  assert.deepEqual(setGoal.goal, { targetScore: 18, targetDeadline: '2027-01-20', targetNote: '' });
+
+  const emptySetGoal = M.normalizeNode({ name: 'Bộ đề rỗng', nodeKind: 'exam_set', goal: { targetScore: null, targetDeadline: '' } }, 1);
+  assert.equal(emptySetGoal.goal, undefined);
+
+  const hsg = M.getSubject('hsg');
+  hsg.goal = { targetScore: '', targetDeadline: '', targetNote: '' };
+  M.ensureState();
+  assert.equal(Object.prototype.hasOwnProperty.call(hsg, 'goal'), false);
+});
+
+test('setSubjectGoal, setNodeGoal và getSuggestedDeadlineForSubject hoạt động chuẩn', () => {
+  globalThis.state.settings = { thptDate: '2027-06-12' };
+  assert.equal(M.getSuggestedDeadlineForSubject('hsg'), '2027-01-26');
+  assert.equal(M.getSuggestedDeadlineForSubject('toan'), '2027-06-12');
+  assert.equal(M.getSuggestedDeadlineForSubject('ly'), '2027-06-12');
+  assert.equal(M.getSuggestedDeadlineForSubject('hoa'), '2027-06-12');
+  assert.equal(M.getSuggestedDeadlineForSubject('sub_custom'), '');
+
+  const subRes = M.setSubjectGoal('hsg', { targetScore: 18.5, targetDeadline: '2027-01-26', targetNote: 'Mục tiêu HSG' });
+  assert.equal(subRes.ok, true);
+  assert.deepEqual(M.getSubject('hsg').goal, { targetScore: 18.5, targetDeadline: '2027-01-26', targetNote: 'Mục tiêu HSG' });
+
+  const nodeRes = M.setNodeGoal('hsg', 'set_1', { targetScore: 17.5, targetDeadline: '2027-01-10' });
+  assert.equal(nodeRes.ok, true);
+  assert.equal(M.findNode('set_1', 'hsg').node.goal.targetScore, 17.5);
+
+  // Từ chối đặt goal cho node không phải exam_set
+  const badNodeRes = M.setNodeGoal('hsg', 'tp_giai_tich', { targetScore: 18 });
+  assert.equal(badNodeRes.ok, false);
+  assert.equal(badNodeRes.reason, 'INVALID_NODE_KIND');
+
+  // Xóa mục tiêu bằng null -> xóa luôn field goal
+  M.setSubjectGoal('hsg', null);
+  assert.equal(Object.prototype.hasOwnProperty.call(M.getSubject('hsg'), 'goal'), false);
+  M.setNodeGoal('hsg', 'set_1', null);
+  assert.equal(Object.prototype.hasOwnProperty.call(M.findNode('set_1', 'hsg').node, 'goal'), false);
+});
+
+test('computeGoalPacing thang 20: on_track, tight, behind (quá hạn / >6 đề/tuần), no_deadline và achieved', () => {
+  const hsg = M.getSubject('hsg');
+  const set1 = M.findNode('set_1', 'hsg').node; // 3 đề: exn_1 (17.5đ), exn_2 (pending), exn_3 (todo) -> còn 2 đề
+
+  // no_deadline
+  M.setNodeGoal('hsg', 'set_1', { targetScore: 17 });
+  const pNoDl = M.computeGoalPacing({ subjectObj: hsg, nodeObj: set1, nowDate: '2027-01-01' });
+  assert.equal(pNoDl.maxScore, 20);
+  assert.equal(pNoDl.currentAvg, 17.5);
+  assert.equal(pNoDl.bestScore, 17.5);
+  assert.equal(pNoDl.totalExams, 3);
+  assert.equal(pNoDl.doneExams, 1);
+  assert.equal(pNoDl.remainingExams, 2);
+  assert.equal(pNoDl.scoreReached, true);
+  assert.equal(pNoDl.paceStatus, 'no_deadline');
+
+  // on_track (còn 2 đề trong 14 ngày -> 1.0 đề/tuần)
+  M.setNodeGoal('hsg', 'set_1', { targetScore: 18, targetDeadline: '2027-01-15' });
+  const pOnTrack = M.computeGoalPacing({ subjectObj: hsg, nodeObj: set1, nowDate: '2027-01-01' });
+  assert.equal(pOnTrack.daysLeft, 14);
+  assert.equal(pOnTrack.neededPerWeek, 1);
+  assert.equal(pOnTrack.paceStatus, 'on_track');
+
+  // tight (còn 2 đề trong 3 ngày -> weeksLeft = 3/7 = 0.4285 -> 2 / 0.4285 = 4.7 đề/tuần)
+  M.setNodeGoal('hsg', 'set_1', { targetScore: 18, targetDeadline: '2027-01-04' });
+  const pTight = M.computeGoalPacing({ subjectObj: hsg, nodeObj: set1, nowDate: '2027-01-01' });
+  assert.equal(pTight.daysLeft, 3);
+  assert.equal(pTight.neededPerWeek, 4.7);
+  assert.equal(pTight.paceStatus, 'tight');
+
+  // behind do > 6 đề/tuần (còn 2 đề trong 2 ngày -> weeksLeft = 2/7 = 0.2857 -> 7 đề/tuần)
+  M.setNodeGoal('hsg', 'set_1', { targetScore: 18, targetDeadline: '2027-01-03' });
+  const pTooFast = M.computeGoalPacing({ subjectObj: hsg, nodeObj: set1, nowDate: '2027-01-01' });
+  assert.equal(pTooFast.neededPerWeek, 7);
+  assert.equal(pTooFast.paceStatus, 'behind');
+
+  // behind do quá hạn (daysLeft < 0 và còn đề)
+  M.setNodeGoal('hsg', 'set_1', { targetScore: 18, targetDeadline: '2026-12-30' });
+  const pOverdue = M.computeGoalPacing({ subjectObj: hsg, nodeObj: set1, nowDate: '2027-01-01' });
+  assert.equal(pOverdue.daysLeft, -2);
+  assert.equal(pOverdue.paceStatus, 'behind');
+
+  // achieved khi làm hết đề và TB >= targetScore
+  const customExams = [
+    { id: 'ex_1', subject: 'hsg', totalScore: 18.0, maxScore: 20, pending: false, masteryRef: { subjectId: 'hsg', nodeId: 'exn_1', setNodeId: 'set_1' } },
+    { id: 'ex_2', subject: 'hsg', totalScore: 18.5, maxScore: 20, pending: false, masteryRef: { subjectId: 'hsg', nodeId: 'exn_2', setNodeId: 'set_1' } },
+    { id: 'ex_3', subject: 'hsg', totalScore: 19.0, maxScore: 20, pending: false, masteryRef: { subjectId: 'hsg', nodeId: 'exn_3', setNodeId: 'set_1' } }
+  ];
+  set1.subtopics[1].examId = 'ex_2';
+  set1.subtopics[2].examId = 'ex_3';
+  const pAchieved = M.computeGoalPacing({ subjectObj: hsg, nodeObj: set1, exams: customExams, nowDate: '2027-01-01' });
+  assert.equal(pAchieved.remainingExams, 0);
+  assert.equal(pAchieved.currentAvg, 18.5);
+  assert.equal(pAchieved.bestScore, 19);
+  assert.equal(pAchieved.scoreReached, true);
+  assert.equal(pAchieved.paceStatus, 'achieved');
+});
+
+test('computeGoalPacing hỗ trợ đa thang điểm (/10 kèm đề lẻ, /30 bộ đề) và case 0 đề', () => {
+  // Môn Toán TN thang 10 có cả đề trên cây lẫn đề lẻ
+  globalThis.state.mastery.push({
+    id: 'toan',
+    name: 'Toán TN',
+    color: '#8ab4f8',
+    goal: { targetScore: 9.0, targetDeadline: '2027-06-11', targetNote: 'Ôn chắc 8.8+' },
+    topics: [
+      {
+        id: 't_set',
+        name: 'Bộ đề Sở TN',
+        nodeKind: 'exam_set',
+        subtopics: [
+          { id: 'tn_1', name: 'Đề 1', nodeKind: 'exam', examId: 'ex_tn_1', subtopics: [] },
+          { id: 'tn_2', name: 'Đề 2', nodeKind: 'exam', subtopics: [] }
+        ]
+      }
+    ]
+  });
+  globalThis.state.exams.push(
+    { id: 'ex_tn_1', subject: 'toan', totalScore: 9.2, maxScore: 10, pending: false, masteryRef: { subjectId: 'toan', nodeId: 'tn_1', setNodeId: 't_set' } },
+    { id: 'ex_tn_standalone', subject: 'toan', totalScore: 8.8, maxScore: 10, pending: false }
+  );
+  M.ensureState();
+
+  const toanSub = M.getSubject('toan');
+  const pToan = M.computeGoalPacing({ subjectObj: toanSub, nowDate: '2027-05-01' });
+  assert.equal(pToan.maxScore, 10);
+  assert.equal(pToan.totalExams, 3); // 2 trong cây + 1 đề lẻ, không đếm trùng ex_tn_1
+  assert.equal(pToan.doneExams, 2);
+  assert.equal(pToan.remainingExams, 1);
+  assert.equal(pToan.currentAvg, 9.0);
+  assert.equal(pToan.bestScore, 9.2);
+  assert.equal(pToan.scoreReached, true);
+  assert.equal(pToan.paceStatus, 'on_track');
+
+  // Bộ đề thang /30
+  const set30 = {
+    id: 'set_30',
+    name: 'Bộ đề Tổng hợp /30',
+    nodeKind: 'exam_set',
+    scoringTemplate: { presetKey: 'custom', maxScore: 30, questions: [{ num: 1, label: 'P1', max: 15 }, { num: 2, label: 'P2', max: 15 }] },
+    goal: { targetScore: 26, targetDeadline: '2027-02-01' },
+    subtopics: [
+      { id: 'ex30_1', name: 'Đề 01', nodeKind: 'exam', examId: 'ex_30_1', subtopics: [] },
+      { id: 'ex30_2', name: 'Đề 02', nodeKind: 'exam', examId: 'ex_30_2', subtopics: [] }
+    ]
+  };
+  const exams30 = [
+    { id: 'ex_30_1', subject: 'hsg', totalScore: 25, maxScore: 30, pending: false, masteryRef: { subjectId: 'hsg', nodeId: 'ex30_1', setNodeId: 'set_30' } },
+    { id: 'ex_30_2', subject: 'hsg', totalScore: 27, maxScore: 30, pending: false, masteryRef: { subjectId: 'hsg', nodeId: 'ex30_2', setNodeId: 'set_30' } }
+  ];
+  const p30 = M.computeGoalPacing({ subjectObj: M.getSubject('hsg'), nodeObj: set30, exams: exams30, nowDate: '2027-01-10' });
+  assert.equal(p30.maxScore, 30);
+  assert.equal(p30.currentAvg, 26);
+  assert.equal(p30.scoreReached, true);
+  assert.equal(p30.paceStatus, 'achieved');
+
+  // Case 0 đề (empty set_2)
+  const setEmpty = M.findNode('set_2', 'hsg').node;
+  M.setNodeGoal('hsg', 'set_2', { targetScore: 18, targetDeadline: '2027-01-20' });
+  const pEmptyOnTrack = M.computeGoalPacing({ subjectObj: M.getSubject('hsg'), nodeObj: setEmpty, nowDate: '2027-01-01' });
+  assert.equal(pEmptyOnTrack.totalExams, 0);
+  assert.equal(pEmptyOnTrack.doneExams, 0);
+  assert.equal(pEmptyOnTrack.remainingExams, 0);
+  assert.equal(pEmptyOnTrack.currentAvg, null);
+  assert.equal(pEmptyOnTrack.scoreReached, false);
+  assert.equal(pEmptyOnTrack.paceStatus, 'on_track');
+
+  // 0 đề nhưng quá hạn -> behind
+  const pEmptyOverdue = M.computeGoalPacing({ subjectObj: M.getSubject('hsg'), nodeObj: setEmpty, nowDate: '2027-01-25' });
+  assert.equal(pEmptyOverdue.paceStatus, 'behind');
+});
+
 console.log(`\nSummary: ${pass} passed, ${fail} failed.`);
 if (fail > 0) process.exit(1);

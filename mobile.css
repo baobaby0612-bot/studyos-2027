@@ -1591,4 +1591,27 @@
     box-sizing: border-box;
     min-width: 0;
   }
+  .ms-goal-strip,
+  .ms-goal-strip *,
+  .ms-set-goal-bar,
+  .ms-set-goal-bar * {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .ms-goal-empty-pill {
+    width: 100%;
+    justify-content: center;
+  }
+  #modal-goal-editor .modal-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  #modal-goal-editor .modal-footer-right {
+    width: 100%;
+  }
+  #modal-goal-editor .modal-footer-right > button {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
 }
