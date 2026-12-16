@@ -91,6 +91,7 @@ function injectSyncPanel() {
     pushAllToCloud(true);
     pushFinanceToCloud();
     pushJournalToCloud();
+    pushWidgetSnapshotToCloud(false);
   });
 }
 
@@ -263,6 +264,7 @@ async function pushAllToCloud(showDoneToast = false) {
     }
 
     await Promise.all(ops);
+    scheduleWidgetSnapshotPush();
     setSyncStatus('● Đã đồng bộ', 'ok');
     if (showDoneToast) showToast('Đã đồng bộ dữ liệu lên đám mây!');
   } catch (err) {
@@ -415,6 +417,23 @@ async function startCloudSync() {
       setSyncStatus('● Đã đồng bộ', 'ok');
     });
 
+    const unsubWidgetActions = onSnapshot(getUserDocRef('widget_actions'), (snap) => {
+      if (!snap.exists()) return;
+      const data = snap.data();
+      if (!data || data.clientId === CLIENT_ID) return;
+      if (window.StudyOSWidgetBridge && typeof window.StudyOSWidgetBridge.applyIncomingWidgetActions === 'function') {
+        try {
+          const res = window.StudyOSWidgetBridge.applyIncomingWidgetActions(data);
+          if (res && res.appliedCount > 0) {
+            scheduleCloudPush();
+            scheduleWidgetSnapshotPush();
+          }
+        } catch (err) {
+          console.error('Apply widget_actions error:', err);
+        }
+      }
+    });
+
     unsubscribers.push(
       listenDoc('calendar', applyRemoteCalendar),
       listenDoc('exams', applyRemoteExams),
@@ -423,7 +442,8 @@ async function startCloudSync() {
       listenDoc('resources', applyRemoteResources),
       unsubHsgProg,
       unsubHsgInbox,
-      unsubHsgMeta
+      unsubHsgMeta,
+      unsubWidgetActions
     );
 
     try {
@@ -438,6 +458,7 @@ async function startCloudSync() {
       console.error('Journal sync start error:', err);
     }
 
+    scheduleWidgetSnapshotPush();
     setSyncStatus('● Đã đồng bộ', 'ok');
   } catch (err) {
     console.error('Start sync error:', err);
@@ -898,7 +919,93 @@ async function startJournalSync() {
 window.addEventListener('studyos:journal-changed', (e) => {
   if (e?.detail?.kind === 'remote') return;
   scheduleJournalPush();
+  scheduleWidgetSnapshotPush();
 });
+
+window.addEventListener('studyos:mastery-changed', () => {
+  scheduleWidgetSnapshotPush();
+});
+
+window.addEventListener('studyos:widget-settings-changed', () => {
+  scheduleWidgetSnapshotPush();
+});
+
+// ================= WIDGET SNAPSHOT & CLOUD AUTH PAIRING (PHASE 4) =================
+let widgetSnapshotTimer = null;
+
+async function pushWidgetSnapshotToCloud(showDoneToast = false) {
+  if (!currentUser || !db || isApplyingRemote) return false;
+  if (!window.StudyOSWidgetBridge || typeof window.StudyOSWidgetBridge.buildWidgetSnapshot !== 'function') {
+    return false;
+  }
+  try {
+    const snapshot = window.StudyOSWidgetBridge.buildWidgetSnapshot();
+    const payload = sanitizeBridgePayload({
+      ...snapshot,
+      clientId: CLIENT_ID
+    });
+    await setDoc(getUserDocRef('widget_snapshot'), payload);
+    if (showDoneToast && typeof showToast === 'function') {
+      showToast('Đã đẩy dữ liệu Widget Android lên đám mây!');
+    }
+    return true;
+  } catch (err) {
+    console.error('Widget snapshot push error:', err);
+    if (showDoneToast && typeof showToast === 'function') {
+      showToast('Không thể đẩy dữ liệu Widget. Kiểm tra kết nối mạng.');
+    }
+    return false;
+  }
+}
+
+function scheduleWidgetSnapshotPush() {
+  if (!currentUser || !db || isApplyingRemote) return;
+  clearTimeout(widgetSnapshotTimer);
+  widgetSnapshotTimer = setTimeout(() => {
+    pushWidgetSnapshotToCloud(false);
+  }, 1200);
+}
+
+function encodeBase64UrlUtf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+window.StudyOSCloudAuth = {
+  isSignedIn() {
+    return Boolean(currentUser);
+  },
+  getUserSummary() {
+    if (!currentUser) return null;
+    return {
+      uid: currentUser.uid || '',
+      email: currentUser.email || '',
+      displayName: currentUser.displayName || ''
+    };
+  },
+  getPairingPayload() {
+    // TUYỆT ĐỐI chỉ đọc refreshToken trong RAM lúc người dùng bấm kết nối, không lưu vào localStorage/state/.json/Firestore
+    if (!currentUser || !currentUser.refreshToken) return null;
+    const raw = {
+      uid: currentUser.uid,
+      email: currentUser.email || '',
+      rt: currentUser.refreshToken,
+      apiKey: firebaseConfig.apiKey,
+      projectId: firebaseConfig.projectId
+    };
+    return encodeBase64UrlUtf8(JSON.stringify(raw));
+  },
+  pushWidgetSnapshotNow(showDoneToast = true) {
+    return pushWidgetSnapshotToCloud(showDoneToast);
+  },
+  triggerSignIn() {
+    return handleSignIn();
+  }
+};
 
 // ================= GIAO DIỆN MOBILE: CHỈ DÙNG NÚT ☰ GÓC TRÊN TRÁI =================
 function initMobileNavigation() {
@@ -1023,6 +1130,7 @@ function initSyncModule() {
       inBox?.classList.add('hidden');
       setSyncStatus('Chưa đăng nhập', 'muted');
     }
+    window.dispatchEvent(new CustomEvent('studyos:auth-changed', { detail: { signedIn: Boolean(user) } }));
   });
 }
 

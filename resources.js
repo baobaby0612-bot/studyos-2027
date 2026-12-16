@@ -1333,16 +1333,49 @@
     }
 
     const urlTab = (params.get('tab') || '').trim().toLowerCase();
+    const urlView = (params.get('view') || '').trim().toLowerCase();
     const urlDate = (params.get('date') || '').trim();
-    if (urlTab === 'journal') {
+    const urlAction = (params.get('action') || '').trim().toLowerCase();
+    const validTabs = ['today', 'calendar', 'mastery', 'pomodoro', 'analytics', 'journal', 'finance'];
+    const isValidDate = /^\d{4}-\d{2}-\d{2}$/.test(urlDate);
+
+    if (validTabs.includes(urlTab) || urlAction === 'add-task') {
       try {
         window.history.replaceState({}, '', window.location.pathname + (window.location.hash || ''));
       } catch {}
+
       setTimeout(() => {
-        if (typeof window.openJournalForDate === 'function') {
-          window.openJournalForDate(urlDate || undefined);
-        } else if (typeof window.switchTab === 'function') {
-          window.switchTab('journal');
+        if (urlTab === 'journal') {
+          if (typeof window.openJournalForDate === 'function') {
+            window.openJournalForDate(isValidDate ? urlDate : undefined);
+          } else if (typeof window.switchTab === 'function') {
+            window.switchTab('journal');
+          }
+        } else if (urlTab === 'calendar') {
+          if (typeof window.switchTab === 'function') {
+            window.switchTab('calendar');
+          }
+          if (['day', '3day', 'week'].includes(urlView) && typeof window.setCalendarViewMode === 'function') {
+            window.setCalendarViewMode(urlView, { keepAnchor: isValidDate });
+          }
+          if (isValidDate && typeof window.jumpCalendarToDate === 'function') {
+            window.jumpCalendarToDate(urlDate);
+          }
+        } else if (validTabs.includes(urlTab)) {
+          if (typeof window.switchTab === 'function') {
+            window.switchTab(urlTab);
+          }
+        }
+
+        if (urlAction === 'add-task') {
+          const targetDate = isValidDate
+            ? urlDate
+            : (typeof formatDateISO === 'function' ? formatDateISO(new Date()) : new Date().toISOString().slice(0, 10));
+          setTimeout(() => {
+            if (typeof window.openTaskModal === 'function') {
+              window.openTaskModal(null, targetDate);
+            }
+          }, 120);
         }
       }, 80);
       return;
