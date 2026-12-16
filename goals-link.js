@@ -1176,6 +1176,11 @@
     });
 
     modal.addEventListener('click', (e) => {
+      if (e.target === modal || e.target.closest('[data-close-modal="modal-goal-link-picker"]')) {
+        closeLinkPicker();
+        return;
+      }
+
       const subBtn = e.target.closest('[data-glp-sub]');
       if (subBtn) {
         pickerState.subjectId = subBtn.dataset.glpSub || 'all';
@@ -1609,6 +1614,12 @@
       if (e.key === 'Enter' && e.target.matches('[data-dg-goal-input]')) {
         e.preventDefault();
         e.target.blur();
+      }
+    });
+
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal || e.target.closest('[data-close-modal="modal-day-goals"]')) {
+        closeDayGoalsModal();
       }
     });
 

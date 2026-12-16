@@ -621,18 +621,18 @@
   pointer-events: none;
 }
 
-.jrn-tl-search-input {
+.jrn-tl-search-wrap input.jrn-tl-search-input {
   width: 100%;
   box-sizing: border-box;
   background: var(--bg-card);
   border: 1px solid var(--border-light);
   border-radius: 10px;
-  padding: 8px 12px 8px 32px;
+  padding: 8px 12px 8px 34px;
   color: var(--text-main);
   font-family: inherit;
   font-size: 13.5px;
 }
-.jrn-tl-search-input:focus {
+.jrn-tl-search-wrap input.jrn-tl-search-input:focus {
   outline: none;
   border-color: var(--accent);
 }
