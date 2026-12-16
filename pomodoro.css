@@ -1733,3 +1733,429 @@
   }
 }
 
+/* ===================== PHASE 4: FLOWMODORO, PRESETS, DISTRACTION & JOURNAL ===================== */
+.pomo-session-dot.flow-dot {
+  background: #8ab4f8;
+}
+
+.pomo-preset-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.pomo-preset-label {
+  font-size: 12px;
+  color: #fdd663;
+  user-select: none;
+}
+
+.pomo-preset-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(16, 17, 23, 0.58);
+  backdrop-filter: blur(8px);
+  color: #cbd5e1;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+.pomo-preset-chip:hover {
+  background: rgba(159, 133, 247, 0.2);
+  border-color: rgba(159, 133, 247, 0.45);
+  color: #ffffff;
+}
+.pomo-preset-chip.active {
+  background: rgba(159, 133, 247, 0.28);
+  border-color: rgba(159, 133, 247, 0.72);
+  color: #ffffff;
+}
+
+.pomo-preset-gear {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(16, 17, 23, 0.55);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.pomo-preset-gear:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+@keyframes pomoDistractBump {
+  0%   { transform: scale(1); }
+  35%  { transform: scale(1.1); }
+  100% { transform: scale(1); }
+}
+
+.pomo-mini-action.pomo-distract-btn {
+  border-color: rgba(253, 214, 99, 0.36);
+  color: #fde68a;
+}
+.pomo-mini-action.pomo-distract-btn:hover {
+  border-color: rgba(253, 214, 99, 0.7);
+  background: rgba(253, 214, 99, 0.18);
+  color: #ffffff;
+}
+.pomo-mini-action.pomo-distract-btn.is-bumped {
+  animation: pomoDistractBump 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#view-pomodoro.pomo-zen .pomo-preset-strip,
+#view-pomodoro.pomo-zen .pomo-post-session-host {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Post-Session Floating Card (non-blocking inside stage flow, z-index 24) */
+.pomo-post-session-host {
+  width: 100%;
+  max-width: 470px;
+  position: relative;
+  z-index: 24;
+}
+
+.pomo-post-session-card {
+  position: relative;
+  z-index: 24;
+  width: 100%;
+  background: rgba(20, 21, 29, 0.88);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(159, 133, 247, 0.36);
+  border-radius: 16px;
+  padding: 12px 14px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  box-sizing: border-box;
+  animation: pomoFadeScaleIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pomo-post-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pomo-post-summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.pomo-post-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(159, 133, 247, 0.2);
+  color: #d8ccff;
+}
+.pomo-post-badge.mode-flow {
+  background: rgba(138, 180, 248, 0.2);
+  color: #bfdbfe;
+}
+.pomo-post-badge.mode-exam {
+  background: rgba(242, 139, 130, 0.22);
+  color: #fecaca;
+}
+.pomo-post-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f3f4f8;
+}
+.pomo-post-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.pomo-post-break-btn {
+  border: 1px solid rgba(129, 201, 149, 0.5);
+  background: rgba(129, 201, 149, 0.16);
+  color: #81c995;
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.pomo-post-break-btn:hover {
+  background: #81c995;
+  color: #111216;
+}
+.pomo-post-close {
+  width: 26px !important;
+  height: 26px !important;
+  font-size: 12px !important;
+}
+
+.pomo-post-form {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.pomo-post-note-inp {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px !important;
+  font-size: 12.5px !important;
+  background: rgba(10, 11, 16, 0.68) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 9px !important;
+}
+.pomo-post-sync-lbl {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+  line-height: 1.35;
+}
+.pomo-post-sync-lbl.is-disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.pomo-post-sync-lbl input {
+  width: auto !important;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+.pomo-post-saved-msg {
+  font-size: 12.5px;
+  color: #81c995;
+  font-weight: 500;
+  word-break: break-word;
+}
+
+/* Settings Drawer: Flow Ratio & Presets Manager */
+.pomo-ratio-pills {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.pomo-ratio-pills .filter-pill {
+  text-align: center;
+  justify-content: center;
+  padding: 6px 4px;
+  font-size: 12px;
+}
+
+.pomo-set-preset-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pomo-set-preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.pomo-set-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.pomo-set-preset-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #eef0f6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pomo-set-preset-mins {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  color: var(--accent-hover);
+  white-space: nowrap;
+}
+.pomo-set-preset-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 54px 54px auto;
+  gap: 6px;
+  align-items: center;
+}
+.pomo-set-preset-form input {
+  min-width: 0;
+  font-size: 12px !important;
+  padding: 6px 7px !important;
+  background: rgba(10, 11, 16, 0.68) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-radius: 8px !important;
+}
+
+/* Streak Drawer: Session Timeline */
+.pomo-log-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pomo-log-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.pomo-log-count {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(159, 133, 247, 0.18);
+  color: var(--accent-hover);
+}
+.pomo-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 250px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.pomo-log-item {
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pomo-log-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+}
+.pomo-log-time {
+  font-family: 'JetBrains Mono', monospace;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.pomo-log-mode {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+.pomo-log-mode.is-focus { background: rgba(159, 133, 247, 0.18); color: #d8ccff; }
+.pomo-log-mode.is-flow  { background: rgba(138, 180, 248, 0.18); color: #bfdbfe; }
+.pomo-log-mode.is-exam  { background: rgba(242, 139, 130, 0.18); color: #fecaca; }
+.pomo-log-dur {
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  color: #eef0f6;
+}
+.pomo-log-dist {
+  font-size: 11px;
+  color: #fde68a;
+  background: rgba(253, 214, 99, 0.14);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.pomo-log-target {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f3f4f8;
+  word-break: break-word;
+}
+.pomo-log-note-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.pomo-log-note-text {
+  font-size: 12px;
+  color: #cbd5e1;
+  word-break: break-word;
+  flex: 1;
+  min-width: 0;
+}
+.pomo-log-note-text.is-empty {
+  color: var(--text-dim);
+  font-style: italic;
+}
+.pomo-log-edit-btn {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--text-muted);
+  border-radius: 6px;
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.pomo-log-edit-btn:hover {
+  background: rgba(159, 133, 247, 0.2);
+  color: #ffffff;
+}
+.pomo-log-edit-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+}
+.pomo-log-edit-inp {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px !important;
+  padding: 5px 8px !important;
+  background: rgba(10, 11, 16, 0.72) !important;
+  border: 1px solid var(--accent) !important;
+  border-radius: 8px !important;
+}
+.pomo-log-empty {
+  font-size: 12px;
+  color: var(--text-dim);
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px dashed rgba(255, 255, 255, 0.08);
+  text-align: center;
+}
+
+

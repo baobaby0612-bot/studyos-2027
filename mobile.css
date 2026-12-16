@@ -490,9 +490,14 @@
     top: 10px;
     left: 10px;
     gap: 8px;
+    max-width: calc(100vw - 186px);
+    min-width: 0;
   }
   .pomo-brand-label {
-    font-size: 14px;
+    font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* Đưa 4 nút bên trái Pomodoro thành thanh ngang gọn ở góc trên bên phải */
@@ -1613,5 +1618,58 @@
   #modal-goal-editor .modal-footer-right > button {
     flex: 1 1 auto;
     justify-content: center;
+  }
+
+  /* Phase 4 (Focus Studio): Flowmodoro, Preset Strip, Post-Session Card & Session Timeline on 360px */
+  .pomo-preset-strip {
+    gap: 5px;
+    padding: 0 2px;
+  }
+  .pomo-preset-chip {
+    font-size: 11px;
+    padding: 4px 8px;
+  }
+  .pomo-quick-actions {
+    gap: 6px;
+    max-width: 100%;
+  }
+  .pomo-mini-action {
+    font-size: 11.5px;
+    padding: 5px 11px;
+  }
+  .pomo-post-session-host,
+  .pomo-post-session-card {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .pomo-post-session-card {
+    padding: 10px 11px;
+  }
+  .pomo-post-form {
+    flex-wrap: wrap;
+  }
+  .pomo-post-note-inp {
+    flex: 1 1 180px;
+  }
+  .pomo-post-form > button {
+    width: 100%;
+    justify-content: center;
+  }
+  .pomo-set-preset-form {
+    grid-template-columns: 1fr 1fr;
+  }
+  .pomo-set-preset-form #set-preset-name {
+    grid-column: 1 / -1;
+  }
+  .pomo-set-preset-form button {
+    grid-column: 1 / -1;
+    width: 100%;
+    justify-content: center;
+  }
+  .pomo-log-edit-form {
+    flex-wrap: wrap;
+  }
+  .pomo-log-edit-inp {
+    flex: 1 1 100%;
   }
 }

@@ -6,7 +6,7 @@
    - Nộp bài & Lưu điểm mở thẳng bảng nhập điểm với môn, tên đề & thời gian thực tế
 ============================================================================ */
 
-(function () {
+(function (root) {
   const POMO_STATUSES = [
     { key: 'backlog',     label: 'Backlog' },
     { key: 'todo',        label: 'Todo' },
@@ -30,6 +30,15 @@
     { key: 'custom', label: 'Tùy chỉnh',       name: 'Tùy chỉnh', minutes: 60 }
   ];
 
+  const MAX_SESSION_LOGS = 400;
+  const DEFAULT_POMO_PRESETS = [
+    { id: 'pr_25', name: 'Sprint 25/5', focusMinutes: 25, breakMinutes: 5 },
+    { id: 'pr_50', name: 'Chuẩn 50/10', focusMinutes: 50, breakMinutes: 10 },
+    { id: 'pr_60', name: 'HSG 60/10',   focusMinutes: 60, breakMinutes: 10 },
+    { id: 'pr_90', name: 'Deep 90/15',  focusMinutes: 90, breakMinutes: 15 }
+  ];
+  const DEFAULT_AMBIENT_CHANNELS = { rain: 0, brown: 0, white: 0, wind: 0, tick: 0 };
+
   const LABEL_COLORS = ['#9f85f7', '#8ab4f8', '#81c995', '#fdd663', '#f28b82', '#4dd0e1', '#f48fb1'];
 
   const POMO_QUOTES = [
@@ -41,6 +50,51 @@
 
   const EN_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const EN_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+  function safeFormatDateISO(d) {
+    if (typeof formatDateISO === 'function') return formatDateISO(d);
+    const dt = d instanceof Date ? d : new Date(d);
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const day = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function safeParseDateISO(iso) {
+    if (typeof parseDateISO === 'function') return parseDateISO(iso);
+    const [y, m, d] = String(iso || '').split('-').map(Number);
+    return new Date(y || 2026, (m || 1) - 1, d || 1);
+  }
+
+  function safeAddDays(d, delta) {
+    if (typeof addDays === 'function') return addDays(d, delta);
+    const out = new Date(d.getTime());
+    out.setDate(out.getDate() + delta);
+    return out;
+  }
+
+  function safeSaveState() {
+    if (typeof saveState === 'function') saveState();
+  }
+
+  function safeShowToast(msg, opts) {
+    if (typeof showToast === 'function') showToast(msg, opts);
+  }
+
+  function safeEscapeHtml(str) {
+    if (typeof escapeHtml === 'function') return escapeHtml(str);
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function safeUid(prefix = 'id') {
+    if (typeof uid === 'function') return uid(prefix);
+    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  }
 
   // ================= INDEXEDDB FOR ORIGINAL-QUALITY WALLPAPER =================
   const MEDIA_DB_NAME = 'studyos_pomo_media_v1';
@@ -98,7 +152,7 @@
   const nowInit = new Date();
   let pomoRuntime = {
     appMode: 'normal', // 'normal' | 'exam'
-    mode: 'focus',     // 'focus' | 'break' (khi appMode === 'normal')
+    mode: 'focus',     // 'focus' | 'break' | 'flow' (khi appMode === 'normal')
     examSubject: 'hsg',
     examCustomMins: 60,
     examName: '',
@@ -109,6 +163,11 @@
     examMasteryRef: null,
     totalSeconds: 60 * 60,
     remainingSeconds: 60 * 60,
+    flowElapsedSec: 0,
+    flowStartBaseMs: 0,
+    sessionStartedAt: 0,
+    sessionDistractions: 0,
+    postSessionCard: null,
     running: false,
     endTimeMs: null,
     lastTickMs: null,
@@ -136,15 +195,15 @@
     challengeDraftM: 0,
     streakYear: nowInit.getFullYear(),
     streakMonth: nowInit.getMonth(),
-    streakSelectedISO: formatDateISO(nowInit)
+    streakSelectedISO: safeFormatDateISO(nowInit)
   };
 
   const MASTERY_LEVEL_COLORS = ['#6b7280', '#f28b82', '#fdd663', '#81c995'];
   const MASTERY_LEVEL_SHORT = ['Chưa ôn', 'Yếu', 'Tạm ổn', 'Vững'];
 
   function getMasterySubjects() {
-    if (window.StudyOSMastery) return window.StudyOSMastery.getSubjects();
-    return Array.isArray(state.mastery) ? state.mastery : [];
+    if (root?.StudyOSMastery) return root.StudyOSMastery.getSubjects();
+    return typeof state !== 'undefined' && Array.isArray(state?.mastery) ? state.mastery : [];
   }
 
   function resolveActiveSource() {
@@ -157,9 +216,52 @@
     return pomoRuntime.activeSource;
   }
 
+  function normalizePomoPresets(raw) {
+    if (!Array.isArray(raw)) return DEFAULT_POMO_PRESETS.map(pr => ({ ...pr }));
+    return raw
+      .filter(pr => pr && typeof pr === 'object' && String(pr.name || '').trim())
+      .map((pr, idx) => ({
+        id: String(pr.id || `pr_c_${idx}_${Date.now().toString(36)}`),
+        name: String(pr.name).trim().slice(0, 40),
+        focusMinutes: Math.max(1, Math.min(1440, parseInt(pr.focusMinutes, 10) || 25)),
+        breakMinutes: Math.max(1, Math.min(1440, parseInt(pr.breakMinutes, 10) || 5))
+      }));
+  }
+
+  function normalizeSessionLogs(raw) {
+    if (!Array.isArray(raw)) return [];
+    const cleaned = raw
+      .filter(l => l && typeof l === 'object' && l.id)
+      .map(l => {
+        const endedAt = Number(l.endedAt) || Date.now();
+        const durationSec = Math.max(0, Math.round(Number(l.durationSec) || 0));
+        const startedAt = Number(l.startedAt) || Math.max(0, endedAt - durationSec * 1000);
+        const mode = ['focus', 'flow', 'exam'].includes(l.mode) ? l.mode : 'focus';
+        const ref = l.masteryRef && typeof l.masteryRef === 'object' && l.masteryRef.nodeId
+          ? { subjectId: String(l.masteryRef.subjectId || ''), nodeId: String(l.masteryRef.nodeId) }
+          : null;
+        return {
+          id: String(l.id),
+          isoDate: typeof l.isoDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(l.isoDate)
+            ? l.isoDate
+            : safeFormatDateISO(new Date(endedAt)),
+          startedAt,
+          endedAt,
+          mode,
+          durationSec,
+          distractions: Math.max(0, parseInt(l.distractions, 10) || 0),
+          note: String(l.note || '').slice(0, 500),
+          targetLabel: String(l.targetLabel || 'Focus session').slice(0, 120),
+          masteryRef: ref
+        };
+      });
+    return cleaned.length > MAX_SESSION_LOGS ? cleaned.slice(-MAX_SESSION_LOGS) : cleaned;
+  }
+
   function ensurePomoState() {
-    if (!state.pomodoro) {
-      state.pomodoro = {
+    const st = (typeof state !== 'undefined' && state) ? state : (root.state || (root.state = {}));
+    if (!st.pomodoro) {
+      st.pomodoro = {
         settings: {
           focusMinutes: 60,
           breakMinutes: 10,
@@ -168,12 +270,18 @@
           alarmVolume: 75,
           desktopNotifications: false,
           bgDim: 35,
-          bgFit: 'cover'
+          bgFit: 'cover',
+          presets: DEFAULT_POMO_PRESETS.map(pr => ({ ...pr })),
+          flowBreakRatio: 5,
+          clockStyle: 'ring',
+          ambientTheme: 'default',
+          ambientSound: { autoStopOnEnd: true, channels: { ...DEFAULT_AMBIENT_CHANNELS } }
         },
         focusCount: 0,
         breakCount: 0,
         activeFocus: null,
         dailyLogs: {},
+        sessionLogs: [],
         challenges: {},
         labels: [
           { id: 'lbl_hsg',  name: 'Học sinh giỏi toán', color: '#9f85f7' },
@@ -188,14 +296,22 @@
           { id: 'pt_ly',   title: 'Lý',       status: 'todo', priority: 'none', dueDate: '', labels: ['lbl_ly'],   notes: '', directSeconds: 0, subtasks: [] }
         ]
       };
-      saveState();
+      safeSaveState();
     }
-    const p = state.pomodoro;
+    const p = st.pomodoro;
+    if (!p.settings || typeof p.settings !== 'object') {
+      p.settings = { focusMinutes: 60, breakMinutes: 10, noBreak: false };
+    }
     if (!p.music) p.music = { library: [], currentLibId: null, currentIndex: 0, volume: 60, shuffle: false, loop: 'all' };
     if (!p.dailyLogs) p.dailyLogs = {};
     if (!p.challenges) p.challenges = {};
     if (!Array.isArray(p.tasks)) p.tasks = [];
     if (!Array.isArray(p.labels)) p.labels = [];
+    if (p.focusCount === undefined) p.focusCount = 0;
+    if (p.breakCount === undefined) p.breakCount = 0;
+    if (p.settings.focusMinutes === undefined) p.settings.focusMinutes = 60;
+    if (p.settings.breakMinutes === undefined) p.settings.breakMinutes = 10;
+    if (p.settings.noBreak === undefined) p.settings.noBreak = false;
     if (p.settings.alarmEnabled === undefined) p.settings.alarmEnabled = true;
     if (p.settings.autoStart === undefined) p.settings.autoStart = false;
     if (p.settings.alarmVolume === undefined) p.settings.alarmVolume = 75;
@@ -203,8 +319,31 @@
     if (p.settings.bgDim === undefined) p.settings.bgDim = 35;
     if (!p.settings.bgFit) p.settings.bgFit = 'cover';
 
-    if (p.activeFocus && p.activeFocus.source === 'mastery' && window.StudyOSMastery) {
-      const found = window.StudyOSMastery.findNode(p.activeFocus.nodeId, p.activeFocus.subjectId);
+    // Phase 4 & 5 backward-compatible fields
+    p.settings.presets = normalizePomoPresets(p.settings.presets);
+    const ratioNum = Number(p.settings.flowBreakRatio);
+    p.settings.flowBreakRatio = [4, 5, 6].includes(ratioNum) ? ratioNum : 5;
+    if (!['ring', 'flip', 'minimal'].includes(p.settings.clockStyle)) p.settings.clockStyle = 'ring';
+    if (!['default', 'aurora', 'stars', 'rain'].includes(p.settings.ambientTheme)) p.settings.ambientTheme = 'default';
+    if (!p.settings.ambientSound || typeof p.settings.ambientSound !== 'object') {
+      p.settings.ambientSound = { autoStopOnEnd: true, channels: { ...DEFAULT_AMBIENT_CHANNELS } };
+    } else {
+      if (p.settings.ambientSound.autoStopOnEnd === undefined) p.settings.ambientSound.autoStopOnEnd = true;
+      const ch = (p.settings.ambientSound.channels && typeof p.settings.ambientSound.channels === 'object')
+        ? p.settings.ambientSound.channels
+        : {};
+      p.settings.ambientSound.channels = {
+        rain:  Math.max(0, Math.min(100, Number(ch.rain)  || 0)),
+        brown: Math.max(0, Math.min(100, Number(ch.brown) || 0)),
+        white: Math.max(0, Math.min(100, Number(ch.white) || 0)),
+        wind:  Math.max(0, Math.min(100, Number(ch.wind)  || 0)),
+        tick:  Math.max(0, Math.min(100, Number(ch.tick)  || 0))
+      };
+    }
+    p.sessionLogs = normalizeSessionLogs(p.sessionLogs);
+
+    if (p.activeFocus && p.activeFocus.source === 'mastery' && root?.StudyOSMastery) {
+      const found = root.StudyOSMastery.findNode(p.activeFocus.nodeId, p.activeFocus.subjectId);
       if (!found) {
         p.activeFocus = null;
       } else if (found.subject.id !== p.activeFocus.subjectId) {
@@ -329,9 +468,9 @@
     return `${h}h${String(m).padStart(2, '0')}`;
   }
 
-  function formatPomoClock(sec) {
-    const s = Math.max(0, Math.ceil(sec));
-    if (s > 3600) {
+  function formatPomoClock(sec, countUp = false) {
+    const s = Math.max(0, countUp ? Math.floor(sec) : Math.ceil(sec));
+    if (countUp ? s >= 3600 : s > 3600) {
       const h = Math.floor(s / 3600);
       const m = Math.floor((s % 3600) / 60);
       const r = s % 60;
@@ -347,7 +486,7 @@
     return (task.directSeconds || 0) + subSum;
   }
 
-  function getTodayISO() { return formatDateISO(new Date()); }
+  function getTodayISO() { return safeFormatDateISO(new Date()); }
   function getTodayFocusedSeconds() { return ensurePomoState().dailyLogs[getTodayISO()]?.seconds || 0; }
   function isDayQualified(log) { return Boolean(log && ((log.sessions || 0) >= 1 || (log.seconds || 0) >= 900)); }
 
@@ -360,7 +499,7 @@
     let run = 0;
     let prevDate = null;
     qualifiedDates.forEach(iso => {
-      const d = parseDateISO(iso);
+      const d = safeParseDateISO(iso);
       if (prevDate && Math.round((d - prevDate) / 86400000) === 1) run++;
       else run = 1;
       if (run > best) best = run;
@@ -368,16 +507,16 @@
     });
 
     const today = new Date();
-    const todayISO = formatDateISO(today);
-    const yesterdayISO = formatDateISO(addDays(today, -1));
+    const todayISO = safeFormatDateISO(today);
+    const yesterdayISO = safeFormatDateISO(safeAddDays(today, -1));
     let cursor = null;
     if (isDayQualified(logs[todayISO])) cursor = today;
-    else if (isDayQualified(logs[yesterdayISO])) cursor = addDays(today, -1);
+    else if (isDayQualified(logs[yesterdayISO])) cursor = safeAddDays(today, -1);
 
     let current = 0;
-    while (cursor && isDayQualified(logs[formatDateISO(cursor)])) {
+    while (cursor && isDayQualified(logs[safeFormatDateISO(cursor)])) {
       current++;
-      cursor = addDays(cursor, -1);
+      cursor = safeAddDays(cursor, -1);
     }
 
     return { current, best };
@@ -385,11 +524,11 @@
 
   function getActiveFocusInfo() {
     const p = ensurePomoState();
-    if (!p.activeFocus) return { label: 'Focus session', fullTitle: '' };
+    if (!p.activeFocus) return { label: pomoRuntime.mode === 'flow' ? 'Flow session' : 'Focus session', fullTitle: '' };
     if (p.activeFocus.source === 'mastery') {
-      const M = window.StudyOSMastery;
+      const M = root?.StudyOSMastery;
       const pathInfo = M ? M.getNodePath(p.activeFocus.nodeId, p.activeFocus.subjectId) : null;
-      if (!pathInfo) return { label: 'Focus session', fullTitle: '' };
+      if (!pathInfo) return { label: pomoRuntime.mode === 'flow' ? 'Flow session' : 'Focus session', fullTitle: '' };
       const chain = pathInfo.ancestors.concat([pathInfo.node]);
       const label = chain.length >= 2
         ? `${chain[chain.length - 2].name} · ${pathInfo.node.name}`
@@ -397,7 +536,7 @@
       return { label, fullTitle: pathInfo.labels.join(' › ') };
     }
     const t = p.tasks.find(x => x.id === p.activeFocus.taskId);
-    if (!t) return { label: 'Focus session', fullTitle: '' };
+    if (!t) return { label: pomoRuntime.mode === 'flow' ? 'Flow session' : 'Focus session', fullTitle: '' };
     if (p.activeFocus.subtaskId) {
       const st = (t.subtasks || []).find(s => s.id === p.activeFocus.subtaskId);
       if (st) return { label: `${t.title} · ${st.title}`, fullTitle: `${t.title} › ${st.title}` };
@@ -410,9 +549,10 @@
   }
 
   function shouldSkipPanelFullRerender() {
+    if (typeof document === 'undefined') return true;
     if (document.querySelector('.pt-popover')) return true;
     const act = document.activeElement;
-    if (act && (act.id === 'pomo-exam-name' || act.id === 'pomo-exam-custom-mins')) return true;
+    if (act && (act.id === 'pomo-exam-name' || act.id === 'pomo-exam-custom-mins' || act.id === 'pomo-post-note-inp')) return true;
     const panel = document.getElementById('pomo-tasks-panel');
     if (panel && act && panel.contains(act)) {
       const tag = (act.tagName || '').toUpperCase();
@@ -422,7 +562,7 @@
   }
 
   async function selectMasteryFocus(subjectId, nodeId, opts) {
-    const M = window.StudyOSMastery;
+    const M = root?.StudyOSMastery;
     const found = M ? M.findNode(nodeId, subjectId) : null;
     if (!found) return false;
     if (pomoRuntime.appMode === 'exam') {
@@ -444,11 +584,11 @@
     const p = ensurePomoState();
     p.activeFocus = { source: 'mastery', subjectId: found.subject.id, nodeId: found.node.id };
     M.markNodeFocused(found.subject.id, found.node.id, { skipSave: true, source: 'pomo-ui' });
-    saveState();
+    safeSaveState();
     updatePomoTimerUI();
     renderPomoTasksPanel();
     if (!opts || !opts.silentToast) {
-      showToast(`Đã chọn Focus: ${getActiveFocusLabel()}`);
+      safeShowToast(`Đã chọn Focus: ${getActiveFocusLabel()}`);
     }
     return true;
   }
@@ -522,13 +662,13 @@
     });
 
     if (newlyCompleted > 0) {
-      saveState();
+      safeSaveState();
       playSoftAlarm();
-      launchCelebrationConfetti();
+      if (typeof document !== 'undefined') launchCelebrationConfetti();
       const msg = newlyCompleted > 1
         ? `🎉 Chúc mừng! Bạn vừa hoàn thành ${newlyCompleted} Today's Challenges!`
         : '🎉 Chúc mừng! Bạn đã hoàn thành Today\'s Challenge!';
-      showToast(msg);
+      safeShowToast(msg);
       sendDesktopNotification(
         'Hoàn thành Today\'s Challenge!',
         newlyCompleted > 1
@@ -549,8 +689,8 @@
     let creditedMastery = null;
     if (pomoRuntime.appMode === 'exam') {
       const ref = pomoRuntime.examMasteryRef;
-      if (ref && ref.nodeId && window.StudyOSMastery) {
-        window.StudyOSMastery.creditSeconds(
+      if (ref && ref.nodeId && root?.StudyOSMastery) {
+        root.StudyOSMastery.creditSeconds(
           ref.subjectId,
           ref.nodeId,
           secToAdd,
@@ -560,8 +700,8 @@
       }
     } else if (p.activeFocus) {
       if (p.activeFocus.source === 'mastery') {
-        if (window.StudyOSMastery) {
-          window.StudyOSMastery.creditSeconds(
+        if (root?.StudyOSMastery) {
+          root.StudyOSMastery.creditSeconds(
             p.activeFocus.subjectId,
             p.activeFocus.nodeId,
             secToAdd,
@@ -572,7 +712,7 @@
       } else {
         const t = p.tasks.find(x => x.id === p.activeFocus.taskId);
         if (t) {
-          if (t.calTaskId) {
+          if (t.calTaskId && typeof state !== 'undefined') {
             const calT = (state.tasks || []).find(x => x.id === t.calTaskId);
             if (calT) calT.focusedSeconds = (calT.focusedSeconds || 0) + secToAdd;
           }
@@ -585,10 +725,10 @@
         }
       }
     }
-    if (creditedMastery && window.StudyOSHsgSetsSync && typeof window.StudyOSHsgSetsSync.recordFocusTimeChange === 'function') {
-      window.StudyOSHsgSetsSync.recordFocusTimeChange(creditedMastery.subjectId, creditedMastery.nodeId);
+    if (creditedMastery && root?.StudyOSHsgSetsSync && typeof root.StudyOSHsgSetsSync.recordFocusTimeChange === 'function') {
+      root.StudyOSHsgSetsSync.recordFocusTimeChange(creditedMastery.subjectId, creditedMastery.nodeId);
     }
-    saveState();
+    safeSaveState();
     checkTodayChallengeCompletion();
     updateRailBadges();
   }
@@ -599,9 +739,146 @@
     if (!p.dailyLogs[iso]) p.dailyLogs[iso] = { seconds: 0, sessions: 0 };
     p.dailyLogs[iso].sessions += 1;
     if (incrementPomoCounter) p.focusCount += 1;
-    saveState();
+    safeSaveState();
     checkTodayChallengeCompletion();
     updateRailBadges();
+  }
+
+  // ================= FLOWMODORO & SESSION LOGS HELPERS =================
+  function computeSuggestedBreakMinutes(durationSec, flowBreakRatio = 5) {
+    const ratio = [4, 5, 6].includes(Number(flowBreakRatio)) ? Number(flowBreakRatio) : 5;
+    const mins = Math.max(0, Number(durationSec) || 0) / 60;
+    return Math.max(3, Math.min(30, Math.round(mins / ratio)));
+  }
+
+  function appendSessionLog(entry) {
+    const p = ensurePomoState();
+    const e = entry && typeof entry === 'object' ? entry : {};
+    const durationSec = Math.max(0, Math.round(Number(e.durationSec) || 0));
+    const endedAt = Number(e.endedAt) || Date.now();
+    const startedAt = Number(e.startedAt) || Math.max(0, endedAt - durationSec * 1000);
+    const mode = ['focus', 'flow', 'exam'].includes(e.mode) ? e.mode : 'focus';
+    const log = {
+      id: String(e.id || `ses_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`),
+      isoDate: typeof e.isoDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.isoDate)
+        ? e.isoDate
+        : safeFormatDateISO(new Date(endedAt)),
+      startedAt,
+      endedAt,
+      mode,
+      durationSec,
+      distractions: Math.max(0, parseInt(e.distractions, 10) || 0),
+      note: String(e.note || '').trim().slice(0, 500),
+      targetLabel: String(e.targetLabel || 'Focus session').trim().slice(0, 120) || 'Focus session',
+      masteryRef: (e.masteryRef && e.masteryRef.nodeId)
+        ? { subjectId: String(e.masteryRef.subjectId || ''), nodeId: String(e.masteryRef.nodeId) }
+        : null
+    };
+    p.sessionLogs.push(log);
+    if (p.sessionLogs.length > MAX_SESSION_LOGS) {
+      p.sessionLogs = p.sessionLogs.slice(-MAX_SESSION_LOGS);
+    }
+    safeSaveState();
+    return log;
+  }
+
+  function updateSessionLogNote(logId, noteText) {
+    const p = ensurePomoState();
+    const target = p.sessionLogs.find(l => l.id === logId);
+    if (!target) return null;
+    target.note = String(noteText || '').trim().slice(0, 500);
+    safeSaveState();
+    return target;
+  }
+
+  function buildActiveSessionContext(modeOverride) {
+    const p = ensurePomoState();
+    const isExam = pomoRuntime.appMode === 'exam' || modeOverride === 'exam';
+    const mode = isExam ? 'exam' : (modeOverride || (pomoRuntime.mode === 'flow' ? 'flow' : 'focus'));
+    if (isExam) {
+      const ref = pomoRuntime.examMasteryRef;
+      const linkedSubName = ref?.examSubject
+        ? (EXAM_PRESETS.find(x => x.key === ref.examSubject)?.name || getCurrentExamPreset().name)
+        : getCurrentExamPreset().name;
+      const label = (pomoRuntime.examName || '').trim() || ref?.displayName || linkedSubName;
+      return {
+        mode: 'exam',
+        targetLabel: label,
+        masteryRef: ref?.nodeId ? { subjectId: ref.subjectId, nodeId: ref.nodeId } : null,
+        taskRef: null
+      };
+    }
+    if (p.activeFocus?.source === 'mastery') {
+      return {
+        mode,
+        targetLabel: getActiveFocusLabel(),
+        masteryRef: { subjectId: p.activeFocus.subjectId, nodeId: p.activeFocus.nodeId },
+        taskRef: null
+      };
+    }
+    if (p.activeFocus?.source === 'quick' || (p.activeFocus && p.activeFocus.taskId)) {
+      return {
+        mode,
+        targetLabel: getActiveFocusLabel(),
+        masteryRef: null,
+        taskRef: { taskId: p.activeFocus.taskId, subtaskId: p.activeFocus.subtaskId || null }
+      };
+    }
+    return {
+      mode,
+      targetLabel: mode === 'flow' ? 'Flow session' : 'Focus session',
+      masteryRef: null,
+      taskRef: null
+    };
+  }
+
+  function recordStudySessionAndCard(studyMode, durationSec, opts = {}) {
+    const p = ensurePomoState();
+    const dur = Math.max(0, Math.round(durationSec));
+    if (dur < 60) return null;
+    const endedAt = Date.now();
+    const startedAt = pomoRuntime.sessionStartedAt > 0
+      ? pomoRuntime.sessionStartedAt
+      : Math.max(0, endedAt - dur * 1000);
+    const distractions = Math.max(0, parseInt(pomoRuntime.sessionDistractions, 10) || 0);
+    const ctx = buildActiveSessionContext(studyMode);
+    const log = appendSessionLog({
+      startedAt,
+      endedAt,
+      mode: ctx.mode,
+      durationSec: dur,
+      distractions,
+      targetLabel: ctx.targetLabel,
+      masteryRef: ctx.masteryRef
+    });
+    const suggestedBreakMin = ctx.mode === 'flow'
+      ? computeSuggestedBreakMinutes(dur, p.settings.flowBreakRatio)
+      : 0;
+    const card = {
+      logId: log.id,
+      mode: ctx.mode,
+      durationSec: dur,
+      distractions,
+      suggestedBreakMin,
+      targetLabel: ctx.targetLabel,
+      masteryRef: ctx.masteryRef,
+      taskRef: ctx.taskRef,
+      endedAt,
+      noteSaved: false,
+      savedNoteText: ''
+    };
+    if (!opts.skipPostCard) {
+      pomoRuntime.postSessionCard = card;
+    }
+    return { log, card, suggestedBreakMin };
+  }
+
+  function emitFocusEvent(name, detail) {
+    try {
+      if (root && typeof root.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        root.dispatchEvent(new CustomEvent(name, { detail }));
+      }
+    } catch {}
   }
 
   function flushUnsavedSeconds() {
@@ -613,6 +890,10 @@
   }
 
   function stopPomoInterval() {
+    if (pomoRuntime.running && pomoRuntime.appMode === 'normal' && pomoRuntime.mode === 'flow' && pomoRuntime.flowStartBaseMs) {
+      pomoRuntime.flowElapsedSec = Math.max(0, (Date.now() - pomoRuntime.flowStartBaseMs) / 1000);
+      pomoRuntime.flowStartBaseMs = 0;
+    }
     flushUnsavedSeconds();
     pomoRuntime.running = false;
     clearInterval(pomoRuntime.intervalId);
@@ -620,43 +901,92 @@
     pomoRuntime.lastTickMs = null;
   }
 
-  function resetPomoToMode(mode) {
+  function resetPomoToMode(mode, opts = {}) {
     const p = ensurePomoState();
     stopPomoInterval();
     pomoRuntime.mode = mode;
-    const mins = mode === 'focus' ? p.settings.focusMinutes : p.settings.breakMinutes;
-    pomoRuntime.totalSeconds = Math.max(60, mins * 60);
-    pomoRuntime.remainingSeconds = pomoRuntime.totalSeconds;
+    pomoRuntime.flowElapsedSec = 0;
+    pomoRuntime.flowStartBaseMs = 0;
+    pomoRuntime.sessionStartedAt = 0;
+    pomoRuntime.sessionDistractions = 0;
+    if (!opts.keepPostCard) {
+      pomoRuntime.postSessionCard = null;
+    }
+    if (mode === 'flow') {
+      pomoRuntime.totalSeconds = 0;
+      pomoRuntime.remainingSeconds = 0;
+    } else {
+      const mins = mode === 'focus' ? p.settings.focusMinutes : p.settings.breakMinutes;
+      pomoRuntime.totalSeconds = Math.max(60, mins * 60);
+      pomoRuntime.remainingSeconds = pomoRuntime.totalSeconds;
+    }
     updatePomoTimerUI();
   }
 
-  function resetExamTimer() {
+  function resetExamTimer(opts = {}) {
     stopPomoInterval();
     const mins = getCurrentExamMinutes();
     pomoRuntime.totalSeconds = mins * 60;
     pomoRuntime.remainingSeconds = mins * 60;
+    pomoRuntime.sessionStartedAt = 0;
+    pomoRuntime.sessionDistractions = 0;
+    if (!opts.keepPostCard) {
+      pomoRuntime.postSessionCard = null;
+    }
     pomoRuntime.examAlert15Fired = false;
     pomoRuntime.examAlert5Fired = false;
     updatePomoTimerUI();
   }
 
+  function liveRemainingSeconds() {
+    if (pomoRuntime.running && pomoRuntime.endTimeMs && !(pomoRuntime.appMode === 'normal' && pomoRuntime.mode === 'flow')) {
+      return Math.max(0, (pomoRuntime.endTimeMs - Date.now()) / 1000);
+    }
+    return pomoRuntime.remainingSeconds;
+  }
+
+  function liveFlowElapsedSeconds() {
+    if (pomoRuntime.running && pomoRuntime.appMode === 'normal' && pomoRuntime.mode === 'flow' && pomoRuntime.flowStartBaseMs) {
+      return Math.max(0, (Date.now() - pomoRuntime.flowStartBaseMs) / 1000);
+    }
+    return Math.max(0, Number(pomoRuntime.flowElapsedSec) || 0);
+  }
+
   function hasTimerProgress() {
-    return pomoRuntime.running || (pomoRuntime.remainingSeconds < pomoRuntime.totalSeconds && pomoRuntime.remainingSeconds > 0);
+    if (pomoRuntime.running) return true;
+    if (pomoRuntime.appMode === 'normal' && pomoRuntime.mode === 'flow') {
+      return liveFlowElapsedSeconds() > 0;
+    }
+    return pomoRuntime.remainingSeconds < pomoRuntime.totalSeconds && pomoRuntime.remainingSeconds > 0;
+  }
+
+  function addFiveMinutes(opts = {}) {
+    const isExam = pomoRuntime.appMode === 'exam';
+    if (!isExam && pomoRuntime.mode !== 'focus') return false;
+    pomoRuntime.totalSeconds = Math.max(60, (pomoRuntime.totalSeconds || 0) + 300);
+    pomoRuntime.remainingSeconds = Math.max(0, (pomoRuntime.remainingSeconds || 0) + 300);
+    if (pomoRuntime.running && pomoRuntime.endTimeMs) {
+      pomoRuntime.endTimeMs += 300 * 1000;
+    }
+    if (isExam) {
+      const rem = liveRemainingSeconds();
+      if (rem > 15 * 60) pomoRuntime.examAlert15Fired = false;
+      if (rem > 5 * 60) pomoRuntime.examAlert5Fired = false;
+    }
+    if (!opts.skipUI) {
+      updatePomoTimerUI();
+      safeShowToast('+5 phút');
+    }
+    return true;
   }
 
   // ================= LƯU / KHÔI PHỤC PHIÊN (theo thiết bị) =================
   const POMO_SESSION_KEY = 'studyos_pomo_session';
   const POMO_SESSION_MAX_AGE = 24 * 3600 * 1000;
 
-  function liveRemainingSeconds() {
-    if (pomoRuntime.running && pomoRuntime.endTimeMs) {
-      return Math.max(0, (pomoRuntime.endTimeMs - Date.now()) / 1000);
-    }
-    return pomoRuntime.remainingSeconds;
-  }
-
   function savePomoSession() {
     try {
+      if (typeof localStorage === 'undefined') return;
       const hasLinkedExamSession = pomoRuntime.appMode === 'exam' && Boolean(pomoRuntime.examMasteryRef?.nodeId);
       if (!hasTimerProgress() && !hasLinkedExamSession) {
         localStorage.removeItem(POMO_SESSION_KEY);
@@ -675,6 +1005,10 @@
         examMasteryRef: pomoRuntime.examMasteryRef ? { ...pomoRuntime.examMasteryRef } : null,
         totalSeconds: pomoRuntime.totalSeconds,
         remainingSeconds: liveRemainingSeconds(),
+        flowElapsedSec: liveFlowElapsedSeconds(),
+        sessionStartedAt: pomoRuntime.sessionStartedAt || 0,
+        sessionDistractions: pomoRuntime.sessionDistractions || 0,
+        running: pomoRuntime.running,
         savedAt: Date.now()
       }));
     } catch (e) { /* ignore */ }
@@ -682,6 +1016,7 @@
 
   function restorePomoSession() {
     try {
+      if (typeof localStorage === 'undefined') return false;
       const raw = localStorage.getItem(POMO_SESSION_KEY);
       if (!raw) return false;
       const s = JSON.parse(raw);
@@ -689,10 +1024,15 @@
         localStorage.removeItem(POMO_SESSION_KEY);
         return false;
       }
-      if (!(s.totalSeconds > 0) || !(s.remainingSeconds > 0) || s.remainingSeconds > s.totalSeconds + 1) return false;
+      const isFlowSession = s.appMode !== 'exam' && s.mode === 'flow';
+      if (isFlowSession) {
+        if (!(Number(s.flowElapsedSec) > 0) && !s.running) return false;
+      } else {
+        if (!(s.totalSeconds > 0) || !(s.remainingSeconds > 0) || s.remainingSeconds > s.totalSeconds + 1) return false;
+      }
       stopPomoInterval();
       pomoRuntime.appMode = s.appMode === 'exam' ? 'exam' : 'normal';
-      pomoRuntime.mode = s.mode === 'break' ? 'break' : 'focus';
+      pomoRuntime.mode = isFlowSession ? 'flow' : (s.mode === 'break' ? 'break' : 'focus');
       pomoRuntime.examSubject = s.examSubject || 'hsg';
       pomoRuntime.examCustomMins = s.examCustomMins || 60;
       pomoRuntime.examName = s.examName || '';
@@ -701,7 +1041,7 @@
       pomoRuntime.examAlert15Fired = !!s.examAlert15Fired;
       pomoRuntime.examAlert5Fired = !!s.examAlert5Fired;
       if (pomoRuntime.appMode === 'exam' && s.examMasteryRef && typeof s.examMasteryRef === 'object' && s.examMasteryRef.nodeId) {
-        const M = window.StudyOSMastery;
+        const M = root?.StudyOSMastery;
         const found = M ? M.findNode(s.examMasteryRef.nodeId, s.examMasteryRef.subjectId) : null;
         if (found) {
           pomoRuntime.examMasteryRef = {
@@ -714,10 +1054,23 @@
       } else {
         pomoRuntime.examMasteryRef = null;
       }
-      pomoRuntime.totalSeconds = s.totalSeconds;
-      pomoRuntime.remainingSeconds = s.remainingSeconds;
+
+      if (isFlowSession) {
+        pomoRuntime.flowElapsedSec = Math.max(0, Number(s.flowElapsedSec) || 0);
+        pomoRuntime.flowStartBaseMs = 0;
+        pomoRuntime.totalSeconds = 0;
+        pomoRuntime.remainingSeconds = 0;
+        pomoRuntime.sessionStartedAt = Number(s.sessionStartedAt) || (Date.now() - Math.floor(pomoRuntime.flowElapsedSec * 1000));
+      } else {
+        pomoRuntime.flowElapsedSec = 0;
+        pomoRuntime.flowStartBaseMs = 0;
+        pomoRuntime.totalSeconds = s.totalSeconds;
+        pomoRuntime.remainingSeconds = s.remainingSeconds;
+        pomoRuntime.sessionStartedAt = Number(s.sessionStartedAt) || (Date.now() - Math.max(0, Math.round((s.totalSeconds - s.remainingSeconds) * 1000)));
+      }
+      pomoRuntime.sessionDistractions = Math.max(0, parseInt(s.sessionDistractions, 10) || 0);
       pomoRuntime.running = false;
-      if (pomoRuntime.appMode === 'exam') {
+      if (pomoRuntime.appMode === 'exam' && typeof document !== 'undefined') {
         pomoRuntime.panelOpen = false;
         document.getElementById('btn-pomo-toggle-tasks')?.classList.remove('active');
         const nameInp = document.getElementById('pomo-exam-name');
@@ -730,18 +1083,23 @@
         if (a5) a5.checked = pomoRuntime.examAlert5;
       }
       updatePomoTimerUI();
-      showToast('Đã khôi phục phiên đang dở — bấm Resume để tiếp tục.');
+      safeShowToast('Đã khôi phục phiên đang dở — bấm Resume để tiếp tục.');
       return true;
     } catch (e) { return false; }
   }
 
-  window.addEventListener('beforeunload', () => { flushUnsavedSeconds(); savePomoSession(); });
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') { flushUnsavedSeconds(); savePomoSession(); }
-  });
-  window.addEventListener('pagehide', () => { flushUnsavedSeconds(); savePomoSession(); });
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('beforeunload', () => { flushUnsavedSeconds(); savePomoSession(); });
+    window.addEventListener('pagehide', () => { flushUnsavedSeconds(); savePomoSession(); });
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') { flushUnsavedSeconds(); savePomoSession(); }
+    });
+  }
 
   function updateRailBadges() {
+    if (typeof document === 'undefined') return;
     const { current } = computeStreaks();
     const streakEl = document.getElementById('pomo-rail-streak-num');
     if (streakEl) streakEl.textContent = String(current);
@@ -776,19 +1134,251 @@
     }
   }
 
+  let lastPresetStripSig = '';
+  function renderPresetStrip(hideStrip) {
+    const strip = document.getElementById('pomo-preset-strip');
+    if (!strip) return;
+    strip.classList.toggle('hidden', Boolean(hideStrip));
+    if (hideStrip) return;
+    const p = ensurePomoState();
+    const presets = p.settings.presets || [];
+    const sig = JSON.stringify({
+      f: p.settings.focusMinutes,
+      b: p.settings.breakMinutes,
+      m: pomoRuntime.mode,
+      presets
+    });
+    if (sig === lastPresetStripSig) return;
+    lastPresetStripSig = sig;
+    strip.innerHTML = `
+      <span class="pomo-preset-label" title="Preset phiên nhanh">⚡</span>
+      ${presets.map(pr => {
+        const isAct = pomoRuntime.mode === 'focus' && p.settings.focusMinutes === pr.focusMinutes && p.settings.breakMinutes === pr.breakMinutes;
+        return `<button type="button" class="pomo-preset-chip ${isAct ? 'active' : ''}" data-pick-preset="${safeEscapeHtml(pr.id)}" title="Đặt Focus ${pr.focusMinutes}p / Break ${pr.breakMinutes}p">${safeEscapeHtml(pr.name)}</button>`;
+      }).join('')}
+      <button type="button" class="pomo-preset-gear" id="btn-pomo-preset-manage" title="Tùy chỉnh Preset trong Settings">⚙</button>
+    `;
+    strip.querySelectorAll('[data-pick-preset]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const pr = (ensurePomoState().settings.presets || []).find(x => x.id === btn.dataset.pickPreset);
+        if (!pr) return;
+        const stP = ensurePomoState();
+        stP.settings.focusMinutes = pr.focusMinutes;
+        stP.settings.breakMinutes = pr.breakMinutes;
+        safeSaveState();
+        resetPomoToMode('focus');
+        renderPomoTasksPanel();
+        safeShowToast(`Đã chọn preset: ${pr.name}`);
+      });
+    });
+    strip.querySelector('#btn-pomo-preset-manage')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openSettingsDrawer();
+    });
+  }
+
+  let renderedPostCardKey = null;
+  function renderPostSessionCard() {
+    const host = document.getElementById('pomo-post-session-host');
+    if (!host) return;
+    const card = pomoRuntime.postSessionCard;
+    if (!card) {
+      if (renderedPostCardKey !== null) {
+        host.innerHTML = '';
+        host.classList.add('hidden');
+        renderedPostCardKey = null;
+      }
+      return;
+    }
+    const key = `${card.logId}:${card.noteSaved ? 1 : 0}`;
+    if (key === renderedPostCardKey) return;
+    renderedPostCardKey = key;
+    host.classList.remove('hidden');
+
+    const durTxt = formatDurationShort(card.durationSec);
+    const modeTxt = card.mode === 'flow' ? 'Flow ∞' : (card.mode === 'exam' ? 'Thi thật' : 'Focus');
+    const distTxt = card.distractions > 0 ? ` (${card.distractions} phân tâm)` : '';
+    const hasTarget = Boolean(card.masteryRef || card.taskRef);
+    const syncText = card.masteryRef
+      ? `Lưu vào ghi chú Chuyên đề`
+      : (card.taskRef ? `Lưu vào ghi chú Task` : `Chưa gắn Chuyên đề/Task (chỉ lưu Nhật ký phiên)`);
+
+    host.innerHTML = `
+      <div class="pomo-post-session-card" role="region" aria-label="Ghi chú nhanh sau phiên học">
+        <div class="pomo-post-head">
+          <div class="pomo-post-summary">
+            <span class="pomo-post-badge mode-${safeEscapeHtml(card.mode)}">${safeEscapeHtml(modeTxt)}</span>
+            <span class="pomo-post-title">✓ Vừa xong ${safeEscapeHtml(durTxt)}${safeEscapeHtml(distTxt)}</span>
+          </div>
+          <div class="pomo-post-head-actions">
+            ${card.suggestedBreakMin > 0 ? `
+              <button type="button" class="pomo-post-break-btn" id="btn-pomo-suggested-break">
+                ☕ Nghỉ gợi ý ${card.suggestedBreakMin} phút
+              </button>
+            ` : ''}
+            <button type="button" class="btn-icon pomo-post-close" id="btn-pomo-post-close" title="Đóng">✕</button>
+          </div>
+        </div>
+        ${card.noteSaved ? `
+          <div class="pomo-post-saved-msg">✓ Đã lưu ghi chú: “${safeEscapeHtml(card.savedNoteText)}”</div>
+        ` : `
+          <form class="pomo-post-form" id="form-pomo-post-note" autocomplete="off">
+            <input type="text" id="pomo-post-note-inp" class="pomo-post-note-inp" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Ghi chú 1 dòng vừa làm được gì (tùy chọn)..." />
+            <button type="submit" class="btn-primary btn-sm" id="btn-pomo-post-save">Lưu ghi chú</button>
+          </form>
+          <label class="pomo-post-sync-lbl ${hasTarget ? '' : 'is-disabled'}">
+            <input type="checkbox" id="pomo-post-sync-note" ${hasTarget ? 'checked' : 'disabled'} />
+            <span>${safeEscapeHtml(syncText)}${hasTarget && card.targetLabel ? ` · <strong>${safeEscapeHtml(card.targetLabel)}</strong>` : ''}</span>
+          </label>
+        `}
+      </div>
+    `;
+
+    if (typeof window.hardenVietnameseTextInputs === 'function') {
+      window.hardenVietnameseTextInputs(host);
+    }
+
+    host.querySelector('#btn-pomo-post-close')?.addEventListener('click', () => {
+      pomoRuntime.postSessionCard = null;
+      renderPostSessionCard();
+    });
+
+    host.querySelector('#btn-pomo-suggested-break')?.addEventListener('click', async () => {
+      const mins = Math.max(3, Math.min(30, Number(card.suggestedBreakMin) || 5));
+      pomoRuntime.postSessionCard = null;
+      pomoRuntime.appMode = 'normal';
+      pomoRuntime.mode = 'break';
+      pomoRuntime.flowElapsedSec = 0;
+      pomoRuntime.flowStartBaseMs = 0;
+      pomoRuntime.sessionStartedAt = 0;
+      pomoRuntime.sessionDistractions = 0;
+      pomoRuntime.totalSeconds = mins * 60;
+      pomoRuntime.remainingSeconds = mins * 60;
+      renderPostSessionCard();
+      updatePomoTimerUI();
+      if (!pomoRuntime.running) {
+        await togglePomoTimer();
+      }
+      safeShowToast(`☕ Bắt đầu nghỉ gợi ý ${mins} phút!`);
+    });
+
+    const noteForm = host.querySelector('#form-pomo-post-note');
+    const noteInp = host.querySelector('#pomo-post-note-inp');
+    if (noteForm && noteInp) {
+      noteForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const noteText = noteInp.value.trim();
+        if (!noteText) {
+          safeShowToast('Hãy nhập ghi chú 1 dòng trước khi lưu.');
+          noteInp.focus();
+          return;
+        }
+        updateSessionLogNote(card.logId, noteText);
+        const shouldSync = Boolean(host.querySelector('#pomo-post-sync-note')?.checked);
+        if (shouldSync) {
+          const d = new Date(card.endedAt || Date.now());
+          const ddmm = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+          const entry = `[${ddmm}] ${noteText}`;
+          if (card.masteryRef && card.masteryRef.nodeId && root?.StudyOSMastery) {
+            const found = root.StudyOSMastery.findNode(card.masteryRef.nodeId, card.masteryRef.subjectId);
+            if (found) {
+              const oldNote = String(found.node.note || '').trim();
+              const nextNote = oldNote ? `${oldNote}\n${entry}` : entry;
+              root.StudyOSMastery.updateNode(found.subject.id, found.node.id, { note: nextNote }, { skipSave: true, source: 'pomo-post-note' });
+            }
+          } else if (card.taskRef && card.taskRef.taskId) {
+            const stP = ensurePomoState();
+            const task = stP.tasks.find(x => x.id === card.taskRef.taskId);
+            if (task) {
+              if (card.taskRef.subtaskId) {
+                const sub = (task.subtasks || []).find(s => s.id === card.taskRef.subtaskId);
+                if (sub) {
+                  const oldN = String(sub.notes || '').trim();
+                  sub.notes = oldN ? `${oldN}\n${entry}` : entry;
+                }
+              } else {
+                const oldN = String(task.notes || '').trim();
+                task.notes = oldN ? `${oldN}\n${entry}` : entry;
+              }
+            }
+          }
+        }
+        safeSaveState();
+        card.noteSaved = true;
+        card.savedNoteText = noteText;
+        if (card.suggestedBreakMin > 0) {
+          renderPostSessionCard();
+        } else {
+          pomoRuntime.postSessionCard = null;
+          renderPostSessionCard();
+        }
+        renderPomoTasksPanel();
+        safeShowToast(shouldSync ? 'Đã lưu ghi chú & nối vào Chuyên đề/Task!' : 'Đã lưu ghi chú vào Nhật ký phiên!');
+      });
+    }
+  }
+
+  function getFocusBridgeSnapshot() {
+    const isExam = pomoRuntime.appMode === 'exam';
+    const isFlow = !isExam && pomoRuntime.mode === 'flow';
+    const flowElapsed = Math.floor(liveFlowElapsedSeconds());
+    const remSec = isFlow ? 0 : Math.ceil(liveRemainingSeconds());
+    const clockText = formatPomoClock(isFlow ? liveFlowElapsedSeconds() : liveRemainingSeconds(), isFlow);
+    let label = '';
+    if (isExam) {
+      const linkedSubName = pomoRuntime.examMasteryRef?.examSubject
+        ? (EXAM_PRESETS.find(x => x.key === pomoRuntime.examMasteryRef.examSubject)?.name || getCurrentExamPreset().name)
+        : getCurrentExamPreset().name;
+      const customTitle = (pomoRuntime.examName || '').trim();
+      label = customTitle ? `Thi thật · ${customTitle}` : `Thi thật · ${linkedSubName}`;
+    } else if (pomoRuntime.mode === 'break') {
+      label = 'Break time';
+    } else {
+      label = getActiveFocusInfo().label;
+    }
+    return {
+      appMode: pomoRuntime.appMode,
+      mode: isExam ? 'exam' : pomoRuntime.mode,
+      running: Boolean(pomoRuntime.running),
+      remainingSec: remSec,
+      flowElapsedSec: flowElapsed,
+      totalSec: pomoRuntime.totalSeconds,
+      clockText,
+      label,
+      distractions: pomoRuntime.sessionDistractions || 0,
+      examUrgent: Boolean(isExam && liveRemainingSeconds() <= 300 && hasTimerProgress())
+    };
+  }
+
+  let lastEmittedTickSig = '';
+  function emitFocusTickIfChanged(force = false) {
+    const snap = getFocusBridgeSnapshot();
+    const sig = `${snap.appMode}|${snap.mode}|${snap.running ? 1 : 0}|${snap.clockText}|${snap.label}|${snap.distractions}|${snap.examUrgent ? 1 : 0}`;
+    if (force || sig !== lastEmittedTickSig) {
+      lastEmittedTickSig = sig;
+      emitFocusEvent('studyos:focus-tick', snap);
+    }
+    return snap;
+  }
+
   function updatePomoTimerUI() {
+    if (typeof document === 'undefined') return;
     const p = ensurePomoState();
     const clockEl = document.getElementById('pomo-clock-display');
     if (!clockEl) return;
 
     const isExam = pomoRuntime.appMode === 'exam';
-    const str = formatPomoClock(pomoRuntime.remainingSeconds);
+    const isFlow = !isExam && pomoRuntime.mode === 'flow';
+    const flowElapsed = liveFlowElapsedSeconds();
+    const remLive = liveRemainingSeconds();
+    const str = formatPomoClock(isFlow ? flowElapsed : remLive, isFlow);
     clockEl.textContent = str;
-    clockEl.classList.toggle('long-fmt', Math.ceil(pomoRuntime.remainingSeconds) > 3600);
+    clockEl.classList.toggle('long-fmt', isFlow ? Math.floor(flowElapsed) >= 3600 : Math.ceil(remLive) > 3600);
 
     if (!window.__origDocTitle) window.__origDocTitle = document.title;
+    const modeTitle = isExam ? 'Thi' : (isFlow ? 'Flow ∞' : (pomoRuntime.mode === 'focus' ? 'Focus' : 'Nghỉ'));
     document.title = pomoRuntime.running
-      ? `${str} · ${isExam ? 'Thi' : (pomoRuntime.mode === 'focus' ? 'Focus' : 'Nghỉ')} — StudyOS`
+      ? `${str} · ${modeTitle} — StudyOS`
       : window.__origDocTitle;
 
     const badge = document.getElementById('nav-pomo-badge');
@@ -803,12 +1393,16 @@
 
     // Ring progress & warning color
     const circumference = 2 * Math.PI * 162;
-    const ratio = pomoRuntime.totalSeconds > 0 ? pomoRuntime.remainingSeconds / pomoRuntime.totalSeconds : 0;
+    const ratio = isFlow
+      ? (Math.floor(flowElapsed) % 900) / 900
+      : (pomoRuntime.totalSeconds > 0 ? remLive / pomoRuntime.totalSeconds : 0);
     const ring = document.getElementById('pomo-ring-progress');
     if (ring) {
       ring.style.strokeDashoffset = String(circumference * (1 - ratio));
       if (isExam) {
-        ring.style.stroke = pomoRuntime.remainingSeconds <= 300 ? '#f28b82' : '#b095fc';
+        ring.style.stroke = remLive <= 300 ? '#f28b82' : '#b095fc';
+      } else if (isFlow) {
+        ring.style.stroke = '#8ab4f8';
       } else {
         ring.style.stroke = pomoRuntime.mode === 'break' ? '#81c995' : '#b095fc';
       }
@@ -839,7 +1433,7 @@
     if (linkPill && linkText) {
       const ref = isExam ? pomoRuntime.examMasteryRef : null;
       if (ref && ref.nodeId) {
-        const f = window.StudyOSMastery?.findNode?.(ref.nodeId, ref.subjectId);
+        const f = root?.StudyOSMastery?.findNode?.(ref.nodeId, ref.subjectId);
         const nodeTitle = f?.node?.name || ref.displayName || 'Đề thi';
         const label = ref.setName ? `📘 Bộ đề: ${ref.setName} › ${nodeTitle}` : `📘 Đề: ${nodeTitle}`;
         linkText.textContent = label;
@@ -847,8 +1441,8 @@
         if (openLink) {
           const hsgRef = f?.node?.hsgSyncRef || ref.hsgSyncRef || null;
           const safeUrlFn = typeof normalizeUrl === 'function' ? normalizeUrl : (u => u);
-          if (hsgRef && hsgRef.setId && hsgRef.examId && window.StudyOSHsgSetsSync?.buildExamDeepLink) {
-            openLink.href = safeUrlFn(window.StudyOSHsgSetsSync.buildExamDeepLink(hsgRef.setId, hsgRef.examId, { tab: 'exam' }));
+          if (hsgRef && hsgRef.setId && hsgRef.examId && root?.StudyOSHsgSetsSync?.buildExamDeepLink) {
+            openLink.href = safeUrlFn(root.StudyOSHsgSetsSync.buildExamDeepLink(hsgRef.setId, hsgRef.examId, { tab: 'exam' }));
             openLink.textContent = '📄 Mở đề (HSG) ↗';
             openLink.classList.remove('hidden');
           } else if (f?.node?.link) {
@@ -884,6 +1478,8 @@
     });
 
     const inProgress = hasTimerProgress();
+    renderPresetStrip(isExam || inProgress);
+
     const toggleBtn = document.getElementById('btn-pomo-toggle');
     if (toggleBtn) {
       if (pomoRuntime.running) toggleBtn.textContent = 'Pause';
@@ -897,14 +1493,34 @@
     // Quick action buttons below ring
     const finishEarlyBtn = document.getElementById('btn-pomo-finish-early');
     const submitExamBtn = document.getElementById('btn-pomo-exam-submit');
-    if (finishEarlyBtn) finishEarlyBtn.classList.toggle('hidden', isExam || !inProgress);
+    const plus5Btn = document.getElementById('btn-pomo-plus5');
+    const distractBtn = document.getElementById('btn-pomo-distract');
+
+    if (finishEarlyBtn) {
+      finishEarlyBtn.classList.toggle('hidden', isExam || !inProgress);
+      finishEarlyBtn.textContent = isFlow ? '✓ Kết thúc phiên Flow' : '✓ Lưu & Xong sớm';
+    }
     if (submitExamBtn) submitExamBtn.classList.toggle('hidden', !isExam);
+    if (plus5Btn) {
+      const showPlus5 = (isExam || pomoRuntime.mode === 'focus') && inProgress;
+      plus5Btn.classList.toggle('hidden', !showPlus5);
+    }
+    if (distractBtn) {
+      const showDistract = !isExam && (pomoRuntime.mode === 'focus' || pomoRuntime.mode === 'flow') && inProgress;
+      distractBtn.classList.toggle('hidden', !showDistract);
+      distractBtn.textContent = `⚡ Phân tâm (${pomoRuntime.sessionDistractions || 0})`;
+    }
+
+    renderPostSessionCard();
 
     // Session pill inside ring
     const sessionDot = document.getElementById('pomo-session-dot');
     const sessionText = document.getElementById('pomo-session-text');
     const clearBtn = document.getElementById('btn-pomo-clear-focus');
-    if (sessionDot) sessionDot.classList.toggle('exam-dot', isExam);
+    if (sessionDot) {
+      sessionDot.classList.toggle('exam-dot', isExam);
+      sessionDot.classList.toggle('flow-dot', isFlow);
+    }
     if (sessionText) {
       if (isExam) {
         const linkedSubName = pomoRuntime.examMasteryRef?.examSubject
@@ -928,10 +1544,11 @@
     }
 
     const brandLabel = document.getElementById('pomo-brand-label');
-    if (brandLabel) brandLabel.textContent = isExam ? 'Chế độ Thi thật' : 'Pomodoro Timer';
+    if (brandLabel) brandLabel.textContent = isExam ? 'Chế độ Thi thật' : (isFlow ? 'Focus · Flowmodoro' : 'Pomodoro Timer');
 
     updateRailBadges();
     savePomoSession();
+    emitFocusTickIfChanged(false);
   }
 
   async function switchAppMode(targetAppMode) {
@@ -966,17 +1583,18 @@
   function autoStartNext() {
     const p = ensurePomoState();
     if (!p.settings.autoStart) return;
-    showToast('Tự động bắt đầu phiên tiếp theo sau 3 giây…');
+    safeShowToast('Tự động bắt đầu phiên tiếp theo sau 3 giây…');
     setTimeout(() => { if (!pomoRuntime.running && pomoRuntime.appMode !== 'exam') togglePomoTimer(); }, 3000);
   }
 
   async function togglePomoTimer() {
     const p = ensurePomoState();
     const isExam = pomoRuntime.appMode === 'exam';
+    const isFlow = !isExam && pomoRuntime.mode === 'flow';
 
     if (pomoRuntime.running) {
       const ok = await askConfirm({
-        title: isExam ? 'Tạm dừng làm bài thi?' : 'Tạm dừng Pomodoro?',
+        title: isExam ? 'Tạm dừng làm bài thi?' : (isFlow ? 'Tạm dừng Flow?' : 'Tạm dừng Pomodoro?'),
         message: 'Thời gian đã tập trung sẽ được lưu lại. Bạn có chắc muốn tạm dừng không?',
         confirmText: 'Tạm dừng'
       });
@@ -987,7 +1605,10 @@
       return;
     }
 
-    if (pomoRuntime.remainingSeconds <= 0) {
+    // Bắt đầu phiên mới tự động đóng thẻ ghi chú cũ (nếu có)
+    pomoRuntime.postSessionCard = null;
+
+    if (!isFlow && pomoRuntime.remainingSeconds <= 0) {
       if (isExam) {
         const mins = getCurrentExamMinutes();
         pomoRuntime.totalSeconds = mins * 60;
@@ -1001,22 +1622,42 @@
       }
     }
 
+    const nowStart = Date.now();
     pomoRuntime.running = true;
-    pomoRuntime.lastTickMs = Date.now();
-    pomoRuntime.endTimeMs = Date.now() + pomoRuntime.remainingSeconds * 1000;
+    pomoRuntime.lastTickMs = nowStart;
+
+    if (isFlow) {
+      if (!pomoRuntime.sessionStartedAt) {
+        pomoRuntime.sessionStartedAt = nowStart - Math.floor(pomoRuntime.flowElapsedSec * 1000);
+      }
+      pomoRuntime.flowStartBaseMs = nowStart - pomoRuntime.flowElapsedSec * 1000;
+      pomoRuntime.endTimeMs = null;
+    } else {
+      if ((isExam || pomoRuntime.mode === 'focus') && !pomoRuntime.sessionStartedAt) {
+        const alreadySec = Math.max(0, (pomoRuntime.totalSeconds || 0) - (pomoRuntime.remainingSeconds || 0));
+        pomoRuntime.sessionStartedAt = nowStart - Math.floor(alreadySec * 1000);
+      }
+      pomoRuntime.endTimeMs = nowStart + pomoRuntime.remainingSeconds * 1000;
+    }
 
     pomoRuntime.intervalId = setInterval(() => {
       const now = Date.now();
       const deltaSec = (now - pomoRuntime.lastTickMs) / 1000;
       pomoRuntime.lastTickMs = now;
 
-      // Cả Focus bình thường và Thi thật đều cộng dồn vào Focus Streak, Challenge & Task
-      if (isExam || pomoRuntime.mode === 'focus') {
+      // Focus bình thường, Flowmodoro và Thi thật đều cộng dồn vào Focus Streak, Challenge & Task
+      if (isExam || pomoRuntime.mode === 'focus' || pomoRuntime.mode === 'flow') {
         pomoRuntime.unsavedSeconds += deltaSec;
         if (pomoRuntime.unsavedSeconds >= 10) {
           flushUnsavedSeconds();
           if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
         }
+      }
+
+      if (isFlow) {
+        pomoRuntime.flowElapsedSec = Math.max(0, (now - pomoRuntime.flowStartBaseMs) / 1000);
+        updatePomoTimerUI();
+        return;
       }
 
       const rem = Math.max(0, (pomoRuntime.endTimeMs - now) / 1000);
@@ -1027,13 +1668,13 @@
         if (pomoRuntime.examAlert15 && !pomoRuntime.examAlert15Fired && pomoRuntime.totalSeconds > 15 * 60 && rem <= 15 * 60 && rem > 14 * 60) {
           pomoRuntime.examAlert15Fired = true;
           playSoftAlarm();
-          showToast('⏰ Còn 15 phút cuối giờ làm bài!');
+          safeShowToast('⏰ Còn 15 phút cuối giờ làm bài!');
           sendDesktopNotification('Còn 15 phút cuối!', 'Kiểm tra tiến độ các câu còn lại nhé.');
         }
         if (pomoRuntime.examAlert5 && !pomoRuntime.examAlert5Fired && pomoRuntime.totalSeconds > 5 * 60 && rem <= 5 * 60 && rem > 4 * 60) {
           pomoRuntime.examAlert5Fired = true;
           playSoftAlarm();
-          showToast('🔔 Còn 5 phút cuối — soát lại bài và đáp án!');
+          safeShowToast('🔔 Còn 5 phút cuối — soát lại bài và đáp án!');
           sendDesktopNotification('Còn 5 phút cuối!', 'Soát kỹ lại bài làm trước khi hết giờ.');
         }
       }
@@ -1042,31 +1683,67 @@
         stopPomoInterval();
         playSoftAlarm();
         if (isExam) {
+          const completedDur = Math.round(pomoRuntime.totalSeconds);
+          const logged = recordStudySessionAndCard('exam', completedDur);
           recordCompletedFocusSession(false);
+          pomoRuntime.sessionStartedAt = 0;
+          pomoRuntime.sessionDistractions = 0;
           renderPomoTasksPanel();
           updatePomoTimerUI();
-          showToast('Hết giờ làm bài! Nhấn "Nộp bài & Lưu điểm" để ghi kết quả.');
+          emitFocusEvent('studyos:focus-session-end', {
+            appMode: 'exam',
+            mode: 'exam',
+            durationSec: completedDur,
+            distractions: logged?.log?.distractions || 0,
+            log: logged?.log || null,
+            suggestedBreakMin: 0
+          });
+          safeShowToast('Hết giờ làm bài! Nhấn "Nộp bài & Lưu điểm" để ghi kết quả.');
           sendDesktopNotification('Hết giờ làm bài thi!', 'Nhấn "Nộp bài & Lưu điểm" để lưu kết quả đề thi.');
         } else if (pomoRuntime.mode === 'focus') {
+          const completedDur = Math.round(pomoRuntime.totalSeconds);
+          const logged = recordStudySessionAndCard('focus', completedDur, { skipPostCard: true });
+          const nextCard = logged ? logged.card : null;
           recordCompletedFocusSession(true);
           renderPomoTasksPanel();
+          emitFocusEvent('studyos:focus-session-end', {
+            appMode: 'normal',
+            mode: 'focus',
+            durationSec: completedDur,
+            distractions: logged?.log?.distractions || 0,
+            log: logged?.log || null,
+            suggestedBreakMin: 0
+          });
           if (p.settings.noBreak) {
-            showToast('Hoàn thành phiên Focus! (Chế độ không nghỉ)');
+            safeShowToast('Hoàn thành phiên Focus! (Chế độ không nghỉ)');
             sendDesktopNotification('Hoàn thành phiên Focus!', 'Đã lưu thời gian học. Sẵn sàng cho phiên tiếp theo.');
-            resetPomoToMode('focus');
+            resetPomoToMode('focus', { keepPostCard: true });
+            pomoRuntime.postSessionCard = nextCard;
+            updatePomoTimerUI();
             autoStartNext();
           } else {
-            showToast('Hoàn thành phiên Focus! Chuyển sang Break.');
+            safeShowToast('Hoàn thành phiên Focus! Chuyển sang Break.');
             sendDesktopNotification('Hoàn thành phiên Focus!', 'Nghỉ ngơi một chút trước phiên tiếp theo nhé.');
-            resetPomoToMode('break');
+            resetPomoToMode('break', { keepPostCard: true });
+            pomoRuntime.postSessionCard = nextCard;
+            updatePomoTimerUI();
             autoStartNext();
           }
         } else {
+          const breakDur = Math.round(pomoRuntime.totalSeconds);
           p.breakCount += 1;
-          saveState();
-          showToast('Hết giờ nghỉ! Sẵn sàng quay lại Focus.');
+          safeSaveState();
+          safeShowToast('Hết giờ nghỉ! Sẵn sàng quay lại Focus.');
           sendDesktopNotification('Hết giờ nghỉ!', 'Quay lại tập trung thôi.');
           resetPomoToMode('focus');
+          emitFocusEvent('studyos:focus-session-end', {
+            appMode: 'normal',
+            mode: 'break',
+            durationSec: breakDur,
+            distractions: 0,
+            log: null,
+            suggestedBreakMin: 0
+          });
           autoStartNext();
         }
         return;
@@ -1079,21 +1756,48 @@
 
   async function stopPomoSession() {
     if (!hasTimerProgress()) {
-      showToast('Chưa có phiên nào đang chạy.');
+      safeShowToast('Chưa có phiên nào đang chạy.');
       return;
     }
     const isExam = pomoRuntime.appMode === 'exam';
+    const isFlow = !isExam && pomoRuntime.mode === 'flow';
     const ok = await askConfirm({
-      title: isExam ? 'Dừng phiên thi hiện tại?' : 'Dừng phiên Pomodoro hiện tại?',
+      title: isExam ? 'Dừng phiên thi hiện tại?' : (isFlow ? 'Dừng & lưu phiên Flow hiện tại?' : 'Dừng phiên Pomodoro hiện tại?'),
       message: 'Thời gian bạn đã tập trung sẽ được lưu lại, sau đó đồng hồ sẽ dừng và đặt lại về mốc ban đầu.',
       confirmText: 'Dừng phiên',
       danger: true
     });
     if (!ok) return;
-    if (isExam) resetExamTimer();
-    else resetPomoToMode(pomoRuntime.mode);
+
+    stopPomoInterval();
+    const elapsedSec = isFlow
+      ? Math.floor(liveFlowElapsedSeconds())
+      : Math.max(0, Math.round((pomoRuntime.totalSeconds || 0) - liveRemainingSeconds()));
+
+    let postCard = null;
+    if ((isExam || pomoRuntime.mode === 'focus' || isFlow) && elapsedSec >= 60) {
+      const logged = recordStudySessionAndCard(isExam ? 'exam' : (isFlow ? 'flow' : 'focus'), elapsedSec, { skipPostCard: true });
+      postCard = logged ? logged.card : null;
+      if (isFlow) recordCompletedFocusSession(true);
+      emitFocusEvent('studyos:focus-session-end', {
+        appMode: pomoRuntime.appMode,
+        mode: isExam ? 'exam' : pomoRuntime.mode,
+        durationSec: elapsedSec,
+        distractions: logged?.log?.distractions || 0,
+        log: logged?.log || null,
+        suggestedBreakMin: logged?.suggestedBreakMin || 0
+      });
+    }
+
+    if (isExam) resetExamTimer({ keepPostCard: Boolean(postCard) });
+    else resetPomoToMode(pomoRuntime.mode, { keepPostCard: Boolean(postCard) });
+
+    if (postCard) {
+      pomoRuntime.postSessionCard = postCard;
+      updatePomoTimerUI();
+    }
     renderPomoTasksPanel();
-    showToast('Đã dừng phiên và lưu thời gian tập trung.');
+    safeShowToast('Đã dừng phiên và lưu thời gian tập trung.');
   }
 
   async function submitExamAndOpenModal() {
@@ -1105,8 +1809,12 @@
     if (!ok) return;
 
     stopPomoInterval();
-    const elapsedSec = pomoRuntime.totalSeconds - pomoRuntime.remainingSeconds;
-    if (elapsedSec >= 60) recordCompletedFocusSession(false);
+    const elapsedSec = Math.max(0, Math.round(pomoRuntime.totalSeconds - pomoRuntime.remainingSeconds));
+    let logged = null;
+    if (elapsedSec >= 60) {
+      logged = recordStudySessionAndCard('exam', elapsedSec, { skipPostCard: true });
+      recordCompletedFocusSession(false);
+    }
 
     const elapsedMins = elapsedSec > 10
       ? Math.max(1, Math.round(elapsedSec / 60))
@@ -1123,7 +1831,7 @@
       duration: elapsedMins
     };
     if (ref && ref.nodeId) {
-      const ctx = window.StudyOSMastery?.resolveExamContext?.(ref.subjectId, ref.nodeId);
+      const ctx = root?.StudyOSMastery?.resolveExamContext?.(ref.subjectId, ref.nodeId);
       existingExam = ctx?.linkedExam || null;
       preset.categoryId = ref.categoryId || ctx?.categoryId || '';
       preset.masteryRef = {
@@ -1135,6 +1843,14 @@
 
     resetExamTimer();
     renderPomoTasksPanel();
+    emitFocusEvent('studyos:focus-session-end', {
+      appMode: 'exam',
+      mode: 'exam',
+      durationSec: elapsedSec,
+      distractions: logged?.log?.distractions || 0,
+      log: logged?.log || null,
+      suggestedBreakMin: 0
+    });
 
     if (typeof openExamModal === 'function') {
       if (existingExam) {
@@ -1222,139 +1938,153 @@
     return true;
   }
 
-  window.startExamTimerForMasteryNode = startExamTimerForMasteryNode;
-  window.getActiveExamMasteryRef = () => (pomoRuntime.examMasteryRef ? { ...pomoRuntime.examMasteryRef } : null);
-  window.clearActiveExamMasteryRef = () => {
-    flushUnsavedSeconds();
-    pomoRuntime.examMasteryRef = null;
-    updatePomoTimerUI();
-    savePomoSession();
-  };
-  window.getExamTimerSnapshot = () => ({
-    appMode: pomoRuntime.appMode,
-    examSubject: pomoRuntime.examSubject,
-    examCustomMins: pomoRuntime.examCustomMins,
-    examName: pomoRuntime.examName,
-    totalSeconds: pomoRuntime.totalSeconds,
-    remainingSeconds: liveRemainingSeconds(),
-    examMasteryRef: pomoRuntime.examMasteryRef ? { ...pomoRuntime.examMasteryRef } : null
-  });
-  window.completeExamTimerOnSubmit = () => {
-    stopPomoInterval();
-    const elapsedSec = Math.max(0, pomoRuntime.totalSeconds - pomoRuntime.remainingSeconds);
-    if (elapsedSec >= 60) recordCompletedFocusSession(false);
-    resetExamTimer();
-    renderPomoTasksPanel();
-  };
-
-  window.startStandaloneExamTimer = async function (opts = {}) {
-    const subject = opts.subject || 'toan';
-    const matchingPreset = EXAM_PRESETS.find(pr => pr.key === subject);
-    const targetMins = Math.max(1, Math.min(360, parseInt(opts.duration, 10) || (matchingPreset ? matchingPreset.minutes : 60)));
-
-    if (hasTimerProgress()) {
-      const ok = await askConfirm({
-        title: 'Bắt đầu bấm giờ đề thi này?',
-        message: 'Đồng hồ hiện tại đang có phiên chạy dở. Chuyển sang đề mới sẽ lưu thời gian đã tập trung và đặt lại đồng hồ.',
-        confirmText: 'Bắt đầu thi đề này'
+  if (root) {
+    root.startExamTimerForMasteryNode = startExamTimerForMasteryNode;
+    root.getActiveExamMasteryRef = () => (pomoRuntime.examMasteryRef ? { ...pomoRuntime.examMasteryRef } : null);
+    root.clearActiveExamMasteryRef = () => {
+      flushUnsavedSeconds();
+      pomoRuntime.examMasteryRef = null;
+      updatePomoTimerUI();
+      savePomoSession();
+    };
+    root.getExamTimerSnapshot = () => ({
+      appMode: pomoRuntime.appMode,
+      examSubject: pomoRuntime.examSubject,
+      examCustomMins: pomoRuntime.examCustomMins,
+      examName: pomoRuntime.examName,
+      totalSeconds: pomoRuntime.totalSeconds,
+      remainingSeconds: liveRemainingSeconds(),
+      examMasteryRef: pomoRuntime.examMasteryRef ? { ...pomoRuntime.examMasteryRef } : null
+    });
+    root.completeExamTimerOnSubmit = () => {
+      stopPomoInterval();
+      const elapsedSec = Math.max(0, Math.round(pomoRuntime.totalSeconds - pomoRuntime.remainingSeconds));
+      let logged = null;
+      if (elapsedSec >= 60) {
+        logged = recordStudySessionAndCard('exam', elapsedSec, { skipPostCard: true });
+        recordCompletedFocusSession(false);
+      }
+      resetExamTimer();
+      renderPomoTasksPanel();
+      emitFocusEvent('studyos:focus-session-end', {
+        appMode: 'exam',
+        mode: 'exam',
+        durationSec: elapsedSec,
+        distractions: logged?.log?.distractions || 0,
+        log: logged?.log || null,
+        suggestedBreakMin: 0
       });
-      if (!ok) return false;
-    }
+    };
 
-    stopPomoInterval();
-    pomoRuntime.appMode = 'exam';
-    pomoRuntime.panelOpen = false;
-    document.getElementById('btn-pomo-toggle-tasks')?.classList.remove('active');
-    pomoRuntime.examMasteryRef = null;
+    root.startStandaloneExamTimer = async function (opts = {}) {
+      const subject = opts.subject || 'toan';
+      const matchingPreset = EXAM_PRESETS.find(pr => pr.key === subject);
+      const targetMins = Math.max(1, Math.min(360, parseInt(opts.duration, 10) || (matchingPreset ? matchingPreset.minutes : 60)));
 
-    if (matchingPreset && targetMins === matchingPreset.minutes) {
-      pomoRuntime.examSubject = matchingPreset.key;
-    } else {
-      pomoRuntime.examSubject = 'custom';
-      pomoRuntime.examCustomMins = targetMins;
-      const minsInp = document.getElementById('pomo-exam-custom-mins');
-      if (minsInp) minsInp.value = String(targetMins);
-    }
-
-    pomoRuntime.examName = String(opts.name || '').trim();
-    const nameInp = document.getElementById('pomo-exam-name');
-    if (nameInp) nameInp.value = pomoRuntime.examName;
-
-    pomoRuntime.totalSeconds = targetMins * 60;
-    pomoRuntime.remainingSeconds = targetMins * 60;
-    pomoRuntime.examAlert15Fired = false;
-    pomoRuntime.examAlert5Fired = false;
-
-    if (typeof window.switchTab === 'function') window.switchTab('pomodoro');
-    updatePomoTimerUI();
-    renderPomoTasksPanel();
-
-    if (!pomoRuntime.running) {
-      await togglePomoTimer();
-    }
-    showToast(`Đang bấm giờ Thi thật: ${pomoRuntime.examName || (matchingPreset ? matchingPreset.name : 'Đề thi')}`);
-    return true;
-  };
-
-  window.startFocusForStandaloneExam = async function (opts = {}) {
-    const p = ensurePomoState();
-    if (pomoRuntime.appMode === 'exam') {
       if (hasTimerProgress()) {
         const ok = await askConfirm({
-          title: 'Chuyển sang chế độ Focus bình thường?',
-          message: 'Đang có phiên Thi thật chạy dở. Chuyển sang Focus sẽ lưu thời gian đã làm và mở tác vụ chữa đề này.',
-          confirmText: 'Chuyển sang Focus'
+          title: 'Bắt đầu bấm giờ đề thi này?',
+          message: 'Đồng hồ hiện tại đang có phiên chạy dở. Chuyển sang đề mới sẽ lưu thời gian đã tập trung và đặt lại đồng hồ.',
+          confirmText: 'Bắt đầu thi đề này'
         });
         if (!ok) return false;
       }
+
       stopPomoInterval();
+      pomoRuntime.appMode = 'exam';
+      pomoRuntime.panelOpen = false;
+      document.getElementById('btn-pomo-toggle-tasks')?.classList.remove('active');
       pomoRuntime.examMasteryRef = null;
-      pomoRuntime.appMode = 'normal';
-      resetPomoToMode('focus');
-    } else {
-      flushUnsavedSeconds();
-    }
 
-    const cleanName = String(opts.name || 'Đề thi').trim() || 'Đề thi';
-    const taskTitle = cleanName.startsWith('Chữa đề:') ? cleanName : `Chữa đề: ${cleanName}`;
-    const examId = opts.examId ? String(opts.examId) : '';
-    let pt = p.tasks.find(x => (examId && x.examId === examId) || x.title === taskTitle);
-    if (!pt) {
-      const lblId = opts.subject ? `lbl_${opts.subject}` : '';
-      const hasLbl = lblId && (p.labels || []).some(l => l.id === lblId);
-      pt = {
-        id: examId ? `pt_exam_${examId}` : `pt_${uid()}`,
-        examId,
-        title: taskTitle,
-        status: 'todo',
-        priority: 'none',
-        dueDate: '',
-        labels: hasLbl ? [lblId] : [],
-        notes: String(opts.notes || '').trim(),
-        directSeconds: 0,
-        subtasks: []
-      };
-      p.tasks.unshift(pt);
-    }
+      if (matchingPreset && targetMins === matchingPreset.minutes) {
+        pomoRuntime.examSubject = matchingPreset.key;
+      } else {
+        pomoRuntime.examSubject = 'custom';
+        pomoRuntime.examCustomMins = targetMins;
+        const minsInp = document.getElementById('pomo-exam-custom-mins');
+        if (minsInp) minsInp.value = String(targetMins);
+      }
 
-    p.activeFocus = { source: 'quick', taskId: pt.id, subtaskId: null };
-    pomoRuntime.activeSource = 'quick';
-    pomoRuntime.selectedTaskId = null;
-    pomoRuntime.selectedSubtaskId = null;
-    saveState();
+      pomoRuntime.examName = String(opts.name || '').trim();
+      const nameInp = document.getElementById('pomo-exam-name');
+      if (nameInp) nameInp.value = pomoRuntime.examName;
 
-    if (typeof window.switchTab === 'function') window.switchTab('pomodoro');
-    else if (typeof switchTab === 'function') switchTab('pomodoro');
+      pomoRuntime.totalSeconds = targetMins * 60;
+      pomoRuntime.remainingSeconds = targetMins * 60;
+      pomoRuntime.examAlert15Fired = false;
+      pomoRuntime.examAlert5Fired = false;
 
-    if (!pomoRuntime.running) {
-      if (pomoRuntime.mode !== 'focus') resetPomoToMode('focus');
-      await togglePomoTimer();
-    }
-    updatePomoTimerUI();
-    renderPomoTasksPanel();
-    showToast(`Đang Focus: ${taskTitle}`);
-    return true;
-  };
+      if (typeof root.switchTab === 'function') root.switchTab('pomodoro');
+      updatePomoTimerUI();
+      renderPomoTasksPanel();
+
+      if (!pomoRuntime.running) {
+        await togglePomoTimer();
+      }
+      safeShowToast(`Đang bấm giờ Thi thật: ${pomoRuntime.examName || (matchingPreset ? matchingPreset.name : 'Đề thi')}`);
+      return true;
+    };
+
+    root.startFocusForStandaloneExam = async function (opts = {}) {
+      const p = ensurePomoState();
+      if (pomoRuntime.appMode === 'exam') {
+        if (hasTimerProgress()) {
+          const ok = await askConfirm({
+            title: 'Chuyển sang chế độ Focus bình thường?',
+            message: 'Đang có phiên Thi thật chạy dở. Chuyển sang Focus sẽ lưu thời gian đã làm và mở tác vụ chữa đề này.',
+            confirmText: 'Chuyển sang Focus'
+          });
+          if (!ok) return false;
+        }
+        stopPomoInterval();
+        pomoRuntime.examMasteryRef = null;
+        pomoRuntime.appMode = 'normal';
+        resetPomoToMode('focus');
+      } else {
+        flushUnsavedSeconds();
+      }
+
+      const cleanName = String(opts.name || 'Đề thi').trim() || 'Đề thi';
+      const taskTitle = cleanName.startsWith('Chữa đề:') ? cleanName : `Chữa đề: ${cleanName}`;
+      const examId = opts.examId ? String(opts.examId) : '';
+      let pt = p.tasks.find(x => (examId && x.examId === examId) || x.title === taskTitle);
+      if (!pt) {
+        const lblId = opts.subject ? `lbl_${opts.subject}` : '';
+        const hasLbl = lblId && (p.labels || []).some(l => l.id === lblId);
+        pt = {
+          id: examId ? `pt_exam_${examId}` : safeUid('pt'),
+          examId,
+          title: taskTitle,
+          status: 'todo',
+          priority: 'none',
+          dueDate: '',
+          labels: hasLbl ? [lblId] : [],
+          notes: String(opts.notes || '').trim(),
+          directSeconds: 0,
+          subtasks: []
+        };
+        p.tasks.unshift(pt);
+      }
+
+      p.activeFocus = { source: 'quick', taskId: pt.id, subtaskId: null };
+      pomoRuntime.activeSource = 'quick';
+      pomoRuntime.selectedTaskId = null;
+      pomoRuntime.selectedSubtaskId = null;
+      safeSaveState();
+
+      if (typeof root.switchTab === 'function') root.switchTab('pomodoro');
+      else if (typeof switchTab === 'function') switchTab('pomodoro');
+
+      if (!pomoRuntime.running) {
+        if (pomoRuntime.mode !== 'focus') resetPomoToMode('focus');
+        await togglePomoTimer();
+      }
+      updatePomoTimerUI();
+      renderPomoTasksPanel();
+      safeShowToast(`Đang Focus: ${taskTitle}`);
+      return true;
+    };
+  }
 
   // ================= CUSTOM WALLPAPER RENDER =================
   async function applySavedWallpaper() {
@@ -1588,9 +2318,15 @@
   }
 
   // 2. FOCUS STREAK DRAWER
+  function formatLogClockHHMM(ts) {
+    const dt = new Date(Number(ts) || 0);
+    return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+  }
+
   function openStreakDrawer() {
     closePomoOverlays();
     const p = ensurePomoState();
+    let editingLogId = null;
 
     const backdrop = document.createElement('div');
     backdrop.className = 'pomo-drawer-backdrop pomo-dynamic-overlay';
@@ -1665,12 +2401,47 @@
       }
 
       const selISO = pomoRuntime.streakSelectedISO;
-      const selDate = parseDateISO(selISO);
+      const selDate = safeParseDateISO(selISO);
       const selLog = p.dailyLogs[selISO] || { seconds: 0, sessions: 0 };
       const selH = Math.floor(selLog.seconds / 3600);
       const selM = Math.floor((selLog.seconds % 3600) / 60);
       const selDayLabel = `${EN_DAYS[selDate.getDay()]}, ${EN_MONTHS[selDate.getMonth()]} ${selDate.getDate()}`;
       const selShort = formatCalCellTime(selLog.seconds) || '0m';
+
+      const daySessions = (p.sessionLogs || [])
+        .filter(l => l && l.isoDate === selISO)
+        .slice()
+        .sort((a, b) => (b.endedAt || 0) - (a.endedAt || 0));
+
+      const timelineHtml = daySessions.length
+        ? daySessions.map(log => {
+            const modeLbl = log.mode === 'flow' ? 'Flow ∞' : (log.mode === 'exam' ? 'Thi thật' : 'Focus');
+            const isEditing = editingLogId === log.id;
+            return `
+              <div class="pomo-log-item" data-log-id="${safeEscapeHtml(log.id)}">
+                <div class="pomo-log-top">
+                  <span class="pomo-log-time">${formatLogClockHHMM(log.startedAt)}–${formatLogClockHHMM(log.endedAt)}</span>
+                  <span class="pomo-log-mode is-${safeEscapeHtml(log.mode)}">${safeEscapeHtml(modeLbl)}</span>
+                  <span class="pomo-log-dur">${safeEscapeHtml(formatDurationShort(log.durationSec))}</span>
+                  ${log.distractions > 0 ? `<span class="pomo-log-dist" title="Số lần phân tâm">⚡ ${log.distractions}</span>` : ''}
+                </div>
+                <div class="pomo-log-target">${safeEscapeHtml(log.targetLabel || 'Focus session')}</div>
+                ${isEditing ? `
+                  <form class="pomo-log-edit-form" data-log-edit-form="${safeEscapeHtml(log.id)}" autocomplete="off">
+                    <input type="text" class="pomo-log-edit-inp" value="${safeEscapeHtml(log.note || '')}" placeholder="Nhập ghi chú phiên..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+                    <button type="submit" class="btn-primary btn-sm">Lưu</button>
+                    <button type="button" class="btn-ghost btn-sm" data-cancel-log-edit>Hủy</button>
+                  </form>
+                ` : `
+                  <div class="pomo-log-note-row">
+                    <span class="pomo-log-note-text ${log.note ? '' : 'is-empty'}">${log.note ? safeEscapeHtml(log.note) : 'Chưa có ghi chú'}</span>
+                    <button type="button" class="pomo-log-edit-btn" data-edit-log="${safeEscapeHtml(log.id)}" title="Sửa ghi chú">✎</button>
+                  </div>
+                `}
+              </div>
+            `;
+          }).join('')
+        : `<div class="pomo-log-empty">Chưa có phiên nào được ghi nhận trong ngày này.</div>`;
 
       drawer.innerHTML = `
         <div class="pomo-drawer-head">
@@ -1705,6 +2476,14 @@
           </div>
         </div>
 
+        <div class="pomo-log-section">
+          <div class="pomo-log-section-head">
+            <span>Nhật ký phiên trong ngày</span>
+            <span class="pomo-log-count">${daySessions.length}</span>
+          </div>
+          <div class="pomo-log-list">${timelineHtml}</div>
+        </div>
+
         <div class="pomo-streak-stats-row">
           <div>
             <div class="pss-label">Current streak</div>
@@ -1728,19 +2507,25 @@
         </div>
       `;
 
+      if (typeof window.hardenVietnameseTextInputs === 'function') {
+        window.hardenVietnameseTextInputs(drawer);
+      }
+
       drawer.querySelector('[data-close-overlay]').addEventListener('click', closePomoOverlays);
       drawer.querySelector('#streak-prev-m').addEventListener('click', () => {
         const d = new Date(y, m - 1, 1);
         pomoRuntime.streakYear = d.getFullYear();
         pomoRuntime.streakMonth = d.getMonth();
-        pomoRuntime.streakSelectedISO = formatDateISO(d);
+        pomoRuntime.streakSelectedISO = safeFormatDateISO(d);
+        editingLogId = null;
         renderStreakContent();
       });
       drawer.querySelector('#streak-next-m').addEventListener('click', () => {
         const d = new Date(y, m + 1, 1);
         pomoRuntime.streakYear = d.getFullYear();
         pomoRuntime.streakMonth = d.getMonth();
-        pomoRuntime.streakSelectedISO = formatDateISO(d);
+        pomoRuntime.streakSelectedISO = safeFormatDateISO(d);
+        editingLogId = null;
         renderStreakContent();
       });
       drawer.querySelector('#streak-month-select').addEventListener('change', (e) => {
@@ -1748,14 +2533,43 @@
         pomoRuntime.streakYear = yy;
         pomoRuntime.streakMonth = mm - 1;
         pomoRuntime.streakSelectedISO = `${yy}-${String(mm).padStart(2, '0')}-01`;
+        editingLogId = null;
         renderStreakContent();
       });
       drawer.querySelectorAll('[data-pick-day]').forEach(btn => {
         btn.addEventListener('click', () => {
           pomoRuntime.streakSelectedISO = btn.dataset.pickDay;
+          editingLogId = null;
           renderStreakContent();
         });
       });
+      drawer.querySelectorAll('[data-edit-log]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          editingLogId = btn.dataset.editLog;
+          renderStreakContent();
+          const inp = drawer.querySelector('.pomo-log-edit-inp');
+          if (inp) {
+            inp.focus();
+            inp.setSelectionRange(inp.value.length, inp.value.length);
+          }
+        });
+      });
+      drawer.querySelector('[data-cancel-log-edit]')?.addEventListener('click', () => {
+        editingLogId = null;
+        renderStreakContent();
+      });
+      const editForm = drawer.querySelector('[data-log-edit-form]');
+      if (editForm) {
+        editForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const logId = editForm.dataset.logEditForm;
+          const inp = editForm.querySelector('.pomo-log-edit-inp');
+          updateSessionLogNote(logId, inp ? inp.value : '');
+          editingLogId = null;
+          renderStreakContent();
+          safeShowToast('Đã cập nhật ghi chú phiên.');
+        });
+      }
     }
 
     document.body.appendChild(backdrop);
@@ -1777,6 +2591,7 @@
     drawer.className = 'pomo-left-drawer pomo-dynamic-overlay';
 
     function renderDrawer() {
+      const presets = p.settings.presets || [];
       drawer.innerHTML = `
         <div class="pomo-drawer-head">
           <h2>Settings</h2>
@@ -1825,6 +2640,42 @@
           </label>
         </div>
 
+        <div style="border-top:1px solid var(--border);padding-top:14px;">
+          <div class="pomo-set-section-lbl">Flowmodoro — Tỉ lệ gợi ý nghỉ</div>
+          <div class="pomo-ratio-pills">
+            ${[4, 5, 6].map(r => `
+              <button type="button" class="filter-pill ${p.settings.flowBreakRatio === r ? 'active' : ''}" data-flow-ratio="${r}">
+                1/${r}${r === 5 ? ' · Mặc định' : ''}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:10px;">
+          <div class="pomo-set-preset-head">
+            <div class="pomo-set-section-lbl" style="margin:0;">Preset phiên nhanh</div>
+            <button type="button" class="btn-ghost btn-sm" id="btn-set-reset-presets" title="Khôi phục 4 preset mặc định">↺ Mặc định</button>
+          </div>
+          <div class="pomo-set-preset-list">
+            ${presets.length
+              ? presets.map(pr => `
+                  <div class="pomo-set-preset-row">
+                    <span class="pomo-set-preset-name">${safeEscapeHtml(pr.name)}</span>
+                    <span class="pomo-set-preset-mins">${pr.focusMinutes}/${pr.breakMinutes}p</span>
+                    <button type="button" class="btn-icon danger-icon" data-del-preset="${safeEscapeHtml(pr.id)}" title="Xóa preset" style="width:26px;height:26px;font-size:12px;">✕</button>
+                  </div>
+                `).join('')
+              : `<div style="font-size:12px;color:var(--text-dim);">Chưa có preset nào. Bấm "↺ Mặc định" hoặc thêm mới bên dưới.</div>`
+            }
+          </div>
+          <form class="pomo-set-preset-form" id="form-add-pomo-preset" autocomplete="off">
+            <input type="text" id="set-preset-name" placeholder="Tên (VD: Ôn 45/10)" maxlength="40" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" required />
+            <input type="number" id="set-preset-focus" min="1" max="1440" value="45" title="Phút Focus" required />
+            <input type="number" id="set-preset-break" min="1" max="1440" value="10" title="Phút Break" required />
+            <button type="submit" class="btn-primary btn-sm">+ Thêm</button>
+          </form>
+        </div>
+
         <button type="button" class="pomo-reset-counters-btn" id="btn-set-reset-counters">
           ↺ Reset current counters
         </button>
@@ -1871,14 +2722,18 @@
         </div>
       `;
 
+      if (typeof window.hardenVietnameseTextInputs === 'function') {
+        window.hardenVietnameseTextInputs(drawer);
+      }
+
       drawer.querySelector('#btn-close-set-drawer').addEventListener('click', closePomoOverlays);
 
       const updateLen = (field, val) => {
         if (locked) return;
         const clamped = Math.max(1, Math.min(1440, parseInt(val, 10) || 1));
         p.settings[field] = clamped;
-        saveState();
-        if (pomoRuntime.appMode === 'normal') resetPomoToMode(pomoRuntime.mode);
+        safeSaveState();
+        if (pomoRuntime.appMode === 'normal' && pomoRuntime.mode !== 'flow') resetPomoToMode(pomoRuntime.mode);
         renderDrawer();
       };
 
@@ -1892,8 +2747,67 @@
 
       drawer.querySelector('#set-nobreak-cb').addEventListener('change', (e) => {
         p.settings.noBreak = e.target.checked;
-        saveState();
+        safeSaveState();
         renderDrawer();
+      });
+
+      drawer.querySelectorAll('[data-flow-ratio]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const r = Number(btn.dataset.flowRatio);
+          if (![4, 5, 6].includes(r)) return;
+          p.settings.flowBreakRatio = r;
+          safeSaveState();
+          renderDrawer();
+          safeShowToast(`Đã đặt tỉ lệ nghỉ Flowmodoro: 1/${r}`);
+        });
+      });
+
+      drawer.querySelector('#btn-set-reset-presets').addEventListener('click', () => {
+        p.settings.presets = DEFAULT_POMO_PRESETS.map(pr => ({ ...pr }));
+        safeSaveState();
+        lastPresetStripSig = '';
+        renderPresetStrip(pomoRuntime.appMode === 'exam' || hasTimerProgress());
+        renderDrawer();
+        safeShowToast('Đã khôi phục 4 preset mặc định.');
+      });
+
+      drawer.querySelectorAll('[data-del-preset]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const pid = btn.dataset.delPreset;
+          p.settings.presets = (p.settings.presets || []).filter(x => x.id !== pid);
+          safeSaveState();
+          lastPresetStripSig = '';
+          renderPresetStrip(pomoRuntime.appMode === 'exam' || hasTimerProgress());
+          renderDrawer();
+          safeShowToast('Đã xóa preset.');
+        });
+      });
+
+      drawer.querySelector('#form-add-pomo-preset').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const nameInp = drawer.querySelector('#set-preset-name');
+        const focusInp = drawer.querySelector('#set-preset-focus');
+        const breakInp = drawer.querySelector('#set-preset-break');
+        const name = (nameInp?.value || '').trim();
+        if (!name) {
+          safeShowToast('Tên preset không được để trống!');
+          nameInp?.focus();
+          return;
+        }
+        const focusMinutes = Math.max(1, Math.min(1440, parseInt(focusInp?.value, 10) || 25));
+        const breakMinutes = Math.max(1, Math.min(1440, parseInt(breakInp?.value, 10) || 5));
+        if (!Array.isArray(p.settings.presets)) p.settings.presets = [];
+        p.settings.presets.push({
+          id: safeUid('pr'),
+          name: name.slice(0, 40),
+          focusMinutes,
+          breakMinutes
+        });
+        safeSaveState();
+        lastPresetStripSig = '';
+        renderPresetStrip(pomoRuntime.appMode === 'exam' || hasTimerProgress());
+        renderDrawer();
+        safeShowToast(`Đã thêm preset "${name}" (${focusMinutes}/${breakMinutes}p).`);
       });
 
       drawer.querySelector('#btn-set-reset-counters').addEventListener('click', async () => {
@@ -1906,25 +2820,25 @@
         if (!ok) return;
         p.focusCount = 0;
         p.breakCount = 0;
-        saveState();
+        safeSaveState();
         updatePomoTimerUI();
-        showToast('Đã đặt lại bộ đếm phiên.');
+        safeShowToast('Đã đặt lại bộ đếm phiên.');
       });
 
       drawer.querySelector('#set-autostart-cb').addEventListener('change', (e) => {
         p.settings.autoStart = e.target.checked;
-        saveState();
+        safeSaveState();
       });
 
       drawer.querySelector('#set-alarm-cb').addEventListener('change', (e) => {
         p.settings.alarmEnabled = e.target.checked;
-        saveState();
+        safeSaveState();
       });
 
       drawer.querySelector('#set-vol-range').addEventListener('input', (e) => {
         p.settings.alarmVolume = Number(e.target.value);
         drawer.querySelector('#set-vol-label').textContent = `${p.settings.alarmVolume}%`;
-        saveState();
+        safeSaveState();
       });
 
       drawer.querySelector('#btn-test-alarm').addEventListener('click', () => playSoftAlarm());
@@ -1933,19 +2847,19 @@
         if (e.target.checked) {
           if (!('Notification' in window)) {
             e.target.checked = false;
-            return showToast('Trình duyệt không hỗ trợ Desktop Notifications.');
+            return safeShowToast('Trình duyệt không hỗ trợ Desktop Notifications.');
           }
           const perm = await Notification.requestPermission();
           if (perm !== 'granted') {
             e.target.checked = false;
-            return showToast('Bạn cần cấp quyền thông báo trên trình duyệt để bật.');
+            return safeShowToast('Bạn cần cấp quyền thông báo trên trình duyệt để bật.');
           }
           p.settings.desktopNotifications = true;
-          saveState();
-          showToast('Đã bật Desktop Notifications!');
+          safeSaveState();
+          safeShowToast('Đã bật Desktop Notifications!');
         } else {
           p.settings.desktopNotifications = false;
-          saveState();
+          safeSaveState();
         }
       });
     }
@@ -2581,7 +3495,13 @@
                 <span>Break</span>
                 <span class="pomo-mode-count" id="pomo-break-count">0</span>
               </button>
+              <button type="button" class="pomo-mode-btn" data-pomo-mode="flow">
+                <span>Flow ∞</span>
+              </button>
             </div>
+
+            <!-- PRESET STRIP -->
+            <div class="pomo-preset-strip" id="pomo-preset-strip"></div>
 
             <!-- EXAM MODE PRESETS -->
             <div class="pomo-mode-tabs hidden" id="pomo-exam-tabs">
@@ -2634,9 +3554,13 @@
             </div>
 
             <div class="pomo-quick-actions">
+              <button type="button" class="pomo-mini-action hidden" id="btn-pomo-plus5" title="Gia hạn thêm 5 phút">+5p</button>
+              <button type="button" class="pomo-mini-action pomo-distract-btn hidden" id="btn-pomo-distract" title="Ghi nhận 1 lần phân tâm">⚡ Phân tâm (0)</button>
               <button type="button" class="pomo-mini-action hidden" id="btn-pomo-finish-early">✓ Lưu & Xong sớm</button>
               <button type="button" class="pomo-mini-action submit-exam-btn hidden" id="btn-pomo-exam-submit">✓ Nộp bài & Lưu điểm</button>
             </div>
+
+            <div class="pomo-post-session-host hidden" id="pomo-post-session-host"></div>
 
             <p class="pomo-quote" id="pomo-quote-text" title="Nhấn để đổi câu trích dẫn">${POMO_QUOTES[0]}</p>
           </div>
@@ -3361,10 +4285,12 @@
       if (on) updateScale();
       view.classList.toggle('pomo-zen', on);
       if (on) closeAllPopovers();
-      if (on && window.StudyMusic) window.StudyMusic.closePanel();
-      window.dispatchEvent(new CustomEvent('pomo:zen', { detail: { on } }));
+      if (on && root?.StudyMusic) root.StudyMusic.closePanel();
+      emitFocusEvent('pomo:zen', { on });
     };
     const poke = () => { if (!view.classList.contains('pomo-zen')) lastActive = Date.now(); };
+    view.__setZenMode = setZen;
+    view.__pokeZen = poke;
     ['mousemove', 'mousedown', 'keydown', 'touchstart', 'wheel', 'input'].forEach(ev =>
       view.addEventListener(ev, poke, { passive: true }));
     // Popover/panel nhạc nằm ngoài view -> cũng tính là hoạt động
@@ -3420,24 +4346,25 @@
 
     document.getElementById('btn-pomo-music')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (window.StudyMusic) window.StudyMusic.toggle(e.currentTarget);
-      else showToast('Trình phát nhạc chưa sẵn sàng.');
+      if (root?.StudyMusic) root.StudyMusic.toggle(e.currentTarget);
+      else safeShowToast('Trình phát nhạc chưa sẵn sàng.');
     });
 
     document.querySelectorAll('[data-placeholder-btn]').forEach(btn => {
       btn.addEventListener('click', () => {
-        showToast(`Tính năng "${btn.dataset.placeholderBtn}" sẽ được bổ sung ở bước tiếp theo.`);
+        safeShowToast(`Tính năng "${btn.dataset.placeholderBtn}" sẽ được bổ sung ở bước tiếp theo.`);
       });
     });
 
-    // Normal mode Focus / Break tabs
+    // Normal mode Focus / Break / Flow ∞ tabs
     document.querySelectorAll('#pomo-normal-tabs .pomo-mode-btn').forEach(btn => {
       btn.addEventListener('click', async () => {
         const targetMode = btn.dataset.pomoMode;
         if (targetMode === pomoRuntime.mode) return;
+        const modeLabel = targetMode === 'flow' ? 'Flow ∞' : (targetMode === 'focus' ? 'Focus' : 'Break');
         if (hasTimerProgress()) {
           const ok = await askConfirm({
-            title: `Chuyển sang ${targetMode === 'focus' ? 'Focus' : 'Break'}?`,
+            title: `Chuyển sang ${modeLabel}?`,
             message: 'Phiên hiện tại sẽ dừng lại (giờ đã học sẽ được lưu). Tiếp tục?',
             confirmText: 'Chuyển chế độ'
           });
@@ -3509,7 +4436,7 @@
       pomoRuntime.examMasteryRef = null;
       updatePomoTimerUI();
       savePomoSession();
-      showToast('Đã gỡ liên kết bộ đề.');
+      safeShowToast('Đã gỡ liên kết bộ đề.');
     });
 
     // Bottom dock & quick actions
@@ -3517,7 +4444,59 @@
     document.getElementById('btn-pomo-stop').addEventListener('click', stopPomoSession);
     document.getElementById('btn-pomo-exam-submit').addEventListener('click', submitExamAndOpenModal);
 
+    document.getElementById('btn-pomo-plus5')?.addEventListener('click', () => {
+      addFiveMinutes();
+    });
+
+    document.getElementById('btn-pomo-distract')?.addEventListener('click', (e) => {
+      if (pomoRuntime.appMode !== 'normal' || (pomoRuntime.mode !== 'focus' && pomoRuntime.mode !== 'flow') || !hasTimerProgress()) {
+        return;
+      }
+      pomoRuntime.sessionDistractions = (pomoRuntime.sessionDistractions || 0) + 1;
+      const btn = e.currentTarget;
+      btn.classList.remove('is-bumped');
+      void btn.offsetWidth;
+      btn.classList.add('is-bumped');
+      updatePomoTimerUI();
+    });
+
     document.getElementById('btn-pomo-finish-early').addEventListener('click', async () => {
+      const isFlow = pomoRuntime.appMode === 'normal' && pomoRuntime.mode === 'flow';
+      if (isFlow) {
+        const elapsed = Math.floor(liveFlowElapsedSeconds());
+        const ok = await askConfirm({
+          title: 'Kết thúc phiên Flow?',
+          message: elapsed >= 60
+            ? 'Lưu toàn bộ thời gian đã tập trung vào Nhật ký & Chuyên đề, đồng thời gợi ý thời gian nghỉ?'
+            : 'Phiên Flow chưa đủ 1 phút. Dừng phiên và lưu thời gian đã tập trung?',
+          confirmText: 'Kết thúc Flow'
+        });
+        if (!ok) return;
+        stopPomoInterval();
+        if (elapsed >= 60) {
+          const logged = recordStudySessionAndCard('flow', elapsed, { skipPostCard: true });
+          const card = logged ? logged.card : null;
+          recordCompletedFocusSession(true);
+          resetPomoToMode('flow', { keepPostCard: true });
+          pomoRuntime.postSessionCard = card;
+          updatePomoTimerUI();
+          emitFocusEvent('studyos:focus-session-end', {
+            appMode: 'normal',
+            mode: 'flow',
+            durationSec: elapsed,
+            distractions: logged?.log?.distractions || 0,
+            log: logged?.log || null,
+            suggestedBreakMin: logged?.suggestedBreakMin || 0
+          });
+          safeShowToast('Đã hoàn thành phiên Flow!');
+        } else {
+          resetPomoToMode('flow');
+          safeShowToast('Đã lưu thời gian học!');
+        }
+        renderPomoTasksPanel();
+        return;
+      }
+
       const ok = await askConfirm({
         title: 'Hoàn thành phiên sớm?',
         message: 'Lưu toàn bộ thời gian đã học vào Task đang chọn và tính là 1 phiên hoàn thành?',
@@ -3527,15 +4506,30 @@
       const p = ensurePomoState();
       stopPomoInterval();
       if (pomoRuntime.mode === 'focus') {
+        const elapsed = Math.max(0, Math.round((pomoRuntime.totalSeconds || 0) - liveRemainingSeconds()));
+        const logged = elapsed >= 60 ? recordStudySessionAndCard('focus', elapsed, { skipPostCard: true }) : null;
+        const card = logged ? logged.card : null;
         recordCompletedFocusSession(true);
-        resetPomoToMode(p.settings.noBreak ? 'focus' : 'break');
+        resetPomoToMode(p.settings.noBreak ? 'focus' : 'break', { keepPostCard: true });
+        if (card) {
+          pomoRuntime.postSessionCard = card;
+          updatePomoTimerUI();
+        }
+        emitFocusEvent('studyos:focus-session-end', {
+          appMode: 'normal',
+          mode: 'focus',
+          durationSec: elapsed,
+          distractions: logged?.log?.distractions || 0,
+          log: logged?.log || null,
+          suggestedBreakMin: 0
+        });
       } else {
         p.breakCount += 1;
-        saveState();
+        safeSaveState();
         resetPomoToMode('focus');
       }
       renderPomoTasksPanel();
-      showToast('Đã lưu thời gian học!');
+      safeShowToast('Đã lưu thời gian học!');
     });
 
     document.getElementById('btn-pomo-clear-focus').addEventListener('click', () => {
@@ -4223,114 +5217,196 @@
     }
   }
 
-  document.addEventListener('click', () => {
-    closeAllPopovers();
-    const chPop = document.querySelector('.pomo-challenge-pop');
-    if (chPop) chPop.remove();
-  });
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('click', () => {
+      closeAllPopovers();
+      const chPop = document.querySelector('.pomo-challenge-pop');
+      if (chPop) chPop.remove();
+    });
+  }
 
-  // Focus từ việc trên Lịch tuần
-  window.startFocusForCalendarTask = function (calTaskId) {
-    const p = ensurePomoState();
-    const calT = (state.tasks || []).find(x => x.id === calTaskId);
-    if (!calT) return;
-    if (pomoRuntime.appMode === 'exam') {
-      showToast('Đang ở chế độ Thi thật — hãy chuyển về Học bình thường trước.');
-      return;
+  const focusBridge = {
+    getSnapshot: getFocusBridgeSnapshot,
+    toggleTimer: () => togglePomoTimer(),
+    resetTimer: () => {
+      if (hasTimerProgress()) return stopPomoSession();
+      if (pomoRuntime.appMode === 'exam') resetExamTimer();
+      else resetPomoToMode(pomoRuntime.mode);
+      return Promise.resolve();
+    },
+    addFiveMinutes: () => addFiveMinutes(),
+    toggleZen: () => {
+      const view = typeof document !== 'undefined' ? document.getElementById('view-pomodoro') : null;
+      if (!view) return false;
+      const next = !view.classList.contains('pomo-zen');
+      if (typeof view.__setZenMode === 'function') {
+        if (!next && typeof view.__pokeZen === 'function') view.__pokeZen();
+        view.__setZenMode(next);
+      } else {
+        view.classList.toggle('pomo-zen', next);
+        if (next) {
+          closeAllPopovers();
+          if (root?.StudyMusic) root.StudyMusic.closePanel();
+        }
+        emitFocusEvent('pomo:zen', { on: next });
+      }
+      return next;
+    },
+    subscribe: (listener) => {
+      if (typeof listener !== 'function' || !root || typeof root.addEventListener !== 'function') return () => {};
+      const handler = (e) => listener(e.detail || getFocusBridgeSnapshot(), e);
+      root.addEventListener('studyos:focus-tick', handler);
+      return () => root.removeEventListener('studyos:focus-tick', handler);
     }
-    let pt = p.tasks.find(x => x.calTaskId === calTaskId);
-    if (!pt) {
-      pt = { id: 'pt_cal_' + calTaskId, calTaskId, title: calT.title, status: 'todo', priority: 'none', dueDate: calT.date || '', labels: [], notes: '', directSeconds: 0, subtasks: [] };
-      p.tasks.unshift(pt);
-    }
-    flushUnsavedSeconds();
-    p.activeFocus = { source: 'quick', taskId: pt.id, subtaskId: null };
-    pomoRuntime.activeSource = 'quick';
-    pomoRuntime.selectedTaskId = null;
-    pomoRuntime.selectedSubtaskId = null;
-    saveState();
-    if (typeof switchTab === 'function') switchTab('pomodoro');
-    if (!pomoRuntime.running) {
-      if (pomoRuntime.mode !== 'focus') resetPomoToMode('focus');
-      togglePomoTimer();
-    }
-    updatePomoTimerUI();
-    renderPomoTasksPanel();
-    showToast(`Đang Focus: ${calT.title}`);
   };
 
-  // Focus 1 chạm từ Tab Chuyên đề (cây 4 tầng)
-  window.startFocusForMasteryNode = async function (subjectId, nodeId) {
-    const M = window.StudyOSMastery;
-    const found = M ? M.findNode(nodeId, subjectId) : null;
-    if (!found) return;
-    if (pomoRuntime.appMode === 'exam' && hasTimerProgress()) {
-      showToast('Đang có phiên Thi thật chạy dở — hãy hoàn thành hoặc dừng phiên thi trước.');
-      return;
-    }
+  if (root) {
+    root.StudyOSFocusBridge = focusBridge;
 
-    pomoRuntime.panelOpen = true;
-    document.getElementById('btn-pomo-toggle-tasks')?.classList.add('active');
-    pomoRuntime.activeSource = found.subject.id;
-    found.path.slice(0, -1).forEach(anc => pomoRuntime.expandedMasteryIds.add(anc.id));
-    pomoRuntime.selectedMasteryNodeId = null;
-    pomoRuntime.inlineAddParentId = null;
-
-    const ok = await selectMasteryFocus(found.subject.id, found.node.id, { silentToast: true });
-    if (!ok) return;
-
-    if (typeof switchTab === 'function') switchTab('pomodoro');
-    if (!pomoRuntime.running) {
-      if (pomoRuntime.mode !== 'focus') resetPomoToMode('focus');
-      togglePomoTimer();
-    }
-    updatePomoTimerUI();
-    renderPomoTasksPanel();
-    showToast(`Đang Focus: ${getActiveFocusLabel()}`);
-  };
-
-  document.addEventListener('DOMContentLoaded', () => {
-    cleanupLegacyExamTimerTab();
-    renderPomoShell();
-  });
-
-  window.addEventListener('studyos:mastery-changed', (e) => {
-    const src = e.detail?.source;
-    if (src === 'pomo-title-input' || src === 'pomo-note-input' || src === 'pomo-link-input') {
+    // Focus từ việc trên Lịch tuần
+    root.startFocusForCalendarTask = function (calTaskId) {
+      const p = ensurePomoState();
+      const calT = (state.tasks || []).find(x => x.id === calTaskId);
+      if (!calT) return;
+      if (pomoRuntime.appMode === 'exam') {
+        safeShowToast('Đang ở chế độ Thi thật — hãy chuyển về Học bình thường trước.');
+        return;
+      }
+      let pt = p.tasks.find(x => x.calTaskId === calTaskId);
+      if (!pt) {
+        pt = { id: 'pt_cal_' + calTaskId, calTaskId, title: calT.title, status: 'todo', priority: 'none', dueDate: calT.date || '', labels: [], notes: '', directSeconds: 0, subtasks: [] };
+        p.tasks.unshift(pt);
+      }
+      flushUnsavedSeconds();
+      p.activeFocus = { source: 'quick', taskId: pt.id, subtaskId: null };
+      pomoRuntime.activeSource = 'quick';
+      pomoRuntime.selectedTaskId = null;
+      pomoRuntime.selectedSubtaskId = null;
+      safeSaveState();
+      if (typeof switchTab === 'function') switchTab('pomodoro');
+      if (!pomoRuntime.running) {
+        if (pomoRuntime.mode !== 'focus' && pomoRuntime.mode !== 'flow') resetPomoToMode('focus');
+        togglePomoTimer();
+      }
       updatePomoTimerUI();
-      return;
-    }
-    if (src === 'timer') {
+      renderPomoTasksPanel();
+      safeShowToast(`Đang Focus: ${calT.title}`);
+    };
+
+    // Focus 1 chạm từ Tab Chuyên đề (cây 4 tầng)
+    root.startFocusForMasteryNode = async function (subjectId, nodeId) {
+      const M = root.StudyOSMastery;
+      const found = M ? M.findNode(nodeId, subjectId) : null;
+      if (!found) return;
+      if (pomoRuntime.appMode === 'exam' && hasTimerProgress()) {
+        safeShowToast('Đang có phiên Thi thật chạy dở — hãy hoàn thành hoặc dừng phiên thi trước.');
+        return;
+      }
+
+      pomoRuntime.panelOpen = true;
+      document.getElementById('btn-pomo-toggle-tasks')?.classList.add('active');
+      pomoRuntime.activeSource = found.subject.id;
+      found.path.slice(0, -1).forEach(anc => pomoRuntime.expandedMasteryIds.add(anc.id));
+      pomoRuntime.selectedMasteryNodeId = null;
+      pomoRuntime.inlineAddParentId = null;
+
+      const ok = await selectMasteryFocus(found.subject.id, found.node.id, { silentToast: true });
+      if (!ok) return;
+
+      if (typeof switchTab === 'function') switchTab('pomodoro');
+      if (!pomoRuntime.running) {
+        if (pomoRuntime.mode !== 'focus' && pomoRuntime.mode !== 'flow') resetPomoToMode('focus');
+        togglePomoTimer();
+      }
+      updatePomoTimerUI();
+      renderPomoTasksPanel();
+      safeShowToast(`Đang Focus: ${getActiveFocusLabel()}`);
+    };
+  }
+
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('DOMContentLoaded', () => {
+      cleanupLegacyExamTimerTab();
+      renderPomoShell();
+    });
+  }
+
+  if (root && typeof root.addEventListener === 'function') {
+    root.addEventListener('studyos:mastery-changed', (e) => {
+      const src = e.detail?.source;
+      if (src === 'pomo-title-input' || src === 'pomo-note-input' || src === 'pomo-link-input' || src === 'pomo-post-note') {
+        updatePomoTimerUI();
+        return;
+      }
+      if (src === 'timer') {
+        updatePomoTimerUI();
+        if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
+        return;
+      }
+      if (src === 'pomo-ui' || src === 'pomo-migrate') return;
       updatePomoTimerUI();
       if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
-      return;
-    }
-    if (src === 'pomo-ui' || src === 'pomo-migrate') return;
-    updatePomoTimerUI();
-    if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
-  });
+    });
 
-  window.addEventListener('studyos:exam-saved', (e) => {
-    const savedExam = e.detail?.exam;
-    const ref = pomoRuntime.examMasteryRef;
-    if (ref && savedExam) {
-      const sameNode = savedExam.masteryRef?.nodeId && savedExam.masteryRef.nodeId === ref.nodeId;
-      const nodeLinked = !sameNode && window.StudyOSMastery?.findNode?.(ref.nodeId, ref.subjectId)?.node?.examId === savedExam.id;
-      if (sameNode || nodeLinked) {
-        pomoRuntime.examMasteryRef = null;
-        updatePomoTimerUI();
-        savePomoSession();
+    root.addEventListener('studyos:exam-saved', (e) => {
+      const savedExam = e.detail?.exam;
+      const ref = pomoRuntime.examMasteryRef;
+      if (ref && savedExam) {
+        const sameNode = savedExam.masteryRef?.nodeId && savedExam.masteryRef.nodeId === ref.nodeId;
+        const nodeLinked = !sameNode && root?.StudyOSMastery?.findNode?.(ref.nodeId, ref.subjectId)?.node?.examId === savedExam.id;
+        if (sameNode || nodeLinked) {
+          pomoRuntime.examMasteryRef = null;
+          updatePomoTimerUI();
+          savePomoSession();
+        }
       }
-    }
-    if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
-  });
+      if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
+    });
 
-  window.addEventListener('studyos:exam-deleted', () => {
-    if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
-  });
+    root.addEventListener('studyos:exam-deleted', () => {
+      if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
+    });
 
-  window.addEventListener('studyos:synced', () => {
-    updatePomoTimerUI();
-    if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
-  });
-})();
+    root.addEventListener('studyos:synced', () => {
+      ensurePomoState();
+      lastPresetStripSig = '';
+      if (!hasTimerProgress() && pomoRuntime.appMode === 'normal') {
+        resetPomoToMode(pomoRuntime.mode);
+      } else {
+        updatePomoTimerUI();
+      }
+      if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
+    });
+  }
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      MAX_SESSION_LOGS,
+      DEFAULT_POMO_PRESETS,
+      ensurePomoState,
+      normalizePomoPresets,
+      normalizeSessionLogs,
+      computeSuggestedBreakMinutes,
+      appendSessionLog,
+      updateSessionLogNote,
+      addFiveMinutes,
+      formatPomoClock,
+      getFocusBridgeSnapshot,
+      getRuntimeState: () => pomoRuntime,
+      resetRuntimeForTest: () => {
+        stopPomoInterval();
+        pomoRuntime.appMode = 'normal';
+        pomoRuntime.mode = 'focus';
+        pomoRuntime.totalSeconds = 3600;
+        pomoRuntime.remainingSeconds = 3600;
+        pomoRuntime.flowElapsedSec = 0;
+        pomoRuntime.flowStartBaseMs = 0;
+        pomoRuntime.sessionStartedAt = 0;
+        pomoRuntime.sessionDistractions = 0;
+        pomoRuntime.postSessionCard = null;
+        pomoRuntime.examMasteryRef = null;
+      },
+      StudyOSFocusBridge: focusBridge
+    };
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
