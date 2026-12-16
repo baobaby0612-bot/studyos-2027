@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/goal_row_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/widget_item_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="8dp"
+    android:paddingTop="7dp"
+    android:paddingEnd="8dp"
+    android:paddingBottom="7dp">
+
+    <FrameLayout
+        android:id="@+id/goal_check_hit"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
+        android:padding="4dp">
+
+        <TextView
+            android:id="@+id/tv_goal_check"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:background="@drawable/widget_check_unchecked"
+            android:gravity="center"
+            android:text=""
+            android:textColor="#111216"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:id="@+id/goal_text_hit"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/tv_goal_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:text="Mục tiêu"
+            android:textColor="@color/studyos_text_primary"
+            android:textSize="12.5sp" />
+
+        <TextView
+            android:id="@+id/tv_goal_link"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/studyos_accent"
+            android:textSize="10.5sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <ImageView
+        android:id="@+id/iv_goal_dot"
+        android:layout_width="8dp"
+        android:layout_height="8dp"
+        android:layout_marginStart="6dp"
+        android:contentDescription="@null"
+        android:src="@drawable/widget_dot_circle"
+        android:visibility="gone" />
+</LinearLayout>

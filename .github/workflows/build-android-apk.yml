@@ -1,0 +1,93 @@
+name: Build Android Companion APK
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "android-app/**"
+      - ".github/workflows/build-android-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Test & Build StudyOS-2027.apk
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-root-directory: android-app
+
+      - name: Run Kotlin unit tests
+        working-directory: android-app
+        run: ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Prepare signing keystore
+        working-directory: android-app
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > app/ci-release.jks
+            echo "ANDROID_KEYSTORE_PATH=$(pwd)/app/ci-release.jks" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASS=${ANDROID_KEYSTORE_PASS:-studyos2027}" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=${ANDROID_KEY_ALIAS:-studyos2027}" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASS=${ANDROID_KEY_PASS:-studyos2027}" >> "$GITHUB_ENV"
+          else
+            keytool -genkeypair -v \
+              -keystore app/ci-release.jks \
+              -alias studyos2027 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass studyos2027 \
+              -keypass studyos2027 \
+              -dname "CN=StudyOS 2027, OU=Mobile, O=StudyOS, L=HCMC, C=VN"
+            echo "ANDROID_KEYSTORE_PATH=$(pwd)/app/ci-release.jks" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASS=studyos2027" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=studyos2027" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASS=studyos2027" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build Release APK
+        working-directory: android-app
+        run: |
+          ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk StudyOS-2027.apk
+          ls -lh StudyOS-2027.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: StudyOS-2027-APK
+          path: android-app/StudyOS-2027.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release android-latest
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          name: StudyOS 2027 Android Companion (Latest)
+          body: |
+            Bản dựng tự động từ commit `${{ github.sha }}`.
+            - Tải `StudyOS-2027.apk` để cài đặt trên Android 8.0+ (hỗ trợ 4 Home Screen Widgets + Nhắc Nhật ký 22:00 Native).
+          files: android-app/StudyOS-2027.apk
+          prerelease: false
+          make_latest: true

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="studyos_bg_root">#111216</color>
+    <color name="studyos_bg_surface">#16171D</color>
+    <color name="studyos_bg_card">#1C1D24</color>
+    <color name="studyos_bg_card_elevated">#242632</color>
+    <color name="studyos_border">#2E303D</color>
+    <color name="studyos_text_primary">#F3F4F8</color>
+    <color name="studyos_text_muted">#9CA3B4</color>
+    <color name="studyos_accent">#9F85F7</color>
+    <color name="studyos_accent_soft">#2B2446</color>
+    <color name="studyos_green">#6EE7B7</color>
+    <color name="studyos_green_soft">#18362B</color>
+    <color name="studyos_red">#F28B82</color>
+    <color name="studyos_blue">#8AB4F8</color>
+    <color name="studyos_yellow">#FDD663</color>
+    <color name="studyos_amber_soft">#332A16</color>
+</resources>

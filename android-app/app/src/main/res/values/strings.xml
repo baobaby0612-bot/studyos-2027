@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">StudyOS 2027</string>
+    <string name="widget_goals_name">StudyOS · Mục tiêu ngày</string>
+    <string name="widget_goals_desc">Xem và tích ✓ hoàn thành mục tiêu hôm nay trực tiếp trên màn hình chính.</string>
+    <string name="widget_schedule_name">StudyOS · Lịch hôm nay</string>
+    <string name="widget_schedule_desc">Theo dõi Tiết trường 12A2, TKB cố định và Việc hôm nay.</string>
+    <string name="widget_week_name">StudyOS · TKB Tuần</string>
+    <string name="widget_week_desc">Thời khóa biểu cả tuần Thứ 2 – Chủ nhật.</string>
+    <string name="widget_dashboard_name">StudyOS · Tổng hợp</string>
+    <string name="widget_dashboard_desc">Widget tổng hợp tùy biến: Đếm ngược, Mục tiêu, Lịch &amp; Nhật ký.</string>
+</resources>
