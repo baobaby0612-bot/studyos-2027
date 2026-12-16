@@ -1862,6 +1862,7 @@ function switchTab(tabName) {
   });
   if (tabName === 'calendar') renderCalendar();
   if (tabName === 'analytics') renderAnalytics();
+  if (tabName === 'journal' && window.StudyOSJournalUI) window.StudyOSJournalUI.render();
   if (tabName === 'finance' && window.StudyOSFinanceUI) window.StudyOSFinanceUI.render();
   if (window.StudyOSMotion && typeof window.StudyOSMotion.refreshAllSlidingPills === 'function') {
     requestAnimationFrame(() => window.StudyOSMotion.refreshAllSlidingPills(true));

@@ -1332,6 +1332,22 @@
       return;
     }
 
+    const urlTab = (params.get('tab') || '').trim().toLowerCase();
+    const urlDate = (params.get('date') || '').trim();
+    if (urlTab === 'journal') {
+      try {
+        window.history.replaceState({}, '', window.location.pathname + (window.location.hash || ''));
+      } catch {}
+      setTimeout(() => {
+        if (typeof window.openJournalForDate === 'function') {
+          window.openJournalForDate(urlDate || undefined);
+        } else if (typeof window.switchTab === 'function') {
+          window.switchTab('journal');
+        }
+      }, 80);
+      return;
+    }
+
     const mode = params.get('quickAdd');
     if (mode !== 'clip' && mode !== 'exam') return;
 

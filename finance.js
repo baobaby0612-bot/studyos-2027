@@ -39,7 +39,7 @@
       btn.className = 'nav-item';
       btn.dataset.tab = 'finance';
       btn.innerHTML = '<span class="nav-icon">💰</span><span>Chi tiêu</span>';
-      const anchor = nav.querySelector('[data-tab="analytics"]');
+      const anchor = nav.querySelector('[data-tab="journal"]') || nav.querySelector('[data-tab="analytics"]');
       if (anchor && anchor.parentNode === nav) anchor.insertAdjacentElement('afterend', btn);
       else nav.appendChild(btn);
       btn.addEventListener('click', () => { if (typeof switchTab === 'function') switchTab('finance'); });

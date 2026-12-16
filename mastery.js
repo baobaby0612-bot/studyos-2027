@@ -1909,6 +1909,8 @@
         <div class="today-tl-list">${timelineHtml}</div>
       </div>
 
+      ${window.StudyOSJournalUI?.renderTodayJournalCard?.(todayISO) || ''}
+
       ${renderTodayHsgCard()}
     `;
     if (typeof window.hardenVietnameseTextInputs === 'function') {
