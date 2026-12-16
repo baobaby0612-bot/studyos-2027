@@ -48,6 +48,15 @@
             android:theme="@style/Theme.StudyOS.Translucent" />
 
         <activity
+            android:name=".ui.WidgetQuickActionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Theme.StudyOS.TranslucentDialog"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".ui.WidgetConfigActivity"
             android:exported="true">
             <intent-filter>

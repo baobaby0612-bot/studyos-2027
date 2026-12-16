@@ -62,6 +62,18 @@
                 android:textColor="@color/studyos_accent"
                 android:textSize="14sp"
                 android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btn_add_schedule"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/widget_pill_accent"
+                android:gravity="center"
+                android:text="+"
+                android:textColor="@color/studyos_green"
+                android:textSize="15sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <ListView

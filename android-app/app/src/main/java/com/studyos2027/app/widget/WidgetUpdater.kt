@@ -8,8 +8,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
-import com.studyos2027.app.ui.DeepLinkHelper
-import com.studyos2027.app.ui.WebLauncherActivity
+import com.studyos2027.app.data.ScheduleTimelineItem
+import com.studyos2027.app.ui.WidgetQuickActionActivity
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
@@ -103,22 +103,21 @@ object WidgetUpdater {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
     }
 
-    fun createWebTemplatePendingIntent(context: Context, requestCode: Int): PendingIntent {
-        val intent = Intent(context, WebLauncherActivity::class.java).apply {
+    fun createQuickActionTemplatePendingIntent(context: Context, requestCode: Int): PendingIntent {
+        val intent = Intent(context, WidgetQuickActionActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         return PendingIntent.getActivity(context, requestCode, intent, mutableActivityFlags())
     }
 
-    fun createWeekQuickAddPendingIntent(
+    fun createQuickAddPendingIntent(
         context: Context,
         requestCode: Int,
         appWidgetId: Int,
         isoDate: String
     ): PendingIntent {
-        val intent = Intent(context, WebLauncherActivity::class.java).apply {
+        val intent = Intent(context, WidgetQuickActionActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(DeepLinkHelper.EXTRA_WEB_PATH, "?tab=calendar&view=week&date=$isoDate")
             putExtra(EXTRA_QUICK_MODE, MODE_QUICK_ADD)
             putExtra(EXTRA_WIDGET_ID, appWidgetId)
             putExtra(EXTRA_ISO_DATE, isoDate)
@@ -131,13 +130,13 @@ object WidgetUpdater {
         )
     }
 
-    fun createWeekDayOverviewPendingIntent(
+    fun createDayOverviewPendingIntent(
         context: Context,
         requestCode: Int,
         appWidgetId: Int,
         isoDate: String
     ): PendingIntent {
-        val intent = Intent(context, WebLauncherActivity::class.java).apply {
+        val intent = Intent(context, WidgetQuickActionActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtras(createWeekDayOverviewFillInIntent(appWidgetId, isoDate))
         }
@@ -149,13 +148,45 @@ object WidgetUpdater {
         )
     }
 
+    fun createScheduleItemPendingIntent(
+        context: Context,
+        requestCode: Int,
+        appWidgetId: Int,
+        item: ScheduleTimelineItem
+    ): PendingIntent {
+        val intent = Intent(context, WidgetQuickActionActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtras(createScheduleItemFillInIntent(appWidgetId, item))
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    fun createWeekQuickAddPendingIntent(
+        context: Context,
+        requestCode: Int,
+        appWidgetId: Int,
+        isoDate: String
+    ): PendingIntent = createQuickAddPendingIntent(context, requestCode, appWidgetId, isoDate)
+
+    fun createWeekDayOverviewPendingIntent(
+        context: Context,
+        requestCode: Int,
+        appWidgetId: Int,
+        isoDate: String
+    ): PendingIntent = createDayOverviewPendingIntent(context, requestCode, appWidgetId, isoDate)
+
     fun createWeekItemPendingIntent(
         context: Context,
         requestCode: Int,
         appWidgetId: Int,
         pill: WeekPillCell
     ): PendingIntent {
-        val intent = Intent(context, WebLauncherActivity::class.java).apply {
+        val intent = Intent(context, WidgetQuickActionActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtras(createWeekItemFillInIntent(appWidgetId, pill))
         }
@@ -169,7 +200,6 @@ object WidgetUpdater {
 
     fun createWeekDayOverviewFillInIntent(appWidgetId: Int, isoDate: String): Intent {
         return Intent().apply {
-            putExtra(DeepLinkHelper.EXTRA_WEB_PATH, "?tab=calendar&view=day&date=$isoDate")
             putExtra(EXTRA_QUICK_MODE, MODE_DAY_OVERVIEW)
             putExtra(EXTRA_WIDGET_ID, appWidgetId)
             putExtra(EXTRA_ISO_DATE, isoDate)
@@ -178,7 +208,6 @@ object WidgetUpdater {
 
     fun createWeekItemFillInIntent(appWidgetId: Int, pill: WeekPillCell): Intent {
         return Intent().apply {
-            putExtra(DeepLinkHelper.EXTRA_WEB_PATH, "?tab=calendar&view=day&date=${pill.isoDate}")
             putExtra(EXTRA_QUICK_MODE, MODE_ITEM_DETAIL)
             putExtra(EXTRA_WIDGET_ID, appWidgetId)
             putExtra(EXTRA_ISO_DATE, pill.isoDate)
@@ -186,6 +215,18 @@ object WidgetUpdater {
             putExtra(EXTRA_SOURCE, pill.source.name)
             putStringArrayListExtra(EXTRA_PERIOD_IDS, ArrayList(pill.groupedPeriodIds))
             putExtra(EXTRA_TARGET_ID, pill.rawId)
+        }
+    }
+
+    fun createScheduleItemFillInIntent(appWidgetId: Int, item: ScheduleTimelineItem): Intent {
+        return Intent().apply {
+            putExtra(EXTRA_QUICK_MODE, MODE_ITEM_DETAIL)
+            putExtra(EXTRA_WIDGET_ID, appWidgetId)
+            putExtra(EXTRA_ISO_DATE, item.isoDate)
+            putExtra(EXTRA_ITEM_UID, item.uid)
+            putExtra(EXTRA_SOURCE, item.source.name)
+            putStringArrayListExtra(EXTRA_PERIOD_IDS, ArrayList(item.groupedPeriodIds))
+            putExtra(EXTRA_TARGET_ID, item.rawId)
         }
     }
 }

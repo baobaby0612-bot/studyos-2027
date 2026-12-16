@@ -19,4 +19,22 @@
         <item name="android:windowNoTitle">true</item>
         <item name="android:backgroundDimEnabled">false</item>
     </style>
+
+    <style name="Theme.StudyOS.TranslucentDialog" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.45</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Dialog</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="colorPrimary">@color/studyos_accent</item>
+        <item name="colorOnPrimary">#111216</item>
+        <item name="colorSurface">@color/studyos_bg_card</item>
+        <item name="colorOnSurface">@color/studyos_text_primary</item>
+        <item name="colorSurfaceVariant">@color/studyos_bg_card_elevated</item>
+        <item name="colorOutline">@color/studyos_border</item>
+    </style>
 </resources>

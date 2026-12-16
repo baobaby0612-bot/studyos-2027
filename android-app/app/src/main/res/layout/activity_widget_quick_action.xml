@@ -1,0 +1,882 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/popup_backdrop"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/transparent"
+    android:clickable="true"
+    android:focusable="true"
+    android:padding="14dp">
+
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/popup_card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:clickable="true"
+        android:focusable="true"
+        app:cardBackgroundColor="@color/studyos_bg_card"
+        app:cardCornerRadius="22dp"
+        app:cardElevation="12dp"
+        app:strokeColor="@color/studyos_border"
+        app:strokeWidth="1dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <!-- Header Bar -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingTop="12dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="10dp">
+
+                <TextView
+                    android:id="@+id/tv_popup_back"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/popup_pill_outline"
+                    android:gravity="center"
+                    android:text="←"
+                    android:textColor="@color/studyos_text_primary"
+                    android:textSize="15sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
+                <ImageView
+                    android:id="@+id/iv_popup_dot"
+                    android:layout_width="11dp"
+                    android:layout_height="11dp"
+                    android:layout_marginEnd="10dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/widget_dot_circle" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tv_popup_badge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="VIỆC RIÊNG"
+                        android:textColor="@color/studyos_accent"
+                        android:textSize="10.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tv_popup_title"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="2"
+                        android:text="Chi tiết lịch"
+                        android:textColor="@color/studyos_text_primary"
+                        android:textSize="15.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tv_popup_close"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/popup_pill_outline"
+                    android:gravity="center"
+                    android:text="✕"
+                    android:textColor="@color/studyos_text_muted"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="@color/studyos_border" />
+
+            <!-- Scrollable Body -->
+            <androidx.core.widget.NestedScrollView
+                android:id="@+id/popup_scroll_body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:overScrollMode="ifContentScrolls">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="15dp">
+
+                    <!-- PANEL 1: ITEM_DETAIL -->
+                    <LinearLayout
+                        android:id="@+id/panel_item_detail"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/popup_card_elevated_bg"
+                            android:orientation="vertical"
+                            android:padding="12dp">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/tv_detail_title"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:text="Tên lịch"
+                                    android:textColor="@color/studyos_text_primary"
+                                    android:textSize="16sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tv_detail_status_pill"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="8dp"
+                                    android:background="@drawable/popup_pill_outline"
+                                    android:paddingStart="8dp"
+                                    android:paddingTop="3dp"
+                                    android:paddingEnd="8dp"
+                                    android:paddingBottom="3dp"
+                                    android:text="Chưa xong"
+                                    android:textColor="@color/studyos_accent"
+                                    android:textSize="10.5sp"
+                                    android:textStyle="bold"
+                                    android:visibility="gone" />
+                            </LinearLayout>
+
+                            <TextView
+                                android:id="@+id/tv_detail_time_line"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:text="🕒 19:00 – 20:30 · Thứ 4, 16/12/2026"
+                                android:textColor="@color/studyos_text_primary"
+                                android:textSize="13sp" />
+
+                            <TextView
+                                android:id="@+id/tv_detail_reminder"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:text="🔔 Nhắc trước 15 phút"
+                                android:textColor="@color/studyos_text_muted"
+                                android:textSize="12sp" />
+
+                            <TextView
+                                android:id="@+id/tv_detail_notes"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:background="@drawable/popup_input_bg"
+                                android:padding="9dp"
+                                android:textColor="@color/studyos_text_primary"
+                                android:textSize="12.5sp"
+                                android:visibility="gone" />
+                        </LinearLayout>
+
+                        <!-- TASK Buttons -->
+                        <LinearLayout
+                            android:id="@+id/group_task_actions"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="vertical"
+                            android:visibility="gone">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btn_task_toggle_done"
+                                style="@style/Widget.Material3.Button"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="✓ Đánh dấu hoàn thành"
+                                app:backgroundTint="@color/studyos_green"
+                                app:cornerRadius="12dp" />
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:orientation="horizontal">
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btn_task_edit"
+                                    style="@style/Widget.Material3.Button.TonalButton"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="6dp"
+                                    android:layout_weight="1"
+                                    android:text="✏️ Sửa nhanh"
+                                    app:cornerRadius="12dp" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btn_task_delete"
+                                    style="@style/Widget.Material3.Button.OutlinedButton"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="6dp"
+                                    android:layout_weight="0.85"
+                                    android:text="🗑️ Xóa"
+                                    android:textColor="@color/studyos_red"
+                                    app:cornerRadius="12dp"
+                                    app:strokeColor="@color/studyos_red" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <!-- FIXED Buttons -->
+                        <LinearLayout
+                            android:id="@+id/group_fixed_actions"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="vertical"
+                            android:visibility="gone">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btn_fixed_add_task_day"
+                                style="@style/Widget.Material3.Button"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="+ Thêm việc vào ngày này"
+                                app:backgroundTint="@color/studyos_accent"
+                                app:cornerRadius="12dp" />
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:orientation="horizontal">
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btn_fixed_edit"
+                                    style="@style/Widget.Material3.Button.TonalButton"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="6dp"
+                                    android:layout_weight="1"
+                                    android:text="✏️ Sửa nhanh TKB"
+                                    app:cornerRadius="12dp" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btn_fixed_delete"
+                                    style="@style/Widget.Material3.Button.OutlinedButton"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="6dp"
+                                    android:layout_weight="0.8"
+                                    android:text="🗑️ Xóa"
+                                    android:textColor="@color/studyos_red"
+                                    app:cornerRadius="12dp"
+                                    app:strokeColor="@color/studyos_red" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <!-- SCHOOL Section (periods + BTVN list + quick add BTVN) -->
+                        <LinearLayout
+                            android:id="@+id/group_school_section"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="vertical"
+                            android:visibility="gone">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Chi tiết tiết học"
+                                android:textColor="@color/studyos_text_muted"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+
+                            <LinearLayout
+                                android:id="@+id/ll_school_periods"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:orientation="vertical" />
+
+                            <TextView
+                                android:id="@+id/tv_school_btvn_header"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:text="BTVN / Kiểm tra"
+                                android:textColor="@color/studyos_text_primary"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+
+                            <LinearLayout
+                                android:id="@+id/ll_school_day_tasks"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:orientation="vertical" />
+
+                            <TextView
+                                android:id="@+id/tv_school_btvn_empty"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:layout_marginBottom="8dp"
+                                android:text="Chưa có BTVN / dặn dò cho tiết này."
+                                android:textColor="@color/studyos_text_muted"
+                                android:textSize="12sp"
+                                android:visibility="gone" />
+
+                            <!-- Quick Add BTVN Form -->
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:background="@drawable/popup_card_elevated_bg"
+                                android:orientation="vertical"
+                                android:padding="10dp">
+
+                                <TextView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="Ghi nhanh BTVN / dặn dò mới"
+                                    android:textColor="@color/studyos_text_muted"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <!-- Period picker when compacted -->
+                                <LinearLayout
+                                    android:id="@+id/group_school_period_picker"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="6dp"
+                                    android:orientation="vertical"
+                                    android:visibility="gone">
+
+                                    <HorizontalScrollView
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:scrollbars="none">
+
+                                        <LinearLayout
+                                            android:id="@+id/ll_school_period_chips"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:orientation="horizontal" />
+                                    </HorizontalScrollView>
+                                </LinearLayout>
+
+                                <!-- Tag chips -->
+                                <HorizontalScrollView
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="6dp"
+                                    android:scrollbars="none">
+
+                                    <LinearLayout
+                                        android:id="@+id/ll_school_tag_chips"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:orientation="horizontal">
+
+                                        <TextView
+                                            android:id="@+id/chip_tag_btvn"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:layout_marginEnd="6dp"
+                                            android:background="@drawable/popup_pill_selected"
+                                            android:paddingStart="10dp"
+                                            android:paddingTop="5dp"
+                                            android:paddingEnd="10dp"
+                                            android:paddingBottom="5dp"
+                                            android:text="BTVN"
+                                            android:textColor="@color/studyos_text_primary"
+                                            android:textSize="11.5sp"
+                                            android:textStyle="bold" />
+
+                                        <TextView
+                                            android:id="@+id/chip_tag_test"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:layout_marginEnd="6dp"
+                                            android:background="@drawable/popup_pill_outline"
+                                            android:paddingStart="10dp"
+                                            android:paddingTop="5dp"
+                                            android:paddingEnd="10dp"
+                                            android:paddingBottom="5dp"
+                                            android:text="Kiểm tra"
+                                            android:textColor="@color/studyos_text_muted"
+                                            android:textSize="11.5sp"
+                                            android:textStyle="bold" />
+
+                                        <TextView
+                                            android:id="@+id/chip_tag_bring"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:background="@drawable/popup_pill_outline"
+                                            android:paddingStart="10dp"
+                                            android:paddingTop="5dp"
+                                            android:paddingEnd="10dp"
+                                            android:paddingBottom="5dp"
+                                            android:text="Mang đồ"
+                                            android:textColor="@color/studyos_text_muted"
+                                            android:textSize="11.5sp"
+                                            android:textStyle="bold" />
+                                    </LinearLayout>
+                                </HorizontalScrollView>
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="8dp"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal">
+
+                                    <EditText
+                                        android:id="@+id/et_school_btvn_input"
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginEnd="8dp"
+                                        android:layout_weight="1"
+                                        android:background="@drawable/popup_input_bg"
+                                        android:hint="VD: Làm đề 04 câu 1-5..."
+                                        android:imeOptions="actionDone"
+                                        android:inputType="textCapSentences"
+                                        android:maxLines="2"
+                                        android:padding="10dp"
+                                        android:textColor="@color/studyos_text_primary"
+                                        android:textColorHint="@color/studyos_text_muted"
+                                        android:textSize="13sp" />
+
+                                    <com.google.android.material.button.MaterialButton
+                                        android:id="@+id/btn_school_btvn_add"
+                                        style="@style/Widget.Material3.Button"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:minWidth="0dp"
+                                        android:paddingStart="14dp"
+                                        android:paddingEnd="14dp"
+                                        android:text="Thêm"
+                                        app:backgroundTint="@color/studyos_accent"
+                                        app:cornerRadius="12dp" />
+                                </LinearLayout>
+                            </LinearLayout>
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- PANEL 2: QUICK_ADD / INLINE EDIT FORM -->
+                    <LinearLayout
+                        android:id="@+id/panel_quick_form"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Tên lịch / nội dung"
+                            android:textColor="@color/studyos_text_muted"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <EditText
+                            android:id="@+id/et_form_title"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:background="@drawable/popup_input_bg"
+                            android:hint="VD: Luyện đề HSG Số học..."
+                            android:imeOptions="actionNext"
+                            android:inputType="textCapSentences"
+                            android:maxLines="2"
+                            android:padding="11dp"
+                            android:textColor="@color/studyos_text_primary"
+                            android:textColorHint="@color/studyos_text_muted"
+                            android:textSize="14sp" />
+
+                        <!-- Date row (for TASK / QUICK_ADD) -->
+                        <LinearLayout
+                            android:id="@+id/row_form_date"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Ngày học"
+                                android:textColor="@color/studyos_text_muted"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tv_form_date_btn"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:background="@drawable/popup_input_bg"
+                                android:padding="10dp"
+                                android:text="📅 Thứ 4, 16/12/2026"
+                                android:textColor="@color/studyos_text_primary"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <!-- Day-of-week selector (for FIXED TKB) -->
+                        <LinearLayout
+                            android:id="@+id/row_form_dow"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="vertical"
+                            android:visibility="gone">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Thứ hằng tuần"
+                                android:textColor="@color/studyos_text_muted"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+
+                            <HorizontalScrollView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:scrollbars="none">
+
+                                <LinearLayout
+                                    android:id="@+id/ll_form_dow_chips"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:orientation="horizontal" />
+                            </HorizontalScrollView>
+                        </LinearLayout>
+
+                        <!-- Time row -->
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:text="Khung giờ"
+                            android:textColor="@color/studyos_text_muted"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/tv_form_start_time"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/popup_input_bg"
+                                android:gravity="center"
+                                android:padding="10dp"
+                                android:text="Bắt đầu: 19:00"
+                                android:textColor="@color/studyos_text_primary"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tv_form_end_time"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/popup_input_bg"
+                                android:gravity="center"
+                                android:padding="10dp"
+                                android:text="Kết thúc: 20:00"
+                                android:textColor="@color/studyos_text_primary"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <!-- Duration presets -->
+                        <HorizontalScrollView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:scrollbars="none">
+
+                            <LinearLayout
+                                android:id="@+id/ll_form_duration_presets"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/chip_dur_45"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="6dp"
+                                    android:background="@drawable/popup_pill_outline"
+                                    android:paddingStart="10dp"
+                                    android:paddingTop="5dp"
+                                    android:paddingEnd="10dp"
+                                    android:paddingBottom="5dp"
+                                    android:text="+45p"
+                                    android:textColor="@color/studyos_text_primary"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/chip_dur_60"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="6dp"
+                                    android:background="@drawable/popup_pill_outline"
+                                    android:paddingStart="10dp"
+                                    android:paddingTop="5dp"
+                                    android:paddingEnd="10dp"
+                                    android:paddingBottom="5dp"
+                                    android:text="+60p"
+                                    android:textColor="@color/studyos_text_primary"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/chip_dur_90"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="6dp"
+                                    android:background="@drawable/popup_pill_outline"
+                                    android:paddingStart="10dp"
+                                    android:paddingTop="5dp"
+                                    android:paddingEnd="10dp"
+                                    android:paddingBottom="5dp"
+                                    android:text="+90p"
+                                    android:textColor="@color/studyos_text_primary"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/chip_dur_120"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:background="@drawable/popup_pill_outline"
+                                    android:paddingStart="10dp"
+                                    android:paddingTop="5dp"
+                                    android:paddingEnd="10dp"
+                                    android:paddingBottom="5dp"
+                                    android:text="+120p"
+                                    android:textColor="@color/studyos_text_primary"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+                        </HorizontalScrollView>
+
+                        <!-- Subject chips -->
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:text="Môn học"
+                            android:textColor="@color/studyos_text_muted"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <HorizontalScrollView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:scrollbars="none">
+
+                            <LinearLayout
+                                android:id="@+id/ll_form_subjects"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal" />
+                        </HorizontalScrollView>
+
+                        <!-- Status chips (when editing TASK) -->
+                        <LinearLayout
+                            android:id="@+id/row_form_status"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="vertical"
+                            android:visibility="gone">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Trạng thái"
+                                android:textColor="@color/studyos_text_muted"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+
+                            <HorizontalScrollView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:scrollbars="none">
+
+                                <LinearLayout
+                                    android:id="@+id/ll_form_status_chips"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:orientation="horizontal" />
+                            </HorizontalScrollView>
+                        </LinearLayout>
+
+                        <!-- Reminder chips -->
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:text="Nhắc lịch"
+                            android:textColor="@color/studyos_text_muted"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <HorizontalScrollView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:scrollbars="none">
+
+                            <LinearLayout
+                                android:id="@+id/ll_form_reminders"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal" />
+                        </HorizontalScrollView>
+
+                        <!-- Notes (TASK / QUICK_ADD) -->
+                        <LinearLayout
+                            android:id="@+id/row_form_notes"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="Ghi chú"
+                                android:textColor="@color/studyos_text_muted"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+
+                            <EditText
+                                android:id="@+id/et_form_notes"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:background="@drawable/popup_input_bg"
+                                android:hint="Ghi chú ngắn (tùy chọn)..."
+                                android:inputType="textCapSentences|textMultiLine"
+                                android:maxLines="3"
+                                android:padding="10dp"
+                                android:textColor="@color/studyos_text_primary"
+                                android:textColorHint="@color/studyos_text_muted"
+                                android:textSize="13sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="14dp"
+                            android:orientation="horizontal">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btn_form_cancel"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="0.85"
+                                android:text="Hủy"
+                                app:cornerRadius="12dp"
+                                app:strokeColor="@color/studyos_border" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btn_form_save"
+                                style="@style/Widget.Material3.Button"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:layout_weight="1.35"
+                                android:text="✓ Lưu lịch"
+                                app:backgroundTint="@color/studyos_accent"
+                                app:cornerRadius="12dp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- PANEL 3: DAY_OVERVIEW -->
+                    <LinearLayout
+                        android:id="@+id/panel_day_overview"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:id="@+id/tv_overview_summary"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="8dp"
+                            android:text="0 mục lịch · Chạm dòng để xem hoặc sửa"
+                            android:textColor="@color/studyos_text_muted"
+                            android:textSize="12sp" />
+
+                        <LinearLayout
+                            android:id="@+id/ll_overview_items"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical" />
+
+                        <TextView
+                            android:id="@+id/tv_overview_empty"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/popup_card_elevated_bg"
+                            android:gravity="center"
+                            android:padding="18dp"
+                            android:text="Ngày này chưa có lịch học nào."
+                            android:textColor="@color/studyos_text_muted"
+                            android:textSize="13sp"
+                            android:visibility="gone" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_overview_add"
+                            style="@style/Widget.Material3.Button"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:text="+ Thêm lịch vào ngày này"
+                            app:backgroundTint="@color/studyos_accent"
+                            app:cornerRadius="12dp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </androidx.core.widget.NestedScrollView>
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+</FrameLayout>

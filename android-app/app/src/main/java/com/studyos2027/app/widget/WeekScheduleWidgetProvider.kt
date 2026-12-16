@@ -277,7 +277,7 @@ class WeekScheduleWidgetProvider : AppWidgetProvider() {
                         views.setEmptyView(R.id.lv_week_grid, R.id.tv_week_empty)
                         views.setPendingIntentTemplate(
                             R.id.lv_week_grid,
-                            WidgetUpdater.createWebTemplatePendingIntent(context, 32_000 + appWidgetId)
+                            WidgetUpdater.createQuickActionTemplatePendingIntent(context, 32_000 + appWidgetId)
                         )
                     }
                     appWidgetManager.updateAppWidget(appWidgetId, views)

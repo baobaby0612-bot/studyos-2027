@@ -288,21 +288,31 @@ class DashboardWidgetProvider : AppWidgetProvider() {
             val shown = (if (activeOrUpcoming.isNotEmpty()) activeOrUpcoming else allItems).take(maxItems)
 
             card.setTextViewText(R.id.tv_dash_card_title, "📅 Lịch sắp tới (${allItems.size})")
-            val openCalPi = DeepLinkHelper.createWebPendingIntent(
+            val dayOverviewPi = WidgetUpdater.createDayOverviewPendingIntent(
                 context,
                 4600 + appWidgetId,
-                "?tab=calendar&view=day&date=$todayIso"
+                appWidgetId,
+                todayIso
             )
-            card.setOnClickPendingIntent(R.id.tv_dash_card_title, openCalPi)
+            card.setOnClickPendingIntent(R.id.tv_dash_card_title, dayOverviewPi)
+
+            val quickAddPi = WidgetUpdater.createQuickAddPendingIntent(
+                context,
+                4650 + appWidgetId,
+                appWidgetId,
+                todayIso
+            )
+            card.setViewVisibility(R.id.btn_dash_card_add, View.VISIBLE)
+            card.setOnClickPendingIntent(R.id.btn_dash_card_add, quickAddPi)
 
             if (shown.isEmpty()) {
                 val row = RemoteViews(context.packageName, R.layout.widget_dash_sched_row)
-                row.setTextViewText(R.id.tv_dash_sched_time, "--:--")
-                row.setTextViewText(R.id.tv_dash_sched_title, "Trống lịch hôm nay")
-                row.setOnClickPendingIntent(R.id.dash_sched_row, openCalPi)
+                row.setTextViewText(R.id.tv_dash_sched_time, "+")
+                row.setTextViewText(R.id.tv_dash_sched_title, "Trống lịch · Chạm thêm nhanh")
+                row.setOnClickPendingIntent(R.id.dash_sched_row, quickAddPi)
                 card.addView(R.id.dash_card_items, row)
             } else {
-                for (item in shown) {
+                shown.forEachIndexed { idx, item ->
                     val row = RemoteViews(context.packageName, R.layout.widget_dash_sched_row)
                     row.setTextViewText(R.id.tv_dash_sched_time, ScheduleTimelineBuilder.formatMinHHMM(item.startMin))
                     row.setTextViewText(R.id.tv_dash_sched_title, item.title)
@@ -310,7 +320,15 @@ class DashboardWidgetProvider : AppWidgetProvider() {
                         R.id.tv_dash_sched_time,
                         if (item.isOngoing) Color.parseColor("#6EE7B7") else Color.parseColor("#9F85F7")
                     )
-                    row.setOnClickPendingIntent(R.id.dash_sched_row, openCalPi)
+                    row.setOnClickPendingIntent(
+                        R.id.dash_sched_row,
+                        WidgetUpdater.createScheduleItemPendingIntent(
+                            context = context,
+                            requestCode = 60_000 + appWidgetId * 20 + idx,
+                            appWidgetId = appWidgetId,
+                            item = item
+                        )
+                    )
                     card.addView(R.id.dash_card_items, row)
                 }
             }

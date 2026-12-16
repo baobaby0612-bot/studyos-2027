@@ -13,7 +13,6 @@ import com.studyos2027.app.R
 import com.studyos2027.app.data.ScheduleFilter
 import com.studyos2027.app.data.ScheduleTimelineBuilder
 import com.studyos2027.app.data.SnapshotRepository
-import com.studyos2027.app.ui.DeepLinkHelper
 import com.studyos2027.app.ui.MainActivity
 import java.time.LocalDate
 import java.time.LocalTime
@@ -65,13 +64,14 @@ class TodayScheduleWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.tv_sched_header, headerText)
             views.setTextViewText(R.id.tv_sched_count, items.size.toString())
 
-            val openCalPi = DeepLinkHelper.createWebPendingIntent(
+            val dayOverviewPi = WidgetUpdater.createDayOverviewPendingIntent(
                 context,
                 2000 + appWidgetId,
-                "?tab=calendar&view=day&date=$todayIso"
+                appWidgetId,
+                todayIso
             )
-            views.setOnClickPendingIntent(R.id.tv_sched_header, openCalPi)
-            views.setOnClickPendingIntent(R.id.tv_sched_count, openCalPi)
+            views.setOnClickPendingIntent(R.id.tv_sched_header, dayOverviewPi)
+            views.setOnClickPendingIntent(R.id.tv_sched_count, dayOverviewPi)
 
             val refreshIntent = Intent(context, WidgetActionReceiver::class.java).apply {
                 action = WidgetActionReceiver.ACTION_REFRESH_WIDGETS
@@ -83,6 +83,14 @@ class TodayScheduleWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             views.setOnClickPendingIntent(R.id.btn_refresh, refreshPi)
+
+            val quickAddPi = WidgetUpdater.createQuickAddPendingIntent(
+                context,
+                2400 + appWidgetId,
+                appWidgetId,
+                todayIso
+            )
+            views.setOnClickPendingIntent(R.id.btn_add_schedule, quickAddPi)
 
             if (!repo.isPaired()) {
                 views.setViewVisibility(R.id.lv_schedule, View.GONE)
@@ -98,8 +106,8 @@ class TodayScheduleWidgetProvider : AppWidgetProvider() {
             } else if (items.isEmpty()) {
                 views.setViewVisibility(R.id.lv_schedule, View.GONE)
                 views.setViewVisibility(R.id.tv_schedule_empty, View.VISIBLE)
-                views.setTextViewText(R.id.tv_schedule_empty, "Hôm nay trống lịch theo nguồn đã chọn.")
-                views.setOnClickPendingIntent(R.id.tv_schedule_empty, openCalPi)
+                views.setTextViewText(R.id.tv_schedule_empty, "Hôm nay trống lịch theo nguồn đã chọn.\nChạm để thêm lịch mới.")
+                views.setOnClickPendingIntent(R.id.tv_schedule_empty, quickAddPi)
             } else {
                 views.setViewVisibility(R.id.lv_schedule, View.VISIBLE)
                 views.setViewVisibility(R.id.tv_schedule_empty, View.GONE)
@@ -112,7 +120,7 @@ class TodayScheduleWidgetProvider : AppWidgetProvider() {
                 views.setEmptyView(R.id.lv_schedule, R.id.tv_schedule_empty)
                 views.setPendingIntentTemplate(
                     R.id.lv_schedule,
-                    WidgetUpdater.createWebTemplatePendingIntent(context, 2300 + appWidgetId)
+                    WidgetUpdater.createQuickActionTemplatePendingIntent(context, 2300 + appWidgetId)
                 )
             }
 

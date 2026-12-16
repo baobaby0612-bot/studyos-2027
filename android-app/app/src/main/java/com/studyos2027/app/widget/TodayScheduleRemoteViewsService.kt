@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Paint
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 import com.studyos2027.app.R
@@ -11,7 +12,6 @@ import com.studyos2027.app.data.ScheduleFilter
 import com.studyos2027.app.data.ScheduleTimelineBuilder
 import com.studyos2027.app.data.ScheduleTimelineItem
 import com.studyos2027.app.data.SnapshotRepository
-import com.studyos2027.app.ui.DeepLinkHelper
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -65,7 +65,12 @@ class TodayScheduleRemoteViewsService : RemoteViewsService() {
             val startStr = ScheduleTimelineBuilder.formatMinHHMM(item.startMin)
             val endStr = ScheduleTimelineBuilder.formatMinHHMM(item.endMin)
             row.setTextViewText(R.id.tv_sched_time, startStr)
-            row.setTextViewText(R.id.tv_sched_title, item.title)
+            row.setTextViewText(R.id.tv_sched_title, if (item.isDone) "✓ ${item.title}" else item.title)
+            row.setInt(
+                R.id.tv_sched_title,
+                "setPaintFlags",
+                if (item.isDone) Paint.STRIKE_THRU_TEXT_FLAG or Paint.ANTI_ALIAS_FLAG else Paint.ANTI_ALIAS_FLAG
+            )
 
             val isNext = (item.uid == nextUpcomingUid)
             when {
@@ -99,7 +104,7 @@ class TodayScheduleRemoteViewsService : RemoteViewsService() {
             val barColor = WidgetUpdater.parseColorSafe(item.colorHex, Color.parseColor("#9F85F7"))
             row.setInt(R.id.iv_sched_bar, "setBackgroundColor", barColor)
 
-            val fillIntent = DeepLinkHelper.createFillInWebIntent("?tab=calendar&view=day&date=$todayIso")
+            val fillIntent = WidgetUpdater.createScheduleItemFillInIntent(appWidgetId, item)
             row.setOnClickFillInIntent(R.id.sched_row_root, fillIntent)
 
             return row
