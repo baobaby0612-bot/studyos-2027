@@ -584,6 +584,140 @@
   background: rgba(242, 139, 130, 0.2);
 }
 
+/* Compact Google-Calendar-style Goal Pill in #cal-goals-row */
+.cal-goal-cell.is-compact {
+  max-height: none;
+  min-height: 36px;
+  padding: 5px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: stretch;
+  overflow: hidden;
+}
+.cal-goal-pill {
+  width: 100%;
+  min-width: 0;
+  border-radius: 999px;
+  padding: 4px 9px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+}
+.cal-goal-pill.is-active {
+  background: rgba(138, 180, 248, 0.16);
+  border-color: rgba(138, 180, 248, 0.44);
+  color: #bfd7fb;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+}
+.cal-goal-pill.is-active:hover {
+  background: rgba(138, 180, 248, 0.24);
+  border-color: rgba(138, 180, 248, 0.68);
+}
+.cal-goal-pill.is-all-done {
+  background: rgba(129, 201, 149, 0.16);
+  border-color: rgba(129, 201, 149, 0.44);
+  color: #a6e0b5;
+}
+.cal-goal-pill.is-all-done:hover {
+  background: rgba(129, 201, 149, 0.24);
+  border-color: rgba(129, 201, 149, 0.68);
+}
+.cal-goal-pill.is-empty {
+  background: rgba(255, 255, 255, 0.025);
+  border-color: rgba(255, 255, 255, 0.06);
+  color: var(--text-dim);
+  font-weight: 500;
+}
+.cal-goal-pill.is-empty:hover {
+  background: rgba(159, 133, 247, 0.12);
+  border-color: rgba(159, 133, 247, 0.4);
+  color: var(--accent-hover);
+}
+.cal-goal-pill-icon {
+  font-size: 11px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.cal-goal-pill-text {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cal-goal-pill-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  flex-shrink: 0;
+}
+.cal-goal-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+/* Google Calendar-inspired Day Goals Popup Modal (#modal-day-goals) */
+.dg-modal-box {
+  max-width: 560px;
+  width: min(94vw, 560px);
+  border-radius: 18px;
+}
+.dg-modal-header {
+  gap: 10px;
+  align-items: center;
+}
+.dg-header-title-wrap {
+  min-width: 0;
+  flex: 1;
+}
+.dg-modal-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.dg-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.dg-modal-body {
+  max-height: 62vh;
+  overflow-y: auto;
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+.dg-goals-list {
+  gap: 8px;
+}
+.dg-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 18px 14px;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.dg-footer-hint {
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.dg-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Responsive Mobile (<= 960px & 360px+) */
 @media (max-width: 960px) {
   .goal-link-row,
@@ -597,9 +731,26 @@
     max-height: 98px;
     padding: 4px;
   }
+  .cal-goal-cell.is-compact {
+    max-height: none;
+    min-height: 32px;
+    padding: 4px;
+  }
+  .cal-goal-pill {
+    padding: 3px 7px;
+    font-size: 10.5px;
+    gap: 4px;
+  }
+  .dg-modal-box,
   .glp-modal-box {
     width: calc(100vw - 16px);
     max-width: 100%;
+  }
+  .dg-modal-header {
+    flex-wrap: wrap;
+  }
+  .dg-modal-body {
+    max-height: 60vh;
   }
   .glp-list {
     max-height: 50vh;

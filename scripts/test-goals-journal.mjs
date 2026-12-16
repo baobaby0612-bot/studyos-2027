@@ -373,4 +373,36 @@ const GL = require('../goals-link.js');
   assert.equal(missing.isCompleted, false);
 }
 
+// 8. Compact calendar pill summary & HTML
+{
+  const emptySum = GL.getDateGoalsSummary('2026-12-30');
+  assert.equal(emptySum.activeCount, 0);
+  assert.equal(emptySum.allDone, false);
+  const emptyHtml = GL.renderCalendarGoalCellHtml('2026-12-30');
+  assert.ok(emptyHtml.includes('cal-goal-pill is-empty'));
+  assert.ok(emptyHtml.includes('data-goal-open-day="2026-12-30"'));
+
+  state.goals['2026-12-31'] = [
+    { id: 'g1', text: 'Ôn Lý', done: false, link: null },
+    { id: 'g2', text: 'Làm đề Hóa', done: true, link: { type: 'mastery_node', subjectId: 'hoa', nodeId: 'x', subjectColor: '#81c995' } },
+    { id: 'g3', text: '', done: false, link: null }
+  ];
+  const mixSum = GL.getDateGoalsSummary('2026-12-31');
+  assert.equal(mixSum.activeCount, 2);
+  assert.equal(mixSum.doneCount, 1);
+  assert.equal(mixSum.pendingCount, 1);
+  assert.equal(mixSum.allDone, false);
+  assert.deepEqual(mixSum.linkedColors, ['#81c995']);
+  const mixHtml = GL.renderCalendarGoalCellHtml('2026-12-31');
+  assert.ok(mixHtml.includes('cal-goal-pill is-active'));
+  assert.ok(mixHtml.includes('1/2 mục tiêu'));
+
+  state.goals['2026-12-31'][0].done = true;
+  const doneSum = GL.getDateGoalsSummary('2026-12-31');
+  assert.equal(doneSum.allDone, true);
+  const doneHtml = GL.renderCalendarGoalCellHtml('2026-12-31');
+  assert.ok(doneHtml.includes('cal-goal-pill is-all-done'));
+  assert.ok(doneHtml.includes('Xong 2/2'));
+}
+
 console.log('✓ All Phase 1 Smart Daily Goals & Mastery Link unit tests passed!');

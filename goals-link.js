@@ -1343,8 +1343,371 @@
     pickerState._lastCandidates = [];
   }
 
+  // ================= COMPACT CALENDAR PILL & DAY GOALS POPUP =================
+  const dayGoalsModalState = {
+    isoDate: '',
+    suppressRerender: false
+  };
+
+  function formatDayModalHeading(isoDate) {
+    if (!isoDate) return 'Mục tiêu ngày';
+    const parts = String(isoDate).split('-').map(Number);
+    if (parts.length === 3 && !parts.some(Number.isNaN)) {
+      const d = new Date(parts[0], parts[1] - 1, parts[2]);
+      const dayNames = (typeof DAY_NAMES_FULL !== 'undefined' && Array.isArray(DAY_NAMES_FULL))
+        ? DAY_NAMES_FULL
+        : ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'];
+      const dd = String(parts[2]).padStart(2, '0');
+      const mm = String(parts[1]).padStart(2, '0');
+      return `${dayNames[d.getDay()]}, ${dd}/${mm}/${parts[0]}`;
+    }
+    return isoDate;
+  }
+
+  function getDateGoalsSummary(isoDate) {
+    const st = getGlobalState();
+    const rawList = Array.isArray(st?.goals?.[isoDate]) ? st.goals[isoDate] : [];
+    const activeGoals = [];
+    const colorSet = [];
+    const previewLines = [];
+    let doneCount = 0;
+
+    for (let i = 0; i < rawList.length; i++) {
+      const g = rawList[i];
+      if (!g || typeof g !== 'object') continue;
+      const text = typeof g.text === 'string' ? g.text.trim() : '';
+      const link = normalizeLink(g.link);
+      const done = Boolean(g.done);
+      if (!text && !link && !done) continue;
+
+      activeGoals.push({ text, link, done });
+      if (done) doneCount++;
+
+      const resolved = link ? resolveGoalLinkState(link) : null;
+      const label = text || resolved?.title || link?.titleSnapshot || `Mục tiêu ${i + 1}`;
+      previewLines.push(`${done ? '✓' : '○'} ${label}`);
+
+      const col = resolved?.subjectColor || link?.subjectColor || '';
+      if (col && !colorSet.includes(col) && colorSet.length < 3) {
+        colorSet.push(col);
+      }
+    }
+
+    const activeCount = activeGoals.length;
+    const pendingCount = Math.max(0, activeCount - doneCount);
+    const allDone = activeCount > 0 && pendingCount === 0;
+
+    return {
+      activeCount,
+      doneCount,
+      pendingCount,
+      allDone,
+      linkedColors: colorSet,
+      tooltip: previewLines.length
+        ? previewLines.join('\n')
+        : 'Nhấn để thêm mục tiêu cho ngày này'
+    };
+  }
+
+  function renderCalendarGoalCellHtml(isoDate) {
+    const sum = getDateGoalsSummary(isoDate);
+    let toneClass = 'is-empty';
+    let iconChar = '＋';
+    let labelText = 'Mục tiêu';
+
+    if (sum.activeCount > 0) {
+      if (sum.allDone) {
+        toneClass = 'is-all-done';
+        iconChar = '✓';
+        labelText = `Xong ${sum.doneCount}/${sum.activeCount}`;
+      } else {
+        toneClass = 'is-active';
+        iconChar = '◔';
+        labelText = sum.doneCount > 0
+          ? `${sum.doneCount}/${sum.activeCount} mục tiêu`
+          : `${sum.pendingCount} mục tiêu`;
+      }
+    }
+
+    const dotsHtml = sum.linkedColors.length
+      ? `<span class="cal-goal-pill-dots" aria-hidden="true">${sum.linkedColors.map(c => `<span class="cal-goal-pill-dot" style="background:${safeEscapeHtml(c)};"></span>`).join('')}</span>`
+      : '';
+
+    return `
+      <div class="cal-goal-cell is-compact" data-goal-col="${safeEscapeHtml(isoDate)}">
+        <button type="button" class="cal-goal-pill ${toneClass}"
+                data-goal-open-day="${safeEscapeHtml(isoDate)}"
+                title="${safeEscapeHtml(sum.tooltip)}">
+          <span class="cal-goal-pill-icon" aria-hidden="true">${iconChar}</span>
+          <span class="cal-goal-pill-text">${safeEscapeHtml(labelText)}</span>
+          ${dotsHtml}
+        </button>
+      </div>`;
+  }
+
+  function injectDayGoalsModal() {
+    if (typeof document === 'undefined' || !document.body) return null;
+    let modal = document.getElementById('modal-day-goals');
+    if (modal) return modal;
+
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `
+      <div class="modal-backdrop hidden" id="modal-day-goals">
+        <div class="modal-box dg-modal-box">
+          <div class="modal-header dg-modal-header">
+            <div class="dg-header-title-wrap">
+              <h2 id="dg-modal-title">Mục tiêu ngày</h2>
+              <div class="dg-modal-sub" id="dg-modal-sub">Nhấn để theo dõi và gắn Chuyên đề / Đề thi</div>
+            </div>
+            <div class="dg-header-actions">
+              <button type="button" class="btn-ghost today-goal-add-btn" id="btn-dg-add-goal">+ Thêm mục tiêu</button>
+              <span class="today-goals-max-badge hidden" id="dg-max-badge">Đã đủ 8/8</span>
+              <button type="button" class="btn-icon" id="btn-close-day-goals" data-close-modal="modal-day-goals" title="Đóng">✕</button>
+            </div>
+          </div>
+          <div class="modal-body dg-modal-body" id="dg-modal-body"></div>
+          <div class="dg-modal-footer">
+            <span class="dg-footer-hint">Tự động đồng bộ với Tab Hôm nay</span>
+            <div class="dg-footer-actions">
+              <button type="button" class="btn-ghost btn-sm hidden" id="btn-dg-goto-today">Mở Hôm nay ↗</button>
+              <button type="button" class="btn-ghost btn-sm" data-close-modal="modal-day-goals">Đóng</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+
+    modal = wrap.firstElementChild;
+    document.body.appendChild(modal);
+
+    if (typeof root.hardenVietnameseTextInputs === 'function') {
+      root.hardenVietnameseTextInputs(modal);
+    }
+
+    document.getElementById('btn-dg-add-goal')?.addEventListener('click', () => {
+      const iso = dayGoalsModalState.isoDate;
+      if (!iso) return;
+      const res = addGoalSlot(iso);
+      if (!res.ok) {
+        safeToast(`Mỗi ngày tối đa ${MAX_DAILY_GOALS} mục tiêu.`, { type: 'info' });
+        return;
+      }
+      renderDayGoalsModal();
+      refreshAllGoalViews({ skipDayModal: true });
+      const newInp = modal.querySelector(`[data-dg-goal-input="${iso}|${res.index}"]`);
+      newInp?.focus();
+    });
+
+    document.getElementById('btn-dg-goto-today')?.addEventListener('click', () => {
+      closeDayGoalsModal();
+      if (typeof root.switchTab === 'function') {
+        root.switchTab('today');
+      }
+    });
+
+    const bodyEl = document.getElementById('dg-modal-body');
+    bodyEl?.addEventListener('click', (e) => {
+      const toggleBtn = e.target.closest('[data-dg-goal-toggle]');
+      if (toggleBtn) {
+        const [iso, idxStr] = toggleBtn.dataset.dgGoalToggle.split('|');
+        toggleGoalDone(iso, Number(idxStr));
+        renderDayGoalsModal();
+        refreshAllGoalViews({ skipDayModal: true });
+        return;
+      }
+
+      const linkBtn = e.target.closest('[data-dg-goal-link]');
+      if (linkBtn) {
+        const [iso, idxStr] = linkBtn.dataset.dgGoalLink.split('|');
+        openLinkPicker(iso, Number(idxStr), {
+          onChanged: () => {
+            renderDayGoalsModal();
+            refreshAllGoalViews({ skipDayModal: true });
+          }
+        });
+        return;
+      }
+
+      const actBtn = e.target.closest('[data-goal-act]');
+      if (actBtn) {
+        const [iso, idxStr, act] = actBtn.dataset.goalAct.split('|');
+        if (act === 'focus' || act === 'timer' || act === 'open') {
+          closeDayGoalsModal();
+        }
+        triggerGoalLinkAction(iso, Number(idxStr), act);
+        return;
+      }
+
+      const unlinkBtn = e.target.closest('[data-goal-unlink]');
+      if (unlinkBtn) {
+        const [iso, idxStr] = unlinkBtn.dataset.goalUnlink.split('|');
+        setGoalLink(iso, Number(idxStr), null);
+        renderDayGoalsModal();
+        refreshAllGoalViews({ skipDayModal: true });
+        safeToast('Đã gỡ liên kết khỏi mục tiêu.', { type: 'info' });
+        return;
+      }
+
+      const fbBtn = e.target.closest('[data-goal-fb]');
+      if (fbBtn) {
+        const [iso, idxStr, fbKey] = fbBtn.dataset.goalFb.split('|');
+        applyQuickFeedbackAction(iso, Number(idxStr), fbKey);
+        renderDayGoalsModal();
+        refreshAllGoalViews({ skipDayModal: true });
+        return;
+      }
+
+      const clearBtn = e.target.closest('[data-dg-goal-clear]');
+      if (clearBtn) {
+        const [iso, idxStr] = clearBtn.dataset.dgGoalClear.split('|');
+        const idx = Number(idxStr);
+        const goals = normalizeGoalsForDate(iso);
+        const curItem = goals[idx];
+        const hasAnything = Boolean(curItem && (curItem.text || curItem.done || curItem.link || goals.length > DEFAULT_DAILY_GOALS));
+        if (!hasAnything) return;
+
+        const res = removeOrClearGoal(iso, idx);
+        if (!res.ok) return;
+        renderDayGoalsModal();
+        refreshAllGoalViews({ skipDayModal: true });
+
+        const deletedLabel = res.prevGoal.text || res.prevGoal.link?.titleSnapshot || `Mục tiêu ${idx + 1}`;
+        safeToast(`Đã xóa mục tiêu "${deletedLabel}".`, {
+          type: 'warn',
+          durationMs: 5000,
+          undoLabel: 'Hoàn tác',
+          onUndo: () => {
+            restoreGoalSnapshot(iso, res.prevIndex, res.prevGoal, res.wasRemoved);
+            renderDayGoalsModal();
+            refreshAllGoalViews({ skipDayModal: true });
+          }
+        });
+      }
+    });
+
+    bodyEl?.addEventListener('change', (e) => {
+      const inp = e.target.closest('[data-dg-goal-input]');
+      if (!inp) return;
+      const [iso, idxStr] = inp.dataset.dgGoalInput.split('|');
+      const i = Number(idxStr);
+      const goals = normalizeGoalsForDate(iso);
+      const trimmed = inp.value.trim();
+      goals[i].text = trimmed;
+      const clearBtn = inp.closest('.goal-item')?.querySelector('.goal-clear-btn');
+      if (clearBtn) {
+        clearBtn.classList.toggle('is-empty', !trimmed && !goals[i].done && !goals[i].link && goals.length <= DEFAULT_DAILY_GOALS);
+      }
+      dayGoalsModalState.suppressRerender = true;
+      try {
+        callSaveState();
+      } finally {
+        dayGoalsModalState.suppressRerender = false;
+      }
+      refreshAllGoalViews({ skipDayModal: true });
+    });
+
+    bodyEl?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.matches('[data-dg-goal-input]')) {
+        e.preventDefault();
+        e.target.blur();
+      }
+    });
+
+    return modal;
+  }
+
+  function renderDayGoalsModal() {
+    const modal = document.getElementById('modal-day-goals');
+    const bodyEl = document.getElementById('dg-modal-body');
+    const iso = dayGoalsModalState.isoDate;
+    if (!modal || !bodyEl || !iso || modal.classList.contains('hidden')) return;
+
+    const goals = normalizeGoalsForDate(iso);
+    const sum = getDateGoalsSummary(iso);
+
+    const titleEl = document.getElementById('dg-modal-title');
+    if (titleEl) titleEl.textContent = formatDayModalHeading(iso);
+
+    const subEl = document.getElementById('dg-modal-sub');
+    if (subEl) {
+      subEl.textContent = sum.activeCount > 0
+        ? `${sum.doneCount}/${sum.activeCount} mục tiêu đã xong · ${goals.length}/${MAX_DAILY_GOALS} ô`
+        : `Chưa có mục tiêu nào · Tối đa ${MAX_DAILY_GOALS} mục tiêu`;
+    }
+
+    const addBtn = document.getElementById('btn-dg-add-goal');
+    const maxBadge = document.getElementById('dg-max-badge');
+    if (addBtn) addBtn.classList.toggle('hidden', goals.length >= MAX_DAILY_GOALS);
+    if (maxBadge) maxBadge.classList.toggle('hidden', goals.length < MAX_DAILY_GOALS);
+
+    const todayBtn = document.getElementById('btn-dg-goto-today');
+    if (todayBtn) {
+      const todayISO = (typeof formatDateISO === 'function')
+        ? formatDateISO(new Date())
+        : new Date().toISOString().slice(0, 10);
+      todayBtn.classList.toggle('hidden', iso !== todayISO);
+    }
+
+    bodyEl.innerHTML = `
+      <div class="today-goals-list dg-goals-list">
+        ${goals.map((g, idx) => {
+          const hasContent = Boolean(g.text || g.done || g.link || goals.length > DEFAULT_DAILY_GOALS);
+          const chipHtml = g.link ? renderGoalLinkChipHtml(iso, idx, g.link, { scope: 'today' }) : '';
+          const fbHtml = renderGoalFeedbackHtml(iso, idx, { scope: 'today' });
+          return `
+            <div class="goal-item-wrap">
+              <div class="goal-item today-goal-row">
+                <button type="button" class="goal-check ${g.done ? 'done' : ''}" data-dg-goal-toggle="${safeEscapeHtml(iso)}|${idx}">
+                  ${g.done ? '✓' : ''}
+                </button>
+                <input type="text" class="goal-input ${g.done ? 'done' : ''}"
+                       data-dg-goal-input="${safeEscapeHtml(iso)}|${idx}"
+                       value="${safeEscapeHtml(g.text)}"
+                       placeholder="Mục tiêu quan trọng ${idx + 1}..." />
+                <button type="button" class="goal-link-btn ${g.link ? 'has-link' : ''}"
+                        data-dg-goal-link="${safeEscapeHtml(iso)}|${idx}"
+                        title="${g.link ? 'Đổi / gỡ liên kết Chuyên đề hoặc Đề' : 'Gắn Chuyên đề / Đề thi'}"
+                        aria-label="Gắn liên kết">🔗</button>
+                <button type="button" class="goal-clear-btn ${hasContent ? '' : 'is-empty'}"
+                        data-dg-goal-clear="${safeEscapeHtml(iso)}|${idx}"
+                        title="${goals.length > DEFAULT_DAILY_GOALS ? 'Xóa mục tiêu này' : 'Xóa nhanh mục tiêu này'}" aria-label="Xóa mục tiêu">✕</button>
+              </div>
+              ${chipHtml}
+              ${fbHtml}
+            </div>`;
+        }).join('')}
+      </div>`;
+
+    if (typeof root.hardenVietnameseTextInputs === 'function') {
+      root.hardenVietnameseTextInputs(bodyEl);
+    }
+  }
+
+  function openDayGoalsModal(isoDate) {
+    if (!isoDate) return;
+    const modal = injectDayGoalsModal();
+    if (!modal) return;
+    dayGoalsModalState.isoDate = isoDate;
+    modal.classList.remove('hidden');
+    renderDayGoalsModal();
+    if (root.StudyOSModalStack && typeof root.StudyOSModalStack.bringToFront === 'function') {
+      root.StudyOSModalStack.bringToFront(modal);
+    }
+    const goals = normalizeGoalsForDate(isoDate);
+    const firstEmptyIdx = goals.findIndex(g => !(g.text || '').trim() && !g.link);
+    const focusIdx = firstEmptyIdx !== -1 ? firstEmptyIdx : 0;
+    setTimeout(() => {
+      modal.querySelector(`[data-dg-goal-input="${isoDate}|${focusIdx}"]`)?.focus();
+    }, 40);
+  }
+
+  function closeDayGoalsModal() {
+    const modal = document.getElementById('modal-day-goals');
+    if (modal) modal.classList.add('hidden');
+  }
+
   // ================= VIEW SYNC & GLOBAL LISTENERS =================
-  function refreshAllGoalViews() {
+  function refreshAllGoalViews(opts = {}) {
+    if (typeof document === 'undefined') return;
     if (typeof root?.renderCalendar === 'function') {
       const calActive = document.getElementById('view-calendar')?.classList.contains('active');
       if (calActive) root.renderCalendar({ preservePeek: true });
@@ -1352,6 +1715,12 @@
     if (typeof root?.renderTodayDashboard === 'function') {
       const todayActive = document.getElementById('view-today')?.classList.contains('active');
       if (todayActive) root.renderTodayDashboard();
+    }
+    if (!opts?.skipDayModal && !dayGoalsModalState.suppressRerender) {
+      const dgModal = document.getElementById('modal-day-goals');
+      if (dgModal && !dgModal.classList.contains('hidden')) {
+        renderDayGoalsModal();
+      }
     }
   }
 
@@ -1408,6 +1777,11 @@
     triggerGoalLinkAction,
     renderGoalLinkChipHtml,
     renderGoalFeedbackHtml,
+    getDateGoalsSummary,
+    renderCalendarGoalCellHtml,
+    openDayGoalsModal,
+    closeDayGoalsModal,
+    renderDayGoalsModal,
     injectPickerModal,
     openLinkPicker,
     closeLinkPicker,

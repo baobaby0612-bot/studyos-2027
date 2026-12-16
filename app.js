@@ -2374,21 +2374,15 @@ function renderCalendar(options = {}) {
         <div class="cal-day-num">${d.getDate()}/${d.getMonth() + 1}</div>
       </div>`;
 
-    const dayGoals = getGoalsForDate(iso);
     const GL = window.StudyOSGoalsLink;
-    const maxGoals = GL?.MAX_DAILY_GOALS || 8;
-    const minGoals = GL?.DEFAULT_DAILY_GOALS || 3;
-    goalsHtml += `<div class="cal-goal-cell" data-goal-col="${iso}">
-      ${dayGoals.map((g, idx) => {
-        const hasContent = Boolean(g.text || g.done || g.link || dayGoals.length > minGoals);
-        const linkChipHtml = (g.link && GL && typeof GL.renderGoalLinkChipHtml === 'function')
-          ? GL.renderGoalLinkChipHtml(iso, idx, g.link, { scope: 'calendar' })
-          : '';
-        const fbHtml = (GL && typeof GL.renderGoalFeedbackHtml === 'function')
-          ? GL.renderGoalFeedbackHtml(iso, idx, { scope: 'calendar' })
-          : '';
-        return `
-        <div class="cal-goal-item-wrap">
+    if (GL && typeof GL.renderCalendarGoalCellHtml === 'function') {
+      goalsHtml += GL.renderCalendarGoalCellHtml(iso);
+    } else {
+      const dayGoals = getGoalsForDate(iso);
+      const maxGoals = GL?.MAX_DAILY_GOALS || 8;
+      const minGoals = GL?.DEFAULT_DAILY_GOALS || 3;
+      goalsHtml += `<div class="cal-goal-cell" data-goal-col="${iso}">
+        ${dayGoals.map((g, idx) => `
           <div class="goal-item">
             <button type="button" class="goal-check ${g.done ? 'done' : ''}" data-goal-toggle="${iso}|${idx}">
               ${g.done ? '✓' : ''}
@@ -2397,20 +2391,11 @@ function renderCalendar(options = {}) {
                    data-goal-input="${iso}|${idx}"
                    value="${escapeHtml(g.text)}"
                    placeholder="Mục tiêu ${idx + 1}..." />
-            <button type="button" class="goal-link-btn is-cal ${g.link ? 'has-link' : ''}"
-                    data-goal-link-pick="${iso}|${idx}"
-                    title="${g.link ? 'Đổi / gỡ liên kết Chuyên đề hoặc Đề' : 'Gắn Chuyên đề / Đề thi'}"
-                    aria-label="Gắn liên kết">🔗</button>
-            <button type="button" class="goal-clear-btn ${hasContent ? '' : 'is-empty'}"
-                    data-goal-clear="${iso}|${idx}"
-                    title="${dayGoals.length > minGoals ? 'Xóa mục tiêu này' : 'Xóa nhanh mục tiêu này'}" aria-label="Xóa mục tiêu">✕</button>
           </div>
-          ${linkChipHtml}
-          ${fbHtml}
-        </div>`;
-      }).join('')}
-      ${dayGoals.length < maxGoals ? `<button type="button" class="cal-goal-add-btn" data-goal-add="${iso}">+ Thêm (${dayGoals.length}/${maxGoals})</button>` : ''}
-    </div>`;
+        `).join('')}
+        ${dayGoals.length < maxGoals ? `<button type="button" class="cal-goal-add-btn" data-goal-add="${iso}">+ Thêm (${dayGoals.length}/${maxGoals})</button>` : ''}
+      </div>`;
+    }
 
     let eventsHtml = '';
 
@@ -5295,6 +5280,13 @@ function bindEvents() {
   const goalsRow = document.getElementById('cal-goals-row');
   goalsRow.addEventListener('click', (e) => {
     const GL = window.StudyOSGoalsLink;
+
+    const openDayBtn = e.target.closest('[data-goal-open-day]');
+    if (openDayBtn && GL && typeof GL.openDayGoalsModal === 'function') {
+      clearCalendarPeek();
+      GL.openDayGoalsModal(openDayBtn.dataset.goalOpenDay);
+      return;
+    }
 
     const addBtn = e.target.closest('[data-goal-add]');
     if (addBtn && GL) {
