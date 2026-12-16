@@ -19,6 +19,7 @@
   let activePlaylistIndex = 0;
   let activeVideoId = '';
   let hasPlayedCurrent = false;
+  let activeTab = 'youtube'; // 'youtube' | 'ambient'
 
   // ---------- state ----------
   function music() {
@@ -113,6 +114,7 @@
       const m = music();
       if (player && player.setVolume) player.setVolume(m.muted ? 0 : Math.round(100 * Math.pow(m.volume / 100, 2)));
     } catch (e) { /* ignore */ }
+    if (window.StudyOSFocusExtras?.syncMusicIndicator) window.StudyOSFocusExtras.syncMusicIndicator();
   }
 
   // ---------- timeline ----------
@@ -249,6 +251,7 @@
     }
     refreshNowPlaying();
     renderPanel();
+    if (window.StudyOSFocusExtras?.syncMusicIndicator) window.StudyOSFocusExtras.syncMusicIndicator();
   }
 
   function onPlayerError() {
@@ -508,12 +511,37 @@
     return `<div class="music-tracks" data-tracks="${x.id}">${rows}</div>`;
   }
 
+  function switchMusicTab(nextTab) {
+    activeTab = nextTab === 'ambient' ? 'ambient' : 'youtube';
+    if (!panelEl) return;
+    panelEl.querySelectorAll('.pomo-music-tab-btn').forEach(btn => {
+      const isAct = btn.dataset.musicTab === activeTab;
+      btn.classList.toggle('active', isAct);
+      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    });
+    const ytPane = panelEl.querySelector('#music-tab-youtube');
+    const ambPane = panelEl.querySelector('#music-tab-ambient');
+    if (ytPane) ytPane.classList.toggle('hidden', activeTab !== 'youtube');
+    if (ambPane) {
+      ambPane.classList.toggle('hidden', activeTab !== 'ambient');
+      if (activeTab === 'ambient' && !ambPane.children.length && window.StudyOSFocusExtras?.renderAmbientTabHtml) {
+        window.StudyOSFocusExtras.renderAmbientTabHtml(ambPane);
+      }
+    }
+    if (window.StudyOSMotion?.refreshAllSlidingPills) {
+      requestAnimationFrame(() => window.StudyOSMotion.refreshAllSlidingPills(false));
+    }
+    positionPanel();
+  }
+
   function renderPanel() {
     if (!panelEl) return;
+    const ytPane = panelEl.querySelector('#music-tab-youtube');
+    if (!ytPane) return;
     const m = music();
     const it = currentItem();
-    const typedValue = panelEl.querySelector('#music-url')?.value || '';
-    const libScroll = panelEl.querySelector('.music-lib')?.scrollTop || 0;
+    const typedValue = ytPane.querySelector('#music-url')?.value || '';
+    const libScroll = ytPane.querySelector('.music-lib')?.scrollTop || 0;
     const curVid = currentVideoId() || m.currentVid || '';
 
     const lib = m.library.length
@@ -535,8 +563,7 @@
       if (i >= 0) pos = ` · ${i + 1}/${it.items.length}`;
     }
 
-    panelEl.innerHTML = `
-      <h3><span>Nhạc nền</span><span style="cursor:pointer;color:#9ca3b8" data-close>✕</span></h3>
+    ytPane.innerHTML = `
       <div class="music-add">
         <input id="music-url" type="text" placeholder="Dán link video / playlist YouTube..." value="${esc(typedValue)}" />
         <button id="music-add-btn">Thêm</button>
@@ -554,9 +581,11 @@
       <div class="music-seek"><span id="music-cur">0:00</span><input id="music-seek" type="range" min="0" max="0" value="0" step="1" disabled /><span id="music-dur">--:--</span></div>
       <div class="music-vol"><button id="music-mute" class="${m.muted ? 'muted' : ''}" title="Tắt / bật tiếng">${m.muted ? IC.mute : IC.vol}</button><input id="music-volume" type="range" min="0" max="100" value="${m.volume}" /><span id="music-vol-label">${m.volume}%</span></div>
       <div class="music-lib">${lib}</div>
-      ${pendingDelete ? confirmHtml() : ''}
     `;
-    const libEl = panelEl.querySelector('.music-lib');
+    const confirmHost = panelEl.querySelector('#music-confirm-host');
+    if (confirmHost) confirmHost.innerHTML = pendingDelete ? confirmHtml() : '';
+
+    const libEl = ytPane.querySelector('.music-lib');
     if (libEl) libEl.scrollTop = libScroll;
     bindPanel();
     updateTimeline();
@@ -564,33 +593,34 @@
 
   function bindPanel() {
     const m = music();
+    const ytPane = panelEl.querySelector('#music-tab-youtube');
+    if (!ytPane) return;
     const q = (s) => panelEl.querySelector(s);
-    const input = q('#music-url');
+    const input = ytPane.querySelector('#music-url');
     const doAdd = () => { const v = input.value; input.value = ''; addLink(v); };
-    q('#music-add-btn').onclick = doAdd;
+    ytPane.querySelector('#music-add-btn').onclick = doAdd;
     input.onkeydown = (e) => { if (e.key === 'Enter') doAdd(); e.stopPropagation(); };
-    q('[data-close]').onclick = closePanel;
     if (q('#music-cf-ok')) {
       q('#music-cf-cancel').onclick = () => { pendingDelete = null; renderPanel(); };
       q('[data-cf-bg]').onclick = (e) => { if (e.target.hasAttribute('data-cf-bg')) { pendingDelete = null; renderPanel(); } };
       q('#music-cf-ok').onclick = () => { const id = pendingDelete; pendingDelete = null; removeItem(id); };
     }
-    q('#music-play').onclick = togglePlay;
-    q('#music-next').onclick = () => step(1, false);
-    q('#music-prev').onclick = () => step(-1, false);
-    q('#music-shuffle').onclick = () => {
+    ytPane.querySelector('#music-play').onclick = togglePlay;
+    ytPane.querySelector('#music-next').onclick = () => step(1, false);
+    ytPane.querySelector('#music-prev').onclick = () => step(-1, false);
+    ytPane.querySelector('#music-shuffle').onclick = () => {
       m.shuffle = !m.shuffle; persist();
       try { const it = currentItem(); if (player && it && it.type === 'playlist') player.setShuffle(m.shuffle); } catch (e) { /* ignore */ }
       renderPanel();
     };
-    q('#music-loop').onclick = () => {
+    ytPane.querySelector('#music-loop').onclick = () => {
       m.loop = m.loop === 'all' ? 'one' : m.loop === 'one' ? 'off' : 'all';
       persist();
       try { const it = currentItem(); if (player && it && it.type === 'playlist') player.setLoop(m.loop === 'all'); } catch (e) { /* ignore */ }
       renderPanel();
     };
-    const seek = q('#music-seek');
-    seek.oninput = () => { seeking = true; q('#music-cur').textContent = fmtTime(Number(seek.value)); };
+    const seek = ytPane.querySelector('#music-seek');
+    seek.oninput = () => { seeking = true; ytPane.querySelector('#music-cur').textContent = fmtTime(Number(seek.value)); };
     seek.onchange = () => {
       const targetSec = Number(seek.value);
       try { if (player && player.seekTo) player.seekTo(targetSec, true); } catch (e) { /* ignore */ }
@@ -598,24 +628,24 @@
       persist();
       seeking = false;
     };
-    q('#music-mute').onclick = () => { m.muted = !m.muted; applyVolume(); persist(); renderPanel(); };
-    q('#music-volume').oninput = (e) => {
+    ytPane.querySelector('#music-mute').onclick = () => { m.muted = !m.muted; applyVolume(); persist(); renderPanel(); };
+    ytPane.querySelector('#music-volume').oninput = (e) => {
       m.volume = Number(e.target.value);
-      if (m.muted) { m.muted = false; const mb = q('#music-mute'); mb.classList.remove('muted'); mb.innerHTML = IC.vol; }
+      if (m.muted) { m.muted = false; const mb = ytPane.querySelector('#music-mute'); mb.classList.remove('muted'); mb.innerHTML = IC.vol; }
       applyVolume();
-      const vl = panelEl.querySelector('#music-vol-label'); if (vl) vl.textContent = m.volume + '%';
+      const vl = ytPane.querySelector('#music-vol-label'); if (vl) vl.textContent = m.volume + '%';
       persist();
     };
-    panelEl.querySelectorAll('[data-play]').forEach(el => {
+    ytPane.querySelectorAll('[data-play]').forEach(el => {
       el.onclick = (e) => {
         if (e.target.closest('[data-del]') || e.target.closest('[data-expand]')) return;
         playItem(el.dataset.play, 0, 0);
       };
     });
-    panelEl.querySelectorAll('[data-del]').forEach(el => {
+    ytPane.querySelectorAll('[data-del]').forEach(el => {
       el.onclick = (e) => { e.stopPropagation(); pendingDelete = el.dataset.del; renderPanel(); };
     });
-    panelEl.querySelectorAll('[data-expand]').forEach(el => {
+    ytPane.querySelectorAll('[data-expand]').forEach(el => {
       el.onclick = (e) => {
         e.stopPropagation();
         const id = el.dataset.expand;
@@ -628,7 +658,7 @@
         renderPanel();
       };
     });
-    panelEl.querySelectorAll('[data-track]').forEach(el => {
+    ytPane.querySelectorAll('[data-track]').forEach(el => {
       el.onclick = () => {
         const id = el.dataset.track;
         const idx = Number(el.dataset.idx);
@@ -672,15 +702,39 @@
     anchorBtn = btn;
     if (!panelEl) {
       panelEl = document.createElement('div');
-      panelEl.className = 'music-panel';
+      panelEl.className = 'music-panel pomo-music-popover';
+      panelEl.innerHTML = `
+        <h3><span>Nhạc & Âm thanh</span><span style="cursor:pointer;color:#9ca3b8" data-close>✕</span></h3>
+        <div class="pomo-music-tabs" id="pomo-music-tabs" role="tablist">
+          <button type="button" class="pomo-music-tab-btn ${activeTab === 'youtube' ? 'active' : ''}" data-music-tab="youtube" role="tab" aria-selected="${activeTab === 'youtube'}">▶ YouTube</button>
+          <button type="button" class="pomo-music-tab-btn ${activeTab === 'ambient' ? 'active' : ''}" data-music-tab="ambient" role="tab" aria-selected="${activeTab === 'ambient'}">🌧 Âm thanh nền</button>
+        </div>
+        <div class="pomo-music-tab-pane ${activeTab === 'youtube' ? '' : 'hidden'}" id="music-tab-youtube"></div>
+        <div class="pomo-music-tab-pane ${activeTab === 'ambient' ? '' : 'hidden'}" id="music-tab-ambient"></div>
+        <div id="music-confirm-host"></div>
+      `;
       panelEl.addEventListener('click', (e) => e.stopPropagation());
+      panelEl.querySelector('[data-close]').onclick = closePanel;
+      panelEl.querySelectorAll('[data-music-tab]').forEach(tabBtn => {
+        tabBtn.onclick = () => switchMusicTab(tabBtn.dataset.musicTab);
+      });
       document.body.appendChild(panelEl);
+      if (window.StudyOSMotion?.initSlidingPills) {
+        window.StudyOSMotion.initSlidingPills(panelEl.querySelector('#pomo-music-tabs'), '.pomo-music-tab-btn');
+      }
+      const ambPane = panelEl.querySelector('#music-tab-ambient');
+      if (ambPane && window.StudyOSFocusExtras?.renderAmbientTabHtml) {
+        window.StudyOSFocusExtras.renderAmbientTabHtml(ambPane);
+      }
       setTimeout(() => document.addEventListener('click', onDocClick), 0);
       window.addEventListener('resize', positionPanel);
     }
     music().library.forEach(x => { if (x.type === 'playlist' && x.items && x.items.some(t => !t.title)) fetchTrackTitles(x); });
     renderPanel();
     positionPanel();
+    if (window.StudyOSMotion?.refreshAllSlidingPills) {
+      requestAnimationFrame(() => window.StudyOSMotion.refreshAllSlidingPills(true));
+    }
   }
 
   function closePanel() {
@@ -692,6 +746,16 @@
   }
 
   function toggle(btn) { panelEl ? closePanel() : openPanel(btn); }
+
+  function toggleMute() {
+    const m = music();
+    if (!m) return false;
+    m.muted = !m.muted;
+    applyVolume();
+    persist();
+    renderPanel();
+    return Boolean(m.muted);
+  }
 
   // ---------- dòng chữ chạy ở đáy ----------
   function refreshNowPlaying() {
@@ -721,7 +785,11 @@
   window.StudyMusic = {
     toggle,
     closePanel,
+    switchTab: switchMusicTab,
     isPlaying: () => isPlaying,
+    isAudioPlaying: () => isPlaying || Boolean(window.StudyOSFocusExtras?.isAmbientPlaying?.()),
+    isMuted: () => Boolean(music()?.muted),
+    toggleMute,
     nowTitle: () => nowTitle
   };
 })();

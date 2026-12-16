@@ -2106,6 +2106,7 @@
     const saved = await loadWallpaperBlob();
     if (!saved || !saved.blob) {
       bgLayer.innerHTML = '';
+      emitFocusEvent('studyos:focus-wallpaper-changed', { hasCustom: false });
       return;
     }
 
@@ -2115,6 +2116,7 @@
     } else {
       bgLayer.innerHTML = `<img src="${currentBgObjectUrl}" alt="Wallpaper" decoding="sync" />`;
     }
+    emitFocusEvent('studyos:focus-wallpaper-changed', { hasCustom: true });
   }
 
   // ================= OVERLAY MANAGEMENT =================
@@ -2888,6 +2890,25 @@
       </div>
 
       <div>
+        <div class="pomo-set-section-lbl">Kiểu đồng hồ Focus</div>
+        <div class="pomo-aes-pills pomo-clock-pills" role="group" aria-label="Kiểu đồng hồ Focus">
+          <button type="button" class="filter-pill ${p.settings.clockStyle === 'ring' ? 'active' : ''}" data-clock-style="ring">⭕ Vòng tròn</button>
+          <button type="button" class="filter-pill ${p.settings.clockStyle === 'flip' ? 'active' : ''}" data-clock-style="flip">🕒 Flip Clock</button>
+          <button type="button" class="filter-pill ${p.settings.clockStyle === 'minimal' ? 'active' : ''}" data-clock-style="minimal">✨ Tối giản</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="pomo-set-section-lbl">Nền động Focus <span style="opacity:.7;">(khi chưa dùng ảnh/video)</span></div>
+        <div class="pomo-aes-pills pomo-theme-pills" role="group" aria-label="Nền động Focus">
+          <button type="button" class="filter-pill ${p.settings.ambientTheme === 'default' ? 'active' : ''}" data-ambient-theme="default">Tối mặc định</button>
+          <button type="button" class="filter-pill ${p.settings.ambientTheme === 'aurora' ? 'active' : ''}" data-ambient-theme="aurora">Aurora</button>
+          <button type="button" class="filter-pill ${p.settings.ambientTheme === 'stars' ? 'active' : ''}" data-ambient-theme="stars">Sao đêm</button>
+          <button type="button" class="filter-pill ${p.settings.ambientTheme === 'rain' ? 'active' : ''}" data-ambient-theme="rain">Mưa nhẹ</button>
+        </div>
+      </div>
+
+      <div>
         <div class="pomo-set-section-lbl">Hình nền chất lượng gốc (Ảnh hoặc Video)</div>
         <div class="dropzone" id="pomo-bg-dropzone">
           <div class="dropzone-text">
@@ -2927,6 +2948,30 @@
     document.body.appendChild(drawer);
 
     drawer.querySelector('#btn-close-aes-drawer').addEventListener('click', closePomoOverlays);
+
+    drawer.querySelectorAll('[data-clock-style]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const val = btn.dataset.clockStyle;
+        if (!['ring', 'flip', 'minimal'].includes(val)) return;
+        p.settings.clockStyle = val;
+        safeSaveState();
+        drawer.querySelectorAll('[data-clock-style]').forEach(b => b.classList.toggle('active', b === btn));
+        if (root?.StudyOSFocusExtras?.applyClockAndTheme) root.StudyOSFocusExtras.applyClockAndTheme();
+        else emitFocusEvent('studyos:focus-aesthetics-changed', { clockStyle: val });
+      });
+    });
+
+    drawer.querySelectorAll('[data-ambient-theme]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const val = btn.dataset.ambientTheme;
+        if (!['default', 'aurora', 'stars', 'rain'].includes(val)) return;
+        p.settings.ambientTheme = val;
+        safeSaveState();
+        drawer.querySelectorAll('[data-ambient-theme]').forEach(b => b.classList.toggle('active', b === btn));
+        if (root?.StudyOSFocusExtras?.applyClockAndTheme) root.StudyOSFocusExtras.applyClockAndTheme();
+        else emitFocusEvent('studyos:focus-aesthetics-changed', { ambientTheme: val });
+      });
+    });
 
     const dropzone = drawer.querySelector('#pomo-bg-dropzone');
     const fileInput = drawer.querySelector('#pomo-bg-file-input');
@@ -3478,6 +3523,10 @@
 
         <!-- CENTER TIMER STAGE -->
         <div class="pomo-stage">
+          <div class="pomo-topright-tools" id="pomo-topright-tools">
+            <button type="button" class="pomo-tool-btn" id="btn-pomo-shortcuts" title="Phím tắt (?)">?</button>
+            <button type="button" class="pomo-tool-btn" id="btn-pomo-fullscreen" title="Toàn màn hình (F)">⛶</button>
+          </div>
           <div class="pomo-stage-top">
             <!-- 2-MODE SWITCHER -->
             <div class="pomo-appmode-switch">
@@ -3581,7 +3630,7 @@
 
             <button type="button" class="pomo-start-btn" id="btn-pomo-toggle">Start</button>
 
-            <button type="button" class="pomo-dock-btn icon-only" data-placeholder-btn="Picture-in-Picture" title="Cửa sổ nổi (sắp thêm)">
+            <button type="button" class="pomo-dock-btn icon-only" id="btn-pomo-pip" title="Cửa sổ nổi / Mini-Timer">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="3" y="4" width="18" height="14" rx="2"/><rect x="12" y="10" width="7" height="6" rx="1"/>
               </svg>
@@ -4350,10 +4399,23 @@
       else safeShowToast('Trình phát nhạc chưa sẵn sàng.');
     });
 
-    document.querySelectorAll('[data-placeholder-btn]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        safeShowToast(`Tính năng "${btn.dataset.placeholderBtn}" sẽ được bổ sung ở bước tiếp theo.`);
-      });
+    document.getElementById('btn-pomo-pip')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (root?.StudyOSFocusExtras?.handlePiPButtonClick) {
+        root.StudyOSFocusExtras.handlePiPButtonClick();
+      } else {
+        safeShowToast('Cửa sổ nổi chưa sẵn sàng.');
+      }
+    });
+
+    document.getElementById('btn-pomo-shortcuts')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      root?.StudyOSFocusExtras?.toggleShortcutsPopup?.();
+    });
+
+    document.getElementById('btn-pomo-fullscreen')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      root?.StudyOSFocusExtras?.toggleFullscreen?.();
     });
 
     // Normal mode Focus / Break / Flow ∞ tabs
@@ -4546,9 +4608,21 @@
       renderPomoTasksPanel();
     });
 
+    let quoteFadeTimer = null;
     document.getElementById('pomo-quote-text').addEventListener('click', (e) => {
+      const el = e.currentTarget;
       pomoRuntime.quoteIdx = (pomoRuntime.quoteIdx + 1) % POMO_QUOTES.length;
-      e.currentTarget.textContent = POMO_QUOTES[pomoRuntime.quoteIdx];
+      const nextText = POMO_QUOTES[pomoRuntime.quoteIdx];
+      if (document.body?.dataset?.motion === 'off') {
+        el.textContent = nextText;
+        return;
+      }
+      clearTimeout(quoteFadeTimer);
+      el.classList.add('is-fading');
+      quoteFadeTimer = setTimeout(() => {
+        el.textContent = nextText;
+        el.classList.remove('is-fading');
+      }, 110);
     });
   }
 

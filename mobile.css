@@ -1672,4 +1672,91 @@
   .pomo-log-edit-inp {
     flex: 1 1 100%;
   }
+
+  /* Phase 5 (Focus Studio Sensory): Flip/Minimal Clock, Mini-Timer Bar, Top-Right Tools & Music Popover on 360px */
+  .pomo-stage {
+    padding-top: 62px;
+  }
+  .pomo-topright-tools {
+    top: 56px;
+    right: 10px;
+    gap: 4px;
+  }
+  .pomo-tool-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    font-size: 12px;
+  }
+  .pomo-shortcuts-card {
+    top: 88px;
+    right: 10px;
+    left: 10px;
+    width: auto;
+    max-width: calc(100vw - 20px);
+  }
+  .pomo-ring-box[data-clock-style="flip"],
+  .pomo-ring-box[data-clock-style="minimal"] {
+    width: 100%;
+    min-width: 0;
+    min-height: 165px;
+    padding: 6px 0;
+  }
+  .pomo-flip-wrap {
+    gap: 5px;
+  }
+  .pomo-flip-card {
+    min-width: 66px;
+    padding: 11px 10px;
+    border-radius: 12px;
+  }
+  .pomo-flip-digits {
+    font-size: 40px;
+  }
+  .pomo-flip-wrap.is-long .pomo-flip-card {
+    min-width: 52px;
+    padding: 9px 7px;
+  }
+  .pomo-flip-wrap.is-long .pomo-flip-digits {
+    font-size: 30px;
+  }
+  .pomo-flip-sep {
+    font-size: 28px;
+  }
+  .pomo-minimal-clock {
+    min-width: 0;
+    width: 100%;
+  }
+  .pomo-minimal-digits {
+    font-size: 58px;
+  }
+  .pomo-minimal-digits.is-long {
+    font-size: 40px;
+  }
+  .pomo-clock-pills {
+    grid-template-columns: 1fr;
+  }
+  .music-panel.pomo-music-popover {
+    width: calc(100vw - 20px) !important;
+    max-width: calc(100vw - 20px) !important;
+    left: 10px !important;
+    right: 10px !important;
+    padding: 12px;
+  }
+  .studyos-mini-timer-bar {
+    left: 10px !important;
+    right: 10px !important;
+    bottom: 10px !important;
+    width: auto;
+    max-width: calc(100vw - 20px);
+    padding: 7px 9px;
+    gap: 6px;
+  }
+  .mini-timer-label {
+    max-width: 90px;
+  }
+  .mini-timer-btn {
+    padding: 0 7px;
+    font-size: 11px;
+  }
 }
