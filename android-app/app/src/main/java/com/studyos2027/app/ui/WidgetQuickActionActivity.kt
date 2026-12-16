@@ -1155,6 +1155,7 @@ class WidgetQuickActionActivity : AppCompatActivity() {
     }
 
     private fun commitAndRefreshWidgets() {
+        com.studyos2027.app.data.AppSyncBus.notifyUpdated()
         WidgetUpdater.updateAllWidgets(this)
         StudyOSAlarmScheduler.rescheduleAll(this)
         WidgetSyncWorker.enqueueImmediateSync(this)

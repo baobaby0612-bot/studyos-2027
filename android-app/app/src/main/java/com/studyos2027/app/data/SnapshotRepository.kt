@@ -104,10 +104,12 @@ class SnapshotRepository(context: Context) : CalendarStateStorage {
             .putLong(KEY_LAST_SYNC_AT, syncAt)
             .putString(KEY_LAST_SYNC_ERROR, "")
             .apply()
+        AppSyncBus.notifyUpdated(syncAt)
     }
 
     override fun saveSyncError(message: String) {
         prefs.edit().putString(KEY_LAST_SYNC_ERROR, message).apply()
+        AppSyncBus.notifyUpdated()
     }
 
     fun loadCachedSnapshot(): WidgetSnapshot {
@@ -193,6 +195,7 @@ class SnapshotRepository(context: Context) : CalendarStateStorage {
             todayIso = LocalDate.now().toString()
         )
         prefs.edit().putString(KEY_SNAPSHOT_JSON, rebuiltSnapshot.toString()).apply()
+        AppSyncBus.notifyUpdated()
         return true
     }
 

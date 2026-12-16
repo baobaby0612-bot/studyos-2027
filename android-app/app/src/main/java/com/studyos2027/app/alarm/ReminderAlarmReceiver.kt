@@ -2,6 +2,7 @@ package com.studyos2027.app.alarm
 
 import android.Manifest
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -11,7 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.studyos2027.app.R
 import com.studyos2027.app.data.SnapshotRepository
-import com.studyos2027.app.ui.DeepLinkHelper
+import com.studyos2027.app.ui.MainActivity
 import java.time.LocalDate
 
 class ReminderAlarmReceiver : BroadcastReceiver() {
@@ -66,10 +67,19 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
             if (kind == KIND_JOURNAL) {
-                val openJournalPi = DeepLinkHelper.createWebPendingIntent(
-                    context,
-                    notifId + 1,
-                    "?tab=journal&date=$isoDate"
+                val openJournalPi = createMainPendingIntent(
+                    context = context,
+                    requestCode = notifId + 1,
+                    tab = MainActivity.TAB_STUDYOS,
+                    isoDate = isoDate,
+                    webPath = "?tab=journal&date=$isoDate"
+                )
+                val openTodayPi = createMainPendingIntent(
+                    context = context,
+                    requestCode = notifId + 2,
+                    tab = MainActivity.TAB_TODAY,
+                    isoDate = isoDate,
+                    webPath = null
                 )
                 val notif = NotificationCompat.Builder(context, StudyOSAlarmScheduler.CHANNEL_JOURNAL)
                     .setSmallIcon(R.drawable.ic_studyos_notif)
@@ -80,18 +90,23 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                     .setAutoCancel(true)
                     .setContentIntent(openJournalPi)
                     .addAction(0, "✍️ Viết ngay", openJournalPi)
+                    .addAction(0, "🏠 Hôm nay", openTodayPi)
                     .build()
                 nm.notify(notifId, notif)
             } else {
-                val openCalPi = DeepLinkHelper.createWebPendingIntent(
-                    context,
-                    notifId + 1,
-                    "?tab=calendar&view=day&date=$isoDate"
+                val openCalPi = createMainPendingIntent(
+                    context = context,
+                    requestCode = notifId + 1,
+                    tab = MainActivity.TAB_CALENDAR,
+                    isoDate = isoDate,
+                    webPath = null
                 )
-                val openFocusPi = DeepLinkHelper.createWebPendingIntent(
-                    context,
-                    notifId + 2,
-                    "?tab=pomodoro"
+                val openFocusPi = createMainPendingIntent(
+                    context = context,
+                    requestCode = notifId + 2,
+                    tab = MainActivity.TAB_STUDYOS,
+                    isoDate = isoDate,
+                    webPath = "?tab=pomodoro"
                 )
                 val notif = NotificationCompat.Builder(context, StudyOSAlarmScheduler.CHANNEL_SCHEDULE)
                     .setSmallIcon(R.drawable.ic_studyos_notif)
@@ -106,6 +121,29 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                     .build()
                 nm.notify(notifId, notif)
             }
+        }
+
+        private fun createMainPendingIntent(
+            context: Context,
+            requestCode: Int,
+            tab: String,
+            isoDate: String,
+            webPath: String?
+        ): PendingIntent {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(MainActivity.EXTRA_OPEN_TAB, tab)
+                putExtra(MainActivity.EXTRA_OPEN_DATE, isoDate)
+                if (!webPath.isNullOrBlank()) {
+                    putExtra(MainActivity.EXTRA_WEB_PATH, webPath)
+                }
+            }
+            return PendingIntent.getActivity(
+                context,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
         }
 
         fun fireTestNotification(context: Context) {
