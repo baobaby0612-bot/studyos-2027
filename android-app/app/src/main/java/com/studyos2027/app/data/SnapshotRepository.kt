@@ -200,6 +200,35 @@ class SnapshotRepository(context: Context) : CalendarStateStorage {
     }
 
     @Synchronized
+    fun saveCalendarFromWeb(calendarJson: JSONObject) {
+        val updatedAt = calendarJson.optLong("updatedAt", System.currentTimeMillis()).let {
+            if (it > 0L) it else System.currentTimeMillis()
+        }
+        calendarStore.saveCalendarJson(calendarJson, updatedAt)
+        val baseSnapshot = loadCachedSnapshotJson()
+        val rebuiltSnapshot = calendarStore.buildSnapshotFromCalendar(
+            calendarJson = calendarJson,
+            baseSnapshotJson = baseSnapshot,
+            todayIso = LocalDate.now().toString()
+        )
+        prefs.edit()
+            .putString(KEY_SNAPSHOT_JSON, rebuiltSnapshot.toString())
+            .putLong(KEY_LAST_SYNC_AT, System.currentTimeMillis())
+            .putString(KEY_LAST_SYNC_ERROR, "")
+            .apply()
+        AppSyncBus.notifyUpdated(updatedAt, fromWeb = true)
+    }
+
+    @Synchronized
+    fun saveSnapshotFromWeb(snapshotJson: JSONObject) {
+        prefs.edit()
+            .putString(KEY_SNAPSHOT_JSON, snapshotJson.toString())
+            .putLong(KEY_LAST_SYNC_AT, System.currentTimeMillis())
+            .apply()
+        AppSyncBus.notifyUpdated(fromWeb = true)
+    }
+
+    @Synchronized
     fun toggleGoalOptimistic(isoDate: String, goalId: String, goalIndex: Int): Boolean {
         val json = loadCachedSnapshotJson() ?: return false
         val goalsByDate = json.optJSONObject("goalsByDate") ?: return false

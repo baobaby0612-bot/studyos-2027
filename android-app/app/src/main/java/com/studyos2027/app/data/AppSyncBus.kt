@@ -15,7 +15,16 @@ object AppSyncBus {
     )
     val events: SharedFlow<Long> = _events.asSharedFlow()
 
-    fun notifyUpdated(timestamp: Long = System.currentTimeMillis()) {
+    private val _nativeOriginEvents = MutableSharedFlow<Long>(
+        replay = 0,
+        extraBufferCapacity = 64
+    )
+    val nativeOriginEvents: SharedFlow<Long> = _nativeOriginEvents.asSharedFlow()
+
+    fun notifyUpdated(timestamp: Long = System.currentTimeMillis(), fromWeb: Boolean = false) {
         _events.tryEmit(timestamp)
+        if (!fromWeb) {
+            _nativeOriginEvents.tryEmit(timestamp)
+        }
     }
 }

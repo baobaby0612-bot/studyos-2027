@@ -1,24 +1,6 @@
 /* ============================================================================
-   StudyOS 2027 — Firebase Real-Time Sync (Firestore + Google Auth) & Mobile Shell
+   StudyOS 2027 — Firebase Real-Time Sync (Firestore + Google Auth) & Native Bridge
 ============================================================================ */
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  signInWithPopup,
-  signInWithRedirect,
-  getRedirectResult,
-  signOut,
-  onAuthStateChanged
-} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import {
-  getFirestore,
-  doc,
-  getDoc,
-  setDoc,
-  onSnapshot
-} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-
 // ================== FIREBASE CONFIG ==================
 const firebaseConfig = {
   apiKey: "AIzaSyADd6iS8ls9aV4BxUnBVsZKHKUKK2u-G6U",
@@ -33,21 +15,108 @@ const firebaseConfig = {
 const CLIENT_ID = 'dev_' + Math.random().toString(36).slice(2, 10);
 const MAX_DOC_BYTES = 850 * 1024;
 
+let fbSdk = null;
 let auth = null;
 let db = null;
 let currentUser = null;
 let unsubscribers = [];
 let pushTimer = null;
 let isApplyingRemote = false;
+let nativeAuthInfo = null;
+let nativeCbSeq = 0;
+const nativePendingCallbacks = new Map();
 
 const isConfigured =
   firebaseConfig.apiKey &&
   !firebaseConfig.apiKey.includes('DAN_API_KEY');
 
-if (isConfigured) {
-  const app = initializeApp(firebaseConfig);
-  auth = getAuth(app);
-  db = getFirestore(app);
+function getNativeBridge() {
+  const b = window.StudyOSNativeBridge;
+  if (!b || typeof b.isInNativeApp !== 'function') return null;
+  try {
+    return b.isInNativeApp() ? b : null;
+  } catch {
+    return null;
+  }
+}
+
+function isNativeBridgeMode() {
+  return Boolean(getNativeBridge());
+}
+
+function readNativeAuthInfo() {
+  const bridge = getNativeBridge();
+  if (!bridge || typeof bridge.getAuthInfo !== 'function') {
+    nativeAuthInfo = null;
+    return null;
+  }
+  try {
+    const raw = bridge.getAuthInfo();
+    const parsed = raw ? JSON.parse(raw) : null;
+    nativeAuthInfo = parsed && typeof parsed === 'object'
+      ? {
+          paired: Boolean(parsed.paired),
+          uid: String(parsed.uid || ''),
+          email: String(parsed.email || ''),
+          displayName: String(parsed.displayName || '')
+        }
+      : { paired: false, uid: '', email: '', displayName: '' };
+  } catch {
+    nativeAuthInfo = { paired: false, uid: '', email: '', displayName: '' };
+  }
+  return nativeAuthInfo;
+}
+
+function canSyncToCloud() {
+  if (isNativeBridgeMode()) {
+    return Boolean(nativeAuthInfo && nativeAuthInfo.paired);
+  }
+  return Boolean(currentUser && db);
+}
+
+function invokeNativeAsync(invoker, prefix = 'nb', timeoutMs = 25000) {
+  return new Promise((resolve, reject) => {
+    const cbId = `${prefix}_${Date.now()}_${++nativeCbSeq}`;
+    const timer = setTimeout(() => {
+      nativePendingCallbacks.delete(cbId);
+      reject(new Error('Native bridge timeout'));
+    }, timeoutMs);
+    nativePendingCallbacks.set(cbId, { resolve, reject, timer });
+    try {
+      invoker(cbId);
+    } catch (err) {
+      clearTimeout(timer);
+      nativePendingCallbacks.delete(cbId);
+      reject(err);
+    }
+  });
+}
+
+function settleNativeCallback(callbackId, rawPayload) {
+  const entry = nativePendingCallbacks.get(callbackId);
+  if (!entry) return;
+  nativePendingCallbacks.delete(callbackId);
+  clearTimeout(entry.timer);
+  try {
+    const parsed = typeof rawPayload === 'string' ? JSON.parse(rawPayload) : rawPayload;
+    entry.resolve(parsed);
+  } catch (err) {
+    entry.reject(err);
+  }
+}
+
+window.__onStudyOSNativeDocs = settleNativeCallback;
+window.__onStudyOSNativePushResult = settleNativeCallback;
+
+async function loadFirebaseSdk() {
+  if (fbSdk) return fbSdk;
+  const [appMod, authMod, fsMod] = await Promise.all([
+    import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js'),
+    import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js'),
+    import('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js')
+  ]);
+  fbSdk = { ...appMod, ...authMod, ...fsMod };
+  return fbSdk;
 }
 
 // ================= UI ĐỒNG BỘ TRÊN SIDEBAR =================
@@ -87,7 +156,7 @@ function injectSyncPanel() {
   document.getElementById('btn-google-signin').addEventListener('click', handleSignIn);
   document.getElementById('btn-google-signout').addEventListener('click', handleSignOut);
   document.getElementById('btn-sync-now').addEventListener('click', () => {
-    if (!currentUser) return;
+    if (!canSyncToCloud()) return;
     pushAllToCloud(true);
     pushFinanceToCloud();
     pushJournalToCloud();
@@ -103,18 +172,23 @@ function setSyncStatus(text, type = 'muted') {
 }
 
 async function handleSignIn() {
-  if (!isConfigured || !auth) {
+  const bridge = getNativeBridge();
+  if (bridge) {
+    bridge.openNativeTab?.('settings');
+    return;
+  }
+  if (!isConfigured || !auth || !fbSdk) {
     showToast('Bạn chưa dán firebaseConfig vào đầu file sync.js!');
     return;
   }
-  const provider = new GoogleAuthProvider();
+  const provider = new fbSdk.GoogleAuthProvider();
   try {
     setSyncStatus('Đang đăng nhập...', 'syncing');
-    await signInWithPopup(auth, provider);
+    await fbSdk.signInWithPopup(auth, provider);
   } catch (err) {
     if (err.code === 'auth/popup-blocked' || err.code === 'auth/popup-closed-by-user') {
       try {
-        await signInWithRedirect(auth, provider);
+        await fbSdk.signInWithRedirect(auth, provider);
       } catch {
         setSyncStatus('Lỗi đăng nhập', 'error');
         showToast('Không thể đăng nhập Google. Kiểm tra lại Authorized domains trên Firebase.');
@@ -127,7 +201,12 @@ async function handleSignIn() {
 }
 
 async function handleSignOut() {
-  if (!auth) return;
+  const bridge = getNativeBridge();
+  if (bridge) {
+    bridge.openNativeTab?.('settings');
+    return;
+  }
+  if (!auth || !fbSdk) return;
   const ok = await askConfirm({
     title: 'Đăng xuất tài khoản Google?',
     message: 'Dữ liệu hiện tại vẫn được giữ trên máy này nhưng sẽ tạm ngừng đồng bộ cho đến khi bạn đăng nhập lại.',
@@ -135,13 +214,13 @@ async function handleSignOut() {
   });
   if (!ok) return;
   stopCloudListeners();
-  await signOut(auth);
+  await fbSdk.signOut(auth);
   showToast('Đã đăng xuất.');
 }
 
 // ================= CHIA GÓI DỮ LIỆU & ĐỒNG BỘ 2 CHIỀU =================
 function getUserDocRef(section) {
-  return doc(db, 'users', currentUser.uid, 'studyos', section);
+  return fbSdk.doc(db, 'users', currentUser.uid, 'studyos', section);
 }
 
 function buildCalendarPayload() {
@@ -235,16 +314,106 @@ function sanitizeBridgePayload(value) {
   return String(value);
 }
 
+async function nativePushDoc(section, payload) {
+  const bridge = getNativeBridge();
+  if (!bridge || typeof bridge.pushDoc !== 'function') return { ok: false, error: 'Bridge unavailable' };
+  const cleanPayload = sanitizeBridgePayload(payload);
+  return invokeNativeAsync(
+    (cbId) => bridge.pushDoc(section, JSON.stringify(cleanPayload), cbId),
+    `push_${section}`
+  );
+}
+
+async function nativePushChunkedList(baseName, items) {
+  const bridge = getNativeBridge();
+  if (!bridge || typeof bridge.pushChunkedList !== 'function') return { ok: false, error: 'Bridge unavailable' };
+  const cleanItems = (Array.isArray(items) ? items : []).map(sanitizeBridgePayload);
+  return invokeNativeAsync(
+    (cbId) => bridge.pushChunkedList(baseName, JSON.stringify(cleanItems), cbId),
+    `pushlist_${baseName}`
+  );
+}
+
+function syncNativeLocalCalendarCache() {
+  const bridge = getNativeBridge();
+  if (!bridge) return;
+  try {
+    if (typeof bridge.syncCalendarCache === 'function') {
+      bridge.syncCalendarCache(JSON.stringify(sanitizeBridgePayload(buildCalendarPayload())));
+    }
+    if (typeof bridge.notifyCalendarChanged === 'function') {
+      bridge.notifyCalendarChanged();
+    }
+  } catch (err) {
+    console.warn('syncNativeLocalCalendarCache error:', err);
+  }
+}
+
 async function pushAllToCloud(showDoneToast = false) {
-  if (!currentUser || !db || isApplyingRemote) return;
+  if (isApplyingRemote) return;
+  if (isNativeBridgeMode()) {
+    if (!canSyncToCloud()) {
+      syncNativeLocalCalendarCache();
+      if (showDoneToast && typeof showToast === 'function') {
+        showToast('Hãy ghép nối Google ở Tab Cài đặt để đồng bộ lên đám mây.');
+      }
+      return;
+    }
+    try {
+      setSyncStatus('↻ Đang đồng bộ...', 'syncing');
+      const ops = [
+        nativePushDoc('calendar', buildCalendarPayload()),
+        nativePushDoc('exams', buildExamsPayload()),
+        nativePushDoc('pomodoro', buildPomoPayload()),
+        nativePushDoc('mastery', buildMasteryPayload()),
+        nativePushDoc('resources', buildResourcesPayload())
+      ];
+      if (
+        (window.__studyosHsgBridgeDirty || showDoneToast) &&
+        window.StudyOSHsgSetsSync &&
+        typeof window.StudyOSHsgSetsSync.buildStudyOSBridgePayload === 'function'
+      ) {
+        const bridgePayload = sanitizeBridgePayload({
+          ...window.StudyOSHsgSetsSync.buildStudyOSBridgePayload(),
+          clientId: CLIENT_ID
+        });
+        ops.push(
+          nativePushDoc('studyos_hsg_sets_bridge', bridgePayload).then((r) => {
+            if (r?.ok) window.__studyosHsgBridgeDirty = false;
+            return r;
+          })
+        );
+      }
+      const results = await Promise.all(ops);
+      getNativeBridge()?.notifyCalendarChanged?.();
+      const firstErr = results.find(r => r && r.ok === false);
+      if (firstErr) {
+        setSyncStatus('Lỗi đồng bộ', 'error');
+        if (showDoneToast && typeof showToast === 'function') {
+          showToast(firstErr.error || 'Lỗi đồng bộ qua Native Bridge.');
+        }
+        return;
+      }
+      scheduleWidgetSnapshotPush();
+      setSyncStatus('● Đã đồng bộ', 'ok');
+      if (showDoneToast) showToast('Đã đồng bộ dữ liệu lên đám mây!');
+    } catch (err) {
+      console.error('Native bridge push error:', err);
+      setSyncStatus('Lỗi đồng bộ', 'error');
+      if (showDoneToast) showToast('Lỗi đồng bộ qua Native Bridge.');
+    }
+    return;
+  }
+
+  if (!currentUser || !db || !fbSdk) return;
   try {
     setSyncStatus('↻ Đang đồng bộ...', 'syncing');
     const ops = [
-      setDoc(getUserDocRef('calendar'), buildCalendarPayload()),
-      setDoc(getUserDocRef('exams'), buildExamsPayload()),
-      setDoc(getUserDocRef('pomodoro'), buildPomoPayload()),
-      setDoc(getUserDocRef('mastery'), buildMasteryPayload()),
-      setDoc(getUserDocRef('resources'), buildResourcesPayload())
+      fbSdk.setDoc(getUserDocRef('calendar'), buildCalendarPayload()),
+      fbSdk.setDoc(getUserDocRef('exams'), buildExamsPayload()),
+      fbSdk.setDoc(getUserDocRef('pomodoro'), buildPomoPayload()),
+      fbSdk.setDoc(getUserDocRef('mastery'), buildMasteryPayload()),
+      fbSdk.setDoc(getUserDocRef('resources'), buildResourcesPayload())
     ];
 
     if (
@@ -257,7 +426,7 @@ async function pushAllToCloud(showDoneToast = false) {
         clientId: CLIENT_ID
       });
       ops.push(
-        setDoc(getUserDocRef('studyos_hsg_sets_bridge'), bridgePayload).then(() => {
+        fbSdk.setDoc(getUserDocRef('studyos_hsg_sets_bridge'), bridgePayload).then(() => {
           window.__studyosHsgBridgeDirty = false;
         })
       );
@@ -275,7 +444,16 @@ async function pushAllToCloud(showDoneToast = false) {
 }
 
 function scheduleCloudPush() {
-  if (!currentUser || !db || isApplyingRemote) return;
+  if (isApplyingRemote) return;
+  if (isNativeBridgeMode()) {
+    syncNativeLocalCalendarCache();
+    if (!canSyncToCloud()) return;
+    clearTimeout(pushTimer);
+    setSyncStatus('↻ Chờ lưu...', 'syncing');
+    pushTimer = setTimeout(() => pushAllToCloud(false), 700);
+    return;
+  }
+  if (!currentUser || !db) return;
   clearTimeout(pushTimer);
   setSyncStatus('↻ Chờ lưu...', 'syncing');
   pushTimer = setTimeout(() => pushAllToCloud(false), 700);
@@ -302,6 +480,143 @@ function stopCloudListeners() {
 
 let lastAppliedHsgMetaStamp = 0;
 
+async function nativePullAllDocs() {
+  const bridge = getNativeBridge();
+  if (!bridge || typeof bridge.pullAllDocs !== 'function') return;
+  setSyncStatus(canSyncToCloud() ? '↻ Đang kết nối...' : 'Chưa ghép nối', canSyncToCloud() ? 'syncing' : 'muted');
+
+  try {
+    const res = await invokeNativeAsync((cbId) => bridge.pullAllDocs(cbId), 'pull_all', 30000);
+    const docs = (res && res.docs && typeof res.docs === 'object') ? res.docs : {};
+
+    if (!res?.paired) {
+      if (docs.calendar && typeof docs.calendar === 'object') {
+        isApplyingRemote = true;
+        applyRemoteCalendar(docs.calendar);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        isApplyingRemote = false;
+        refreshAllViewsAfterRemote();
+      }
+      setSyncStatus('Chưa ghép nối', 'muted');
+      return;
+    }
+
+    const hasCloudData = Boolean(
+      docs.calendar || docs.exams || docs.pomodoro || docs.mastery || docs.resources
+    );
+
+    if (res.ok && !hasCloudData) {
+      await pushAllToCloud(false);
+    } else if (hasCloudData) {
+      isApplyingRemote = true;
+      if (docs.calendar) applyRemoteCalendar(docs.calendar);
+      if (docs.exams) applyRemoteExams(docs.exams);
+      if (docs.pomodoro) applyRemotePomo(docs.pomodoro);
+      if (docs.mastery) applyRemoteMastery(docs.mastery);
+      if (docs.resources) applyRemoteResources(docs.resources);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      isApplyingRemote = false;
+      refreshAllViewsAfterRemote();
+
+      if (res.ok && !docs.resources && Array.isArray(state.resources)) {
+        nativePushDoc('resources', buildResourcesPayload()).catch(() => {});
+      }
+    }
+
+    if (docs.hsg_progress) {
+      applyRemoteHsgProgress(docs.hsg_progress);
+    }
+    if (docs.hsg_exam_inbox) {
+      processHsgExamInbox(docs.hsg_exam_inbox);
+    }
+    if (docs.studyos_hsg_sets_bridge) {
+      window.__studyosHsgBridgeLastCloudStamp = Number(docs.studyos_hsg_sets_bridge?.updatedAt) || 0;
+    }
+    if (docs.hsg_exam_sets_meta && window.StudyOSHsgSetsSync?.reconcileFromHsgMeta) {
+      const hsgMetaData = docs.hsg_exam_sets_meta;
+      const incomingStamp = Number(hsgMetaData?.updatedAt) || 0;
+      if (incomingStamp > lastAppliedHsgMetaStamp || lastAppliedHsgMetaStamp === 0) {
+        lastAppliedHsgMetaStamp = incomingStamp || Date.now();
+        isApplyingRemote = true;
+        try {
+          window.StudyOSHsgSetsSync.reconcileFromHsgMeta(hsgMetaData, { fromCloud: true });
+        } finally {
+          isApplyingRemote = false;
+        }
+        refreshAllViewsAfterRemote();
+      }
+    }
+
+    if (window.StudyOSFinance && typeof window.StudyOSFinance.mergeRemote === 'function') {
+      const finParts = {};
+      if (docs.finance_settings) {
+        finParts.settings = docs.finance_settings.settings;
+        finParts.settingsUpdatedAt = docs.finance_settings.settingsUpdatedAt;
+        finParts.tombstones = docs.finance_settings.tombstones;
+      }
+      if (docs.finance_incomes && Array.isArray(docs.finance_incomes.items)) {
+        finParts.incomes = docs.finance_incomes.items;
+      }
+      if (docs.finance_expenses && Array.isArray(docs.finance_expenses.items)) {
+        finParts.expenses = docs.finance_expenses.items;
+      }
+      if (Object.keys(finParts).length) {
+        await applyRemoteFinance(finParts);
+      }
+      const finSnap = window.StudyOSFinance.getSyncSnapshot?.();
+      if (res.ok && finSnap && (finSnap.incomes.length || finSnap.expenses.length || finSnap.settingsUpdatedAt || Object.keys(finSnap.tombstones).length) && !docs.finance_settings && !docs.finance_incomes && !docs.finance_expenses) {
+        pushFinanceToCloud();
+      }
+    }
+
+    if (window.StudyOSJournal && typeof window.StudyOSJournal.mergeRemote === 'function') {
+      const jrnParts = {};
+      if (docs.journal_settings) {
+        jrnParts.settings = docs.journal_settings.settings;
+        jrnParts.settingsUpdatedAt = docs.journal_settings.settingsUpdatedAt;
+        jrnParts.tombstones = docs.journal_settings.tombstones;
+      }
+      if (docs.journal && Array.isArray(docs.journal.items)) {
+        jrnParts.items = docs.journal.items;
+      }
+      if (Object.keys(jrnParts).length) {
+        await applyRemoteJournal(jrnParts);
+      }
+      const jrnSnap = window.StudyOSJournal.getSyncSnapshot?.();
+      if (res.ok && jrnSnap && (jrnSnap.items.length || jrnSnap.settingsUpdatedAt || Object.keys(jrnSnap.tombstones).length) && !docs.journal_settings && !docs.journal) {
+        pushJournalToCloud();
+      }
+    }
+
+    if (res?.ok) {
+      scheduleWidgetSnapshotPush();
+      setSyncStatus('● Đã đồng bộ', 'ok');
+    } else {
+      setSyncStatus('Ngoại tuyến', 'muted');
+    }
+  } catch (err) {
+    console.error('Native pull error:', err);
+    setSyncStatus('Ngoại tuyến', 'muted');
+  }
+}
+
+window.__onStudyOSNativeCalendarUpdated = function (calendarPayload) {
+  try {
+    const data = typeof calendarPayload === 'string' ? JSON.parse(calendarPayload) : calendarPayload;
+    if (!data || typeof data !== 'object') return;
+    if (data.clientId && data.clientId === CLIENT_ID) return;
+    isApplyingRemote = true;
+    applyRemoteCalendar(data);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    isApplyingRemote = false;
+    refreshAllViewsAfterRemote();
+    if (canSyncToCloud()) setSyncStatus('● Đã đồng bộ', 'ok');
+  } catch (err) {
+    console.error('Apply native calendar update error:', err);
+    isApplyingRemote = false;
+  }
+};
+
 async function startCloudSync() {
   stopCloudListeners();
   setSyncStatus('↻ Đang kết nối...', 'syncing');
@@ -319,15 +634,15 @@ async function startCloudSync() {
       hsgMetaSnap,
       hsgBridgeSnap
     ] = await Promise.all([
-      getDoc(getUserDocRef('calendar')),
-      getDoc(getUserDocRef('exams')),
-      getDoc(getUserDocRef('pomodoro')),
-      getDoc(getUserDocRef('mastery')),
-      getDoc(getUserDocRef('resources')),
-      getDoc(getUserDocRef('hsg_progress')),
-      getDoc(getUserDocRef('hsg_exam_inbox')),
-      getDoc(getUserDocRef('hsg_exam_sets_meta')),
-      getDoc(getUserDocRef('studyos_hsg_sets_bridge'))
+      fbSdk.getDoc(getUserDocRef('calendar')),
+      fbSdk.getDoc(getUserDocRef('exams')),
+      fbSdk.getDoc(getUserDocRef('pomodoro')),
+      fbSdk.getDoc(getUserDocRef('mastery')),
+      fbSdk.getDoc(getUserDocRef('resources')),
+      fbSdk.getDoc(getUserDocRef('hsg_progress')),
+      fbSdk.getDoc(getUserDocRef('hsg_exam_inbox')),
+      fbSdk.getDoc(getUserDocRef('hsg_exam_sets_meta')),
+      fbSdk.getDoc(getUserDocRef('studyos_hsg_sets_bridge'))
     ]);
 
     const hasCloudData = calSnap.exists() || examSnap.exists() || pomoSnap.exists() || masterySnap.exists() || resSnap.exists();
@@ -348,7 +663,7 @@ async function startCloudSync() {
 
       // Nếu người dùng cũ đã có 4 doc kia trên cloud nhưng chưa có doc resources -> đẩy lên lần đầu
       if (!resSnap.exists() && Array.isArray(state.resources)) {
-        setDoc(getUserDocRef('resources'), buildResourcesPayload()).catch(() => {});
+        fbSdk.setDoc(getUserDocRef('resources'), buildResourcesPayload()).catch(() => {});
       }
     }
 
@@ -376,7 +691,7 @@ async function startCloudSync() {
       }
     }
 
-    const listenDoc = (name, applyFn) => onSnapshot(getUserDocRef(name), (snap) => {
+    const listenDoc = (name, applyFn) => fbSdk.onSnapshot(getUserDocRef(name), (snap) => {
       if (!snap.exists()) return;
       const data = snap.data();
       if (data.clientId === CLIENT_ID) return;
@@ -388,17 +703,17 @@ async function startCloudSync() {
       setSyncStatus('● Đã đồng bộ', 'ok');
     });
 
-    const unsubHsgProg = onSnapshot(getUserDocRef('hsg_progress'), (snap) => {
+    const unsubHsgProg = fbSdk.onSnapshot(getUserDocRef('hsg_progress'), (snap) => {
       if (!snap.exists()) return;
       applyRemoteHsgProgress(snap.data());
     });
 
-    const unsubHsgInbox = onSnapshot(getUserDocRef('hsg_exam_inbox'), (snap) => {
+    const unsubHsgInbox = fbSdk.onSnapshot(getUserDocRef('hsg_exam_inbox'), (snap) => {
       if (!snap.exists()) return;
       processHsgExamInbox(snap.data());
     });
 
-    const unsubHsgMeta = onSnapshot(getUserDocRef('hsg_exam_sets_meta'), (snap) => {
+    const unsubHsgMeta = fbSdk.onSnapshot(getUserDocRef('hsg_exam_sets_meta'), (snap) => {
       if (!snap.exists()) return;
       const data = snap.data();
       if (!data || data.clientId === CLIENT_ID) return;
@@ -417,7 +732,7 @@ async function startCloudSync() {
       setSyncStatus('● Đã đồng bộ', 'ok');
     });
 
-    const unsubWidgetActions = onSnapshot(getUserDocRef('widget_actions'), (snap) => {
+    const unsubWidgetActions = fbSdk.onSnapshot(getUserDocRef('widget_actions'), (snap) => {
       if (!snap.exists()) return;
       const data = snap.data();
       if (!data || data.clientId === CLIENT_ID) return;
@@ -609,10 +924,19 @@ function processHsgExamInbox(data) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {}
-    if (currentUser && db) {
+    if (isNativeBridgeMode()) {
+      if (canSyncToCloud()) {
+        Promise.all([
+          nativePushDoc('exams', buildExamsPayload()),
+          nativePushDoc('calendar', buildCalendarPayload())
+        ]).catch((err) => console.error('Push imported HSG exams error:', err));
+      } else {
+        syncNativeLocalCalendarCache();
+      }
+    } else if (currentUser && db && fbSdk) {
       Promise.all([
-        setDoc(getUserDocRef('exams'), buildExamsPayload()),
-        setDoc(getUserDocRef('calendar'), buildCalendarPayload())
+        fbSdk.setDoc(getUserDocRef('exams'), buildExamsPayload()),
+        fbSdk.setDoc(getUserDocRef('calendar'), buildCalendarPayload())
       ]).catch((err) => console.error('Push imported HSG exams error:', err));
     }
     if (typeof renderExamsTable === 'function') renderExamsTable();
@@ -663,7 +987,7 @@ function finChunkItems(items) {
 async function finPushList(name, items) {
   const stamp = Date.now();
   const chunks = finChunkItems(items.map(sanitizeBridgePayload));
-  const ops = chunks.map((arr, idx) => setDoc(
+  const ops = chunks.map((arr, idx) => fbSdk.setDoc(
     getUserDocRef(idx === 0 ? name : `${name}_c${idx}`),
     { items: arr, chunkCount: chunks.length, updatedAt: stamp, clientId: CLIENT_ID }
   ));
@@ -673,19 +997,30 @@ async function finPushList(name, items) {
 
 async function pushFinanceToCloud() {
   const fin = window.StudyOSFinance;
-  if (!currentUser || !db || !fin || typeof fin.getSyncSnapshot !== 'function') return;
+  if (!canSyncToCloud() || !fin || typeof fin.getSyncSnapshot !== 'function') return;
   const snap = fin.getSyncSnapshot();
   const stamp = Date.now();
   finLastStamp.finance_settings = stamp;
   try {
+    const settingsPayload = sanitizeBridgePayload({
+      settings: snap.settings,
+      settingsUpdatedAt: snap.settingsUpdatedAt,
+      tombstones: snap.tombstones,
+      updatedAt: stamp,
+      clientId: CLIENT_ID
+    });
+    if (isNativeBridgeMode()) {
+      finLastStamp.finance_incomes = stamp;
+      finLastStamp.finance_expenses = stamp;
+      await Promise.all([
+        nativePushDoc('finance_settings', settingsPayload),
+        nativePushChunkedList('finance_incomes', snap.incomes || []),
+        nativePushChunkedList('finance_expenses', snap.expenses || [])
+      ]);
+      return;
+    }
     await Promise.all([
-      setDoc(getUserDocRef('finance_settings'), sanitizeBridgePayload({
-        settings: snap.settings,
-        settingsUpdatedAt: snap.settingsUpdatedAt,
-        tombstones: snap.tombstones,
-        updatedAt: stamp,
-        clientId: CLIENT_ID
-      })),
+      fbSdk.setDoc(getUserDocRef('finance_settings'), settingsPayload),
       finPushList('finance_incomes', snap.incomes),
       finPushList('finance_expenses', snap.expenses)
     ]);
@@ -695,7 +1030,7 @@ async function pushFinanceToCloud() {
 }
 
 function scheduleFinancePush() {
-  if (!currentUser || !db || finApplying) return;
+  if (!canSyncToCloud() || finApplying) return;
   clearTimeout(finPushTimer);
   finPushTimer = setTimeout(pushFinanceToCloud, 900);
 }
@@ -705,7 +1040,7 @@ async function finReadList(name, mainData) {
   const count = Math.min(Number(mainData?.chunkCount) || 1, 200);
   if (count > 1) {
     const rest = await Promise.all(
-      Array.from({ length: count - 1 }, (_, i) => getDoc(getUserDocRef(`${name}_c${i + 1}`)))
+      Array.from({ length: count - 1 }, (_, i) => fbSdk.getDoc(getUserDocRef(`${name}_c${i + 1}`)))
     );
     rest.forEach(sn => { if (sn.exists() && Array.isArray(sn.data().items)) items = items.concat(sn.data().items); });
   }
@@ -727,9 +1062,9 @@ async function startFinanceSync() {
   const fin = window.StudyOSFinance;
   if (!fin || typeof fin.mergeRemote !== 'function') return;
   const [setSnap, incSnap, expSnap] = await Promise.all([
-    getDoc(getUserDocRef('finance_settings')),
-    getDoc(getUserDocRef('finance_incomes')),
-    getDoc(getUserDocRef('finance_expenses'))
+    fbSdk.getDoc(getUserDocRef('finance_settings')),
+    fbSdk.getDoc(getUserDocRef('finance_incomes')),
+    fbSdk.getDoc(getUserDocRef('finance_expenses'))
   ]);
   const parts = {};
   if (setSnap.exists()) {
@@ -751,7 +1086,7 @@ async function startFinanceSync() {
     pushFinanceToCloud();
   }
 
-  const listen = (name) => onSnapshot(getUserDocRef(name), async (sn) => {
+  const listen = (name) => fbSdk.onSnapshot(getUserDocRef(name), async (sn) => {
     if (!sn.exists()) return;
     const d = sn.data();
     if (!d || d.clientId === CLIENT_ID) return;
@@ -807,7 +1142,7 @@ function jrnChunkItems(items) {
 async function jrnPushList(items) {
   const stamp = Date.now();
   const chunks = jrnChunkItems(items.map(sanitizeBridgePayload));
-  const ops = chunks.map((arr, idx) => setDoc(
+  const ops = chunks.map((arr, idx) => fbSdk.setDoc(
     getUserDocRef(idx === 0 ? 'journal' : `journal_c${idx}`),
     { items: arr, chunkCount: chunks.length, updatedAt: stamp, clientId: CLIENT_ID }
   ));
@@ -817,19 +1152,28 @@ async function jrnPushList(items) {
 
 async function pushJournalToCloud() {
   const jrn = window.StudyOSJournal;
-  if (!currentUser || !db || !jrn || typeof jrn.getSyncSnapshot !== 'function') return;
+  if (!canSyncToCloud() || !jrn || typeof jrn.getSyncSnapshot !== 'function') return;
   const snap = jrn.getSyncSnapshot();
   const stamp = Date.now();
   jrnLastStamp.journal_settings = stamp;
   try {
+    const settingsPayload = sanitizeBridgePayload({
+      settings: snap.settings,
+      settingsUpdatedAt: snap.settingsUpdatedAt,
+      tombstones: snap.tombstones,
+      updatedAt: stamp,
+      clientId: CLIENT_ID
+    });
+    if (isNativeBridgeMode()) {
+      jrnLastStamp.journal = stamp;
+      await Promise.all([
+        nativePushDoc('journal_settings', settingsPayload),
+        nativePushChunkedList('journal', snap.items || [])
+      ]);
+      return;
+    }
     await Promise.all([
-      setDoc(getUserDocRef('journal_settings'), sanitizeBridgePayload({
-        settings: snap.settings,
-        settingsUpdatedAt: snap.settingsUpdatedAt,
-        tombstones: snap.tombstones,
-        updatedAt: stamp,
-        clientId: CLIENT_ID
-      })),
+      fbSdk.setDoc(getUserDocRef('journal_settings'), settingsPayload),
       jrnPushList(snap.items || [])
     ]);
   } catch (err) {
@@ -838,7 +1182,7 @@ async function pushJournalToCloud() {
 }
 
 function scheduleJournalPush() {
-  if (!currentUser || !db || jrnApplying) return;
+  if (!canSyncToCloud() || jrnApplying) return;
   clearTimeout(jrnPushTimer);
   jrnPushTimer = setTimeout(pushJournalToCloud, 900);
 }
@@ -848,7 +1192,7 @@ async function jrnReadList(mainData) {
   const count = Math.min(Number(mainData?.chunkCount) || 1, 200);
   if (count > 1) {
     const rest = await Promise.all(
-      Array.from({ length: count - 1 }, (_, i) => getDoc(getUserDocRef(`journal_c${i + 1}`)))
+      Array.from({ length: count - 1 }, (_, i) => fbSdk.getDoc(getUserDocRef(`journal_c${i + 1}`)))
     );
     rest.forEach(sn => {
       if (sn.exists() && Array.isArray(sn.data().items)) items = items.concat(sn.data().items);
@@ -872,8 +1216,8 @@ async function startJournalSync() {
   const jrn = window.StudyOSJournal;
   if (!jrn || typeof jrn.mergeRemote !== 'function') return;
   const [setSnap, listSnap] = await Promise.all([
-    getDoc(getUserDocRef('journal_settings')),
-    getDoc(getUserDocRef('journal'))
+    fbSdk.getDoc(getUserDocRef('journal_settings')),
+    fbSdk.getDoc(getUserDocRef('journal'))
   ]);
   const parts = {};
   if (setSnap.exists()) {
@@ -894,7 +1238,7 @@ async function startJournalSync() {
     pushJournalToCloud();
   }
 
-  const listen = (name) => onSnapshot(getUserDocRef(name), async (sn) => {
+  const listen = (name) => fbSdk.onSnapshot(getUserDocRef(name), async (sn) => {
     if (!sn.exists()) return;
     const d = sn.data();
     if (!d || d.clientId === CLIENT_ID) return;
@@ -934,7 +1278,7 @@ window.addEventListener('studyos:widget-settings-changed', () => {
 let widgetSnapshotTimer = null;
 
 async function pushWidgetSnapshotToCloud(showDoneToast = false) {
-  if (!currentUser || !db || isApplyingRemote) return false;
+  if (!canSyncToCloud() || isApplyingRemote) return false;
   if (!window.StudyOSWidgetBridge || typeof window.StudyOSWidgetBridge.buildWidgetSnapshot !== 'function') {
     return false;
   }
@@ -944,7 +1288,14 @@ async function pushWidgetSnapshotToCloud(showDoneToast = false) {
       ...snapshot,
       clientId: CLIENT_ID
     });
-    await setDoc(getUserDocRef('widget_snapshot'), payload);
+    if (isNativeBridgeMode()) {
+      const res = await nativePushDoc('widget_snapshot', payload);
+      if (showDoneToast && typeof showToast === 'function') {
+        showToast(res?.ok ? 'Đã đồng bộ dữ liệu Widget Android!' : (res?.error || 'Không thể đồng bộ Widget.'));
+      }
+      return Boolean(res?.ok);
+    }
+    await fbSdk.setDoc(getUserDocRef('widget_snapshot'), payload);
     if (showDoneToast && typeof showToast === 'function') {
       showToast('Đã đẩy dữ liệu Widget Android lên đám mây!');
     }
@@ -959,7 +1310,7 @@ async function pushWidgetSnapshotToCloud(showDoneToast = false) {
 }
 
 function scheduleWidgetSnapshotPush() {
-  if (!currentUser || !db || isApplyingRemote) return;
+  if (!canSyncToCloud() || isApplyingRemote) return;
   clearTimeout(widgetSnapshotTimer);
   widgetSnapshotTimer = setTimeout(() => {
     pushWidgetSnapshotToCloud(false);
@@ -1105,13 +1456,25 @@ function renderAndroidAuthBanner() {
 }
 
 window.StudyOSCloudAuth = {
+  isInNativeApp() {
+    return isNativeBridgeMode();
+  },
   isSignedIn() {
+    if (isNativeBridgeMode()) return Boolean(nativeAuthInfo && nativeAuthInfo.paired);
     return Boolean(currentUser);
   },
   isAndroidAuthMode() {
     return isAndroidAuthMode;
   },
   getUserSummary() {
+    if (isNativeBridgeMode()) {
+      if (!nativeAuthInfo || !nativeAuthInfo.paired) return null;
+      return {
+        uid: nativeAuthInfo.uid || '',
+        email: nativeAuthInfo.email || '',
+        displayName: nativeAuthInfo.displayName || ''
+      };
+    }
     if (!currentUser) return null;
     return {
       uid: currentUser.uid || '',
@@ -1120,6 +1483,7 @@ window.StudyOSCloudAuth = {
     };
   },
   getPairingPayload() {
+    if (isNativeBridgeMode()) return null;
     // TUYỆT ĐỐI chỉ đọc refreshToken trong RAM lúc người dùng bấm kết nối, không lưu vào localStorage/state/.json/Firestore
     if (!currentUser || !currentUser.refreshToken) return null;
     const raw = {
@@ -1132,6 +1496,7 @@ window.StudyOSCloudAuth = {
     return encodeBase64UrlUtf8(JSON.stringify(raw));
   },
   getPairingUri() {
+    if (isNativeBridgeMode()) return null;
     return getAndroidPairingUri();
   },
   pushWidgetSnapshotNow(showDoneToast = true) {
@@ -1139,6 +1504,57 @@ window.StudyOSCloudAuth = {
   },
   triggerSignIn() {
     return handleSignIn();
+  }
+};
+
+function applyNativeAuthUi(info) {
+  const outBox = document.getElementById('sync-logged-out');
+  const inBox = document.getElementById('sync-logged-in');
+  const signInBtn = document.getElementById('btn-google-signin');
+  const signOutBtn = document.getElementById('btn-google-signout');
+
+  if (info && info.paired) {
+    outBox?.classList.add('hidden');
+    inBox?.classList.remove('hidden');
+    const av = document.getElementById('sync-user-avatar');
+    if (av) {
+      av.src = '';
+      av.style.display = 'none';
+    }
+    const nm = document.getElementById('sync-user-name');
+    if (nm) nm.textContent = info.displayName || info.email || 'StudyOS Android';
+    const em = document.getElementById('sync-user-email');
+    if (em) em.textContent = info.email || info.uid || '';
+    if (signOutBtn) signOutBtn.textContent = '⚙ Tài khoản';
+  } else {
+    outBox?.classList.remove('hidden');
+    inBox?.classList.add('hidden');
+    if (signInBtn) signInBtn.textContent = '🔗 Ghép nối trong Cài đặt';
+    setSyncStatus('Chưa ghép nối', 'muted');
+  }
+}
+
+window.__onStudyOSNativeAuthChanged = function (authPayload) {
+  try {
+    const wasPaired = Boolean(nativeAuthInfo && nativeAuthInfo.paired);
+    const parsed = typeof authPayload === 'string' ? JSON.parse(authPayload) : authPayload;
+    nativeAuthInfo = parsed && typeof parsed === 'object'
+      ? {
+          paired: Boolean(parsed.paired),
+          uid: String(parsed.uid || ''),
+          email: String(parsed.email || ''),
+          displayName: String(parsed.displayName || '')
+        }
+      : readNativeAuthInfo();
+    applyNativeAuthUi(nativeAuthInfo);
+    window.dispatchEvent(new CustomEvent('studyos:auth-changed', {
+      detail: { signedIn: Boolean(nativeAuthInfo?.paired), androidAuth: false, nativeApp: true }
+    }));
+    if (!wasPaired && nativeAuthInfo?.paired) {
+      nativePullAllDocs();
+    }
+  } catch (err) {
+    console.warn('Native auth change handler error:', err);
   }
 };
 
@@ -1230,24 +1646,46 @@ function initMobileCalendarSync() {
 }
 
 // ================= KHỞI CHẠY =================
-function initSyncModule() {
+async function initSyncModule() {
   injectSyncPanel();
   hookSaveState();
   initMobileNavigation();
   initMobileCalendarSync();
   window.StudyOSHsgSetsSync?.init?.();
+
+  if (isNativeBridgeMode()) {
+    const info = readNativeAuthInfo();
+    applyNativeAuthUi(info);
+    window.dispatchEvent(new CustomEvent('studyos:auth-changed', {
+      detail: { signedIn: Boolean(info?.paired), androidAuth: false, nativeApp: true }
+    }));
+    await nativePullAllDocs();
+    return;
+  }
+
   if (isAndroidAuthMode) {
     renderAndroidAuthBanner();
   }
 
-  if (!isConfigured || !auth) {
+  if (!isConfigured) {
     setSyncStatus('Chưa cấu hình', 'muted');
     return;
   }
 
-  getRedirectResult(auth).catch(() => {});
+  try {
+    const sdk = await loadFirebaseSdk();
+    const app = sdk.initializeApp(firebaseConfig);
+    auth = sdk.getAuth(app);
+    db = sdk.getFirestore(app);
+  } catch (err) {
+    console.error('Load Firebase SDK error:', err);
+    setSyncStatus('Ngoại tuyến', 'muted');
+    return;
+  }
 
-  onAuthStateChanged(auth, (user) => {
+  fbSdk.getRedirectResult(auth).catch(() => {});
+
+  fbSdk.onAuthStateChanged(auth, (user) => {
     currentUser = user;
     const outBox = document.getElementById('sync-logged-out');
     const inBox = document.getElementById('sync-logged-in');
@@ -1256,7 +1694,10 @@ function initSyncModule() {
       outBox?.classList.add('hidden');
       inBox?.classList.remove('hidden');
       const av = document.getElementById('sync-user-avatar');
-      if (av) av.src = user.photoURL || '';
+      if (av) {
+        av.src = user.photoURL || '';
+        av.style.display = user.photoURL ? '' : 'none';
+      }
       const nm = document.getElementById('sync-user-name');
       if (nm) nm.textContent = user.displayName || 'Tài khoản Google';
       const em = document.getElementById('sync-user-email');

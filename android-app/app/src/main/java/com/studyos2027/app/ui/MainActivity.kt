@@ -26,7 +26,7 @@ class MainActivity : AppCompatActivity() {
 
     private var todayFragment: TodayFragment? = null
     private var calendarFragment: WeekCalendarFragment? = null
-    private var studyOsFragment: StudyOSHostPlaceholderFragment? = null
+    private var studyOsFragment: StudyOSWebFragment? = null
     private var settingsFragment: SettingsFragment? = null
 
     private var currentTag: String = TAG_TODAY
@@ -72,7 +72,7 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState != null) {
             todayFragment = fm.findFragmentByTag(TAG_TODAY) as? TodayFragment
             calendarFragment = fm.findFragmentByTag(TAG_CALENDAR) as? WeekCalendarFragment
-            studyOsFragment = fm.findFragmentByTag(TAG_STUDYOS) as? StudyOSHostPlaceholderFragment
+            studyOsFragment = fm.findFragmentByTag(TAG_STUDYOS) as? StudyOSWebFragment
             settingsFragment = fm.findFragmentByTag(TAG_SETTINGS) as? SettingsFragment
         }
 
@@ -86,7 +86,7 @@ class MainActivity : AppCompatActivity() {
             tx.add(R.id.main_fragment_container, calendarFragment!!, TAG_CALENDAR).hide(calendarFragment!!)
         }
         if (studyOsFragment == null) {
-            studyOsFragment = StudyOSHostPlaceholderFragment()
+            studyOsFragment = StudyOSWebFragment()
             tx.add(R.id.main_fragment_container, studyOsFragment!!, TAG_STUDYOS).hide(studyOsFragment!!)
         }
         if (settingsFragment == null) {

@@ -1332,17 +1332,23 @@
       return;
     }
 
-    const urlTab = (params.get('tab') || '').trim().toLowerCase();
-    const urlView = (params.get('view') || '').trim().toLowerCase();
-    const urlDate = (params.get('date') || '').trim();
-    const urlAction = (params.get('action') || '').trim().toLowerCase();
-    const validTabs = ['today', 'calendar', 'mastery', 'pomodoro', 'analytics', 'journal', 'finance'];
-    const isValidDate = /^\d{4}-\d{2}-\d{2}$/.test(urlDate);
+    const applyRouteQuery = (rawSearch, replaceUrl = false) => {
+      const qStr = String(rawSearch || '').trim().replace(/^[^?]*\?/, '');
+      const qParams = new URLSearchParams(qStr);
+      const urlTab = (qParams.get('tab') || '').trim().toLowerCase();
+      const urlView = (qParams.get('view') || '').trim().toLowerCase();
+      const urlDate = (qParams.get('date') || '').trim();
+      const urlAction = (qParams.get('action') || '').trim().toLowerCase();
+      const validTabs = ['today', 'calendar', 'mastery', 'pomodoro', 'analytics', 'journal', 'finance'];
+      const isValidDate = /^\d{4}-\d{2}-\d{2}$/.test(urlDate);
 
-    if (validTabs.includes(urlTab) || urlAction === 'add-task') {
-      try {
-        window.history.replaceState({}, '', window.location.pathname + (window.location.hash || ''));
-      } catch {}
+      if (!validTabs.includes(urlTab) && urlAction !== 'add-task') return false;
+
+      if (replaceUrl) {
+        try {
+          window.history.replaceState({}, '', window.location.pathname + (window.location.hash || ''));
+        } catch {}
+      }
 
       setTimeout(() => {
         if (urlTab === 'journal') {
@@ -1378,6 +1384,12 @@
           }, 120);
         }
       }, 80);
+      return true;
+    };
+
+    window.__applyStudyOSRoute = (rawPath) => applyRouteQuery(rawPath, false);
+
+    if (applyRouteQuery(window.location.search, true)) {
       return;
     }
 

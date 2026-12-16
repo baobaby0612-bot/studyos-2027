@@ -11,4 +11,5 @@ app/build/
 *.aab
 *.jks
 *.keystore
+app/src/main/assets/web/
 !gradle/wrapper/gradle-wrapper.jar

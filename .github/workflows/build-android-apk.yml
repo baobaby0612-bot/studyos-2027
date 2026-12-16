@@ -6,6 +6,12 @@ on:
       - main
     paths:
       - "android-app/**"
+      - "index.html"
+      - "manifest.json"
+      - "sw.js"
+      - "*.js"
+      - "*.css"
+      - "data/tenschool-timetable.json"
       - ".github/workflows/build-android-apk.yml"
   workflow_dispatch:
 
@@ -72,6 +78,7 @@ jobs:
           ./gradlew assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk StudyOS-2027.apk
           ls -lh StudyOS-2027.apk
+          unzip -l StudyOS-2027.apk | grep -E "assets/web/index.html|assets/vendor/chart.umd.min.js"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -84,10 +91,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-latest
-          name: StudyOS 2027 Android Companion (Latest)
+          name: StudyOS 2027 Android Hybrid (Latest)
           body: |
             Bản dựng tự động từ commit `${{ github.sha }}`.
-            - Tải `StudyOS-2027.apk` để cài đặt trên Android 8.0+ (hỗ trợ 4 Home Screen Widgets + Nhắc Nhật ký 22:00 Native).
+            - Tải `StudyOS-2027.apk` để cài đặt App Hybrid All-in-One trên Android 8.0+ (Tab Native Hôm nay & Lịch tuần + WebEngine Offline-First + 4 Home Screen Widgets + Nhắc lịch Native).
           files: android-app/StudyOS-2027.apk
           prerelease: false
           make_latest: true

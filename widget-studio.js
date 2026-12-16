@@ -512,11 +512,22 @@
     `;
   }
 
+  function isInNativeAndroidApp() {
+    const b = window.StudyOSNativeBridge;
+    if (!b || typeof b.isInNativeApp !== 'function') return false;
+    try {
+      return Boolean(b.isInNativeApp());
+    } catch {
+      return false;
+    }
+  }
+
   // ================= MODAL RENDER & BINDING =================
   function renderStudioBody() {
     const body = document.getElementById('widget-studio-body');
     if (!body || !window.StudyOSWidgetBridge) return;
 
+    const inNativeApp = isInNativeAndroidApp();
     const settings = window.StudyOSWidgetBridge.getWidgetStudioSettings();
     const snap = window.StudyOSWidgetBridge.buildWidgetSnapshot();
     const snapBytes = window.StudyOSWidgetBridge.utf8ByteLength(JSON.stringify(snap));
@@ -651,9 +662,21 @@
             <div class="ws-preview-caption">
               Xem trước trực tiếp bằng dữ liệu thật của bạn · Thử bấm ‹ › hoặc chip lọc ngay trên hình!
             </div>
+            ${inNativeApp ? `
+              <button type="button" class="btn-primary full-btn" id="btn-ws-pin-preview-widget" style="margin-top:8px;">
+                📌 Ghim ngay ra màn hình chính
+              </button>
+            ` : ''}
           </div>
         </div>
       `;
+
+      const pinPreviewBtn = document.getElementById('btn-ws-pin-preview-widget');
+      if (pinPreviewBtn) {
+        pinPreviewBtn.addEventListener('click', () => {
+          window.StudyOSNativeBridge?.openPinWidget?.(settings.previewType || 'week');
+        });
+      }
 
       body.querySelectorAll('[data-ws-type]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -736,17 +759,28 @@
     } else {
       const signedIn = Boolean(window.StudyOSCloudAuth && window.StudyOSCloudAuth.isSignedIn());
       const userInfo = signedIn ? window.StudyOSCloudAuth.getUserSummary() : null;
+      const selectedWidgetMeta = WIDGET_TYPES.find((t) => t.id === settings.previewType) || WIDGET_TYPES[2];
 
       body.innerHTML = `
         <div class="ws-connect-grid">
           <div class="ws-connect-card">
-            <div class="ws-connect-title">1. Tải App Companion Android (.apk)</div>
-            <p class="ws-connect-desc">
-              Cài đặt app StudyOS 2027 nhẹ (~4 MB) để đưa 4 loại Widget ra màn hình chính và nhận nhắc Nhật ký 22:00 đúng giờ ngay cả khi tắt màn hình.
-            </p>
-            <a class="btn-primary ws-apk-btn" href="${APK_RELEASE_URL}" target="_blank" rel="noopener noreferrer">
-              ⬇ Tải StudyOS-2027.apk (Android)
-            </a>
+            ${inNativeApp ? `
+              <div class="ws-connect-title">1. Ghim Widget ra màn hình chính</div>
+              <p class="ws-connect-desc">
+                Bạn đang chạy trực tiếp trong App StudyOS 2027. Bấm nút bên dưới để ghim Widget <strong>${esc(selectedWidgetMeta.label)}</strong> ra màn hình chính ngay lập tức.
+              </p>
+              <button type="button" class="btn-primary ws-apk-btn" id="btn-ws-pin-native-widget">
+                📌 Ghim ngay ra màn hình chính
+              </button>
+            ` : `
+              <div class="ws-connect-title">1. Tải App Companion Android (.apk)</div>
+              <p class="ws-connect-desc">
+                Cài đặt app StudyOS 2027 nhẹ (~4 MB) để đưa 4 loại Widget ra màn hình chính và nhận nhắc Nhật ký 22:00 đúng giờ ngay cả khi tắt màn hình.
+              </p>
+              <a class="btn-primary ws-apk-btn" href="${APK_RELEASE_URL}" target="_blank" rel="noopener noreferrer">
+                ⬇ Tải StudyOS-2027.apk (Android)
+              </a>
+            `}
           </div>
 
           <div class="ws-connect-card">
@@ -754,17 +788,21 @@
             ${signedIn ? `
               <div class="ws-auth-badge ok">● Đã đăng nhập: ${esc(userInfo?.email || userInfo?.displayName || 'Google')}</div>
               <div class="ws-pair-actions">
-                <button type="button" class="btn-primary" id="btn-ws-pair-deeplink">🔗 Kết nối 1 chạm với App Android</button>
-                <button type="button" class="btn-ghost" id="btn-ws-copy-pair">📋 Sao chép mã kết nối</button>
+                ${inNativeApp ? `
+                  <button type="button" class="btn-primary" id="btn-ws-open-native-settings">⚙ Quản lý tài khoản trong Cài đặt</button>
+                ` : `
+                  <button type="button" class="btn-primary" id="btn-ws-pair-deeplink">🔗 Kết nối 1 chạm với App Android</button>
+                  <button type="button" class="btn-ghost" id="btn-ws-copy-pair">📋 Sao chép mã kết nối</button>
+                `}
                 <button type="button" class="btn-ghost" id="btn-ws-push-now">↻ Đẩy lại dữ liệu Widget ngay</button>
               </div>
               <p class="ws-security-note">
-                🔒 Mã kết nối chỉ được tạo tạm trong RAM đúng lúc bạn bấm nút — không bao giờ lưu vào file sao lưu .json hay localStorage.
+                🔒 Phiên Google được bảo vệ an toàn trong EncryptedSharedPreferences của Android — không bao giờ lưu refreshToken vào localStorage hay file .json.
               </p>
             ` : `
               <div class="ws-auth-badge warn">● Chưa đăng nhập Google Cloud</div>
               <p class="ws-connect-desc">Hãy đăng nhập Google để đồng bộ dữ liệu StudyOS sang Widget trên điện thoại Android.</p>
-              <button type="button" class="btn-primary" id="btn-ws-signin">Đăng nhập Google ngay</button>
+              <button type="button" class="btn-primary" id="btn-ws-signin">${inNativeApp ? '🔗 Ghép nối trong Cài đặt' : 'Đăng nhập Google ngay'}</button>
             `}
           </div>
 
@@ -780,6 +818,20 @@
           </div>
         </div>
       `;
+
+      const pinNativeBtn = document.getElementById('btn-ws-pin-native-widget');
+      if (pinNativeBtn) {
+        pinNativeBtn.addEventListener('click', () => {
+          window.StudyOSNativeBridge?.openPinWidget?.(settings.previewType || 'week');
+        });
+      }
+
+      const openNativeSettingsBtn = document.getElementById('btn-ws-open-native-settings');
+      if (openNativeSettingsBtn) {
+        openNativeSettingsBtn.addEventListener('click', () => {
+          window.StudyOSNativeBridge?.openNativeTab?.('settings');
+        });
+      }
 
       const signInBtn = document.getElementById('btn-ws-signin');
       if (signInBtn) {

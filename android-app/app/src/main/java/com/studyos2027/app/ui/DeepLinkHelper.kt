@@ -18,8 +18,17 @@ object DeepLinkHelper {
     }
 
     fun openWebInCustomTabs(context: Context, relativePath: String = "") {
-        val url = buildWebUrl(relativePath)
-        val uri = Uri.parse(url)
+        openExternalUrlInCustomTabs(context, buildWebUrl(relativePath))
+    }
+
+    fun openExternalUrlInCustomTabs(context: Context, fullUrl: String) {
+        val trimmed = fullUrl.trim()
+        if (!trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return
+        }
+        val uri = Uri.parse(trimmed)
         val darkColors = CustomTabColorSchemeParams.Builder()
             .setToolbarColor(Color.parseColor("#16171D"))
             .setSecondaryToolbarColor(Color.parseColor("#1C1D24"))
