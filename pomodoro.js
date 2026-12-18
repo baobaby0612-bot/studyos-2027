@@ -167,6 +167,8 @@
     flowStartBaseMs: 0,
     sessionStartedAt: 0,
     sessionDistractions: 0,
+    examOverlapSeconds: 0,
+    bgNormalSession: null,
     postSessionCard: null,
     running: false,
     endTimeMs: null,
@@ -577,7 +579,11 @@
       stopPomoInterval();
       pomoRuntime.examMasteryRef = null;
       pomoRuntime.appMode = 'normal';
-      resetPomoToMode('focus');
+      if (pomoRuntime.bgNormalSession) {
+        await restoreBgNormalSessionAfterExam({ autoResume: true, silentToast: true });
+      } else {
+        resetPomoToMode('focus');
+      }
     } else {
       flushUnsavedSeconds();
     }
@@ -793,7 +799,7 @@
 
   function buildActiveSessionContext(modeOverride) {
     const p = ensurePomoState();
-    const isExam = pomoRuntime.appMode === 'exam' || modeOverride === 'exam';
+    const isExam = modeOverride ? modeOverride === 'exam' : pomoRuntime.appMode === 'exam';
     const mode = isExam ? 'exam' : (modeOverride || (pomoRuntime.mode === 'flow' ? 'flow' : 'focus'));
     if (isExam) {
       const ref = pomoRuntime.examMasteryRef;
@@ -837,9 +843,9 @@
     const dur = Math.max(0, Math.round(durationSec));
     if (dur < 60) return null;
     const endedAt = Date.now();
-    const startedAt = pomoRuntime.sessionStartedAt > 0
+    const startedAt = opts.startedAt || (pomoRuntime.sessionStartedAt > 0
       ? pomoRuntime.sessionStartedAt
-      : Math.max(0, endedAt - dur * 1000);
+      : Math.max(0, endedAt - dur * 1000));
     const distractions = Math.max(0, parseInt(pomoRuntime.sessionDistractions, 10) || 0);
     const ctx = buildActiveSessionContext(studyMode);
     const log = appendSessionLog({
@@ -851,8 +857,9 @@
       targetLabel: ctx.targetLabel,
       masteryRef: ctx.masteryRef
     });
+    const breakBasis = Number(opts.breakBasisSec) > 0 ? Number(opts.breakBasisSec) : dur;
     const suggestedBreakMin = ctx.mode === 'flow'
-      ? computeSuggestedBreakMinutes(dur, p.settings.flowBreakRatio)
+      ? computeSuggestedBreakMinutes(breakBasis, p.settings.flowBreakRatio)
       : 0;
     const card = {
       logId: log.id,
@@ -893,6 +900,20 @@
     if (pomoRuntime.running && pomoRuntime.appMode === 'normal' && pomoRuntime.mode === 'flow' && pomoRuntime.flowStartBaseMs) {
       pomoRuntime.flowElapsedSec = Math.max(0, (Date.now() - pomoRuntime.flowStartBaseMs) / 1000);
       pomoRuntime.flowStartBaseMs = 0;
+    } else if (pomoRuntime.running && pomoRuntime.endTimeMs && !(pomoRuntime.appMode === 'normal' && pomoRuntime.mode === 'flow')) {
+      const prevRem = pomoRuntime.remainingSeconds;
+      const nextRem = Math.max(0, (pomoRuntime.endTimeMs - Date.now()) / 1000);
+      const tickSec = Math.max(0, prevRem - nextRem);
+      pomoRuntime.remainingSeconds = nextRem;
+      if (tickSec > 0) {
+        if (pomoRuntime.appMode === 'exam') {
+          pomoRuntime.unsavedSeconds += tickSec;
+          advanceBgNormalSession(tickSec);
+        } else if (pomoRuntime.appMode === 'normal' && pomoRuntime.mode === 'focus') {
+          pomoRuntime.unsavedSeconds += tickSec;
+        }
+      }
+      pomoRuntime.endTimeMs = null;
     }
     flushUnsavedSeconds();
     pomoRuntime.running = false;
@@ -909,6 +930,7 @@
     pomoRuntime.flowStartBaseMs = 0;
     pomoRuntime.sessionStartedAt = 0;
     pomoRuntime.sessionDistractions = 0;
+    pomoRuntime.examOverlapSeconds = 0;
     if (!opts.keepPostCard) {
       pomoRuntime.postSessionCard = null;
     }
@@ -960,6 +982,188 @@
     return pomoRuntime.remainingSeconds < pomoRuntime.totalSeconds && pomoRuntime.remainingSeconds > 0;
   }
 
+  function canCarryNormalSessionToExam() {
+    return pomoRuntime.appMode === 'normal'
+      && (pomoRuntime.mode === 'focus' || pomoRuntime.mode === 'flow')
+      && hasTimerProgress();
+  }
+
+  function getLiveBgNormalSession() {
+    const bg = pomoRuntime.bgNormalSession;
+    if (!bg) return null;
+    const out = {
+      ...bg,
+      completedPostCard: bg.completedPostCard ? { ...bg.completedPostCard } : null
+    };
+    const unappliedSec = (pomoRuntime.running && pomoRuntime.appMode === 'exam')
+      ? Math.max(0, pomoRuntime.remainingSeconds - liveRemainingSeconds())
+      : 0;
+    if (unappliedSec > 0) {
+      if (out.mode === 'flow') {
+        out.flowElapsedSec = Math.max(0, (Number(out.flowElapsedSec) || 0) + unappliedSec);
+        out.examOverlapSeconds = Math.max(0, (Number(out.examOverlapSeconds) || 0) + unappliedSec);
+      } else if (out.mode === 'focus' && !out.completedDuringExam) {
+        const consumed = Math.min(Math.max(0, Number(out.remainingSeconds) || 0), unappliedSec);
+        out.remainingSeconds = Math.max(0, (Number(out.remainingSeconds) || 0) - consumed);
+        out.examOverlapSeconds = Math.max(0, (Number(out.examOverlapSeconds) || 0) + consumed);
+        if (out.remainingSeconds <= 0) {
+          out.completedDuringExam = true;
+        }
+      }
+    }
+    return out;
+  }
+
+  function stashNormalSessionForExam() {
+    const wasRunning = Boolean(pomoRuntime.running);
+    stopPomoInterval();
+    const isFlow = pomoRuntime.mode === 'flow';
+    pomoRuntime.bgNormalSession = {
+      mode: isFlow ? 'flow' : 'focus',
+      totalSeconds: isFlow ? 0 : Math.max(60, Number(pomoRuntime.totalSeconds) || 0),
+      remainingSeconds: isFlow ? 0 : Math.max(0, Number(pomoRuntime.remainingSeconds) || 0),
+      flowElapsedSec: isFlow ? Math.max(0, Number(pomoRuntime.flowElapsedSec) || 0) : 0,
+      sessionStartedAt: Number(pomoRuntime.sessionStartedAt) || 0,
+      sessionDistractions: Math.max(0, parseInt(pomoRuntime.sessionDistractions, 10) || 0),
+      examOverlapSeconds: Math.max(0, Number(pomoRuntime.examOverlapSeconds) || 0),
+      wasRunning,
+      completedDuringExam: false,
+      completedPostCard: null
+    };
+    pomoRuntime.examOverlapSeconds = 0;
+    return pomoRuntime.bgNormalSession;
+  }
+
+  function completeBackgroundFocusSessionSilently() {
+    const bg = pomoRuntime.bgNormalSession;
+    if (!bg || bg.mode !== 'focus' || bg.completedDuringExam) return null;
+    bg.completedDuringExam = true;
+    bg.remainingSeconds = 0;
+
+    const pureFocusSec = Math.max(0, Math.round((bg.totalSeconds || 0) - (bg.examOverlapSeconds || 0)));
+    let postCard = null;
+    if (pureFocusSec >= 60) {
+      const endedAt = Date.now();
+      const startedAt = bg.sessionStartedAt > 0
+        ? bg.sessionStartedAt
+        : Math.max(0, endedAt - pureFocusSec * 1000);
+      const distractions = Math.max(0, parseInt(bg.sessionDistractions, 10) || 0);
+      const ctx = buildActiveSessionContext('focus');
+      const log = appendSessionLog({
+        startedAt,
+        endedAt,
+        mode: 'focus',
+        durationSec: pureFocusSec,
+        distractions,
+        targetLabel: ctx.targetLabel,
+        masteryRef: ctx.masteryRef
+      });
+      postCard = {
+        logId: log.id,
+        mode: 'focus',
+        durationSec: pureFocusSec,
+        distractions,
+        suggestedBreakMin: 0,
+        targetLabel: ctx.targetLabel,
+        masteryRef: ctx.masteryRef,
+        taskRef: ctx.taskRef,
+        endedAt,
+        noteSaved: false,
+        savedNoteText: ''
+      };
+      bg.completedPostCard = postCard;
+    }
+    recordCompletedFocusSession(true);
+    return postCard;
+  }
+
+  function advanceBgNormalSession(examTickSec) {
+    const bg = pomoRuntime.bgNormalSession;
+    const tick = Number(examTickSec) || 0;
+    if (!bg || tick <= 0) return;
+
+    if (bg.mode === 'flow') {
+      bg.flowElapsedSec = Math.max(0, (Number(bg.flowElapsedSec) || 0) + tick);
+      bg.examOverlapSeconds = Math.max(0, (Number(bg.examOverlapSeconds) || 0) + tick);
+    } else if (bg.mode === 'focus' && !bg.completedDuringExam) {
+      const consumed = Math.min(Math.max(0, Number(bg.remainingSeconds) || 0), tick);
+      bg.remainingSeconds = Math.max(0, (Number(bg.remainingSeconds) || 0) - consumed);
+      bg.examOverlapSeconds = Math.max(0, (Number(bg.examOverlapSeconds) || 0) + consumed);
+      if (bg.remainingSeconds <= 0) {
+        completeBackgroundFocusSessionSilently();
+      }
+    }
+  }
+
+  async function restoreBgNormalSessionAfterExam(opts = {}) {
+    const bg = pomoRuntime.bgNormalSession;
+    if (!bg) {
+      resetPomoToMode('focus');
+      return false;
+    }
+    pomoRuntime.bgNormalSession = null;
+    const p = ensurePomoState();
+
+    if (bg.mode === 'focus' && bg.completedDuringExam) {
+      const nextMode = p.settings.noBreak ? 'focus' : 'break';
+      resetPomoToMode(nextMode, { keepPostCard: Boolean(bg.completedPostCard) });
+      if (bg.completedPostCard) {
+        pomoRuntime.postSessionCard = bg.completedPostCard;
+      }
+      updatePomoTimerUI();
+      if (!opts.silentToast) {
+        safeShowToast(p.settings.noBreak
+          ? '✓ Phiên Focus trước đã hoàn thành trong lúc thi!'
+          : '✓ Phiên Focus trước đã hoàn thành trong lúc thi! Sẵn sàng nghỉ Break.');
+      }
+      return true;
+    }
+
+    if (bg.mode === 'flow') {
+      pomoRuntime.mode = 'flow';
+      pomoRuntime.totalSeconds = 0;
+      pomoRuntime.remainingSeconds = 0;
+      pomoRuntime.flowElapsedSec = Math.max(0, Number(bg.flowElapsedSec) || 0);
+      pomoRuntime.flowStartBaseMs = 0;
+      pomoRuntime.sessionStartedAt = Number(bg.sessionStartedAt) || 0;
+      pomoRuntime.sessionDistractions = Math.max(0, parseInt(bg.sessionDistractions, 10) || 0);
+      pomoRuntime.examOverlapSeconds = Math.max(0, Number(bg.examOverlapSeconds) || 0);
+      pomoRuntime.postSessionCard = null;
+      updatePomoTimerUI();
+      if (opts.autoResume !== false && !pomoRuntime.running) {
+        await togglePomoTimer();
+      }
+      if (!opts.silentToast) {
+        const clk = formatPomoClock(pomoRuntime.flowElapsedSec, true);
+        safeShowToast(`▶ Tiếp tục phiên Flow ∞ (${clk})!`);
+      }
+      return true;
+    }
+
+    // bg.mode === 'focus' still has remainingSeconds > 0
+    pomoRuntime.mode = 'focus';
+    pomoRuntime.totalSeconds = Math.max(60, Number(bg.totalSeconds) || (p.settings.focusMinutes * 60));
+    pomoRuntime.remainingSeconds = Math.max(1, Math.min(pomoRuntime.totalSeconds, Number(bg.remainingSeconds) || 0));
+    pomoRuntime.flowElapsedSec = 0;
+    pomoRuntime.flowStartBaseMs = 0;
+    pomoRuntime.sessionStartedAt = Number(bg.sessionStartedAt) || 0;
+    pomoRuntime.sessionDistractions = Math.max(0, parseInt(bg.sessionDistractions, 10) || 0);
+    pomoRuntime.examOverlapSeconds = Math.max(0, Number(bg.examOverlapSeconds) || 0);
+    pomoRuntime.postSessionCard = null;
+    updatePomoTimerUI();
+    if (opts.autoResume !== false && !pomoRuntime.running) {
+      await togglePomoTimer();
+    }
+    if (!opts.silentToast) {
+      const clk = formatPomoClock(pomoRuntime.remainingSeconds, false);
+      const minusTxt = pomoRuntime.examOverlapSeconds >= 60
+        ? ` · đã trừ ${formatDurationShort(pomoRuntime.examOverlapSeconds)} thi`
+        : '';
+      safeShowToast(`▶ Tiếp tục phiên Focus (còn ${clk}${minusTxt})!`);
+    }
+    return true;
+  }
+
   function addFiveMinutes(opts = {}) {
     const isExam = pomoRuntime.appMode === 'exam';
     if (!isExam && pomoRuntime.mode !== 'focus') return false;
@@ -988,7 +1192,8 @@
     try {
       if (typeof localStorage === 'undefined') return;
       const hasLinkedExamSession = pomoRuntime.appMode === 'exam' && Boolean(pomoRuntime.examMasteryRef?.nodeId);
-      if (!hasTimerProgress() && !hasLinkedExamSession) {
+      const hasBgNormal = pomoRuntime.appMode === 'exam' && Boolean(pomoRuntime.bgNormalSession);
+      if (!hasTimerProgress() && !hasLinkedExamSession && !hasBgNormal) {
         localStorage.removeItem(POMO_SESSION_KEY);
         return;
       }
@@ -1008,6 +1213,8 @@
         flowElapsedSec: liveFlowElapsedSeconds(),
         sessionStartedAt: pomoRuntime.sessionStartedAt || 0,
         sessionDistractions: pomoRuntime.sessionDistractions || 0,
+        examOverlapSeconds: pomoRuntime.examOverlapSeconds || 0,
+        bgNormalSession: getLiveBgNormalSession(),
         running: pomoRuntime.running,
         savedAt: Date.now()
       }));
@@ -1024,12 +1231,20 @@
         localStorage.removeItem(POMO_SESSION_KEY);
         return false;
       }
+      const rawBg = s.bgNormalSession && typeof s.bgNormalSession === 'object' ? s.bgNormalSession : null;
+      const hasValidBg = s.appMode === 'exam' && rawBg && (rawBg.mode === 'focus' || rawBg.mode === 'flow');
       const isFlowSession = s.appMode !== 'exam' && s.mode === 'flow';
+      const hasValidExamClock = s.totalSeconds > 0 && s.remainingSeconds > 0 && s.remainingSeconds <= s.totalSeconds + 1;
+      const hasValidExam = s.appMode === 'exam' && (hasValidExamClock || Boolean(s.examMasteryRef?.nodeId) || hasValidBg);
+
       if (isFlowSession) {
         if (!(Number(s.flowElapsedSec) > 0) && !s.running) return false;
+      } else if (s.appMode === 'exam') {
+        if (!hasValidExam) return false;
       } else {
-        if (!(s.totalSeconds > 0) || !(s.remainingSeconds > 0) || s.remainingSeconds > s.totalSeconds + 1) return false;
+        if (!hasValidExamClock) return false;
       }
+
       stopPomoInterval();
       pomoRuntime.appMode = s.appMode === 'exam' ? 'exam' : 'normal';
       pomoRuntime.mode = isFlowSession ? 'flow' : (s.mode === 'break' ? 'break' : 'focus');
@@ -1061,14 +1276,48 @@
         pomoRuntime.totalSeconds = 0;
         pomoRuntime.remainingSeconds = 0;
         pomoRuntime.sessionStartedAt = Number(s.sessionStartedAt) || (Date.now() - Math.floor(pomoRuntime.flowElapsedSec * 1000));
+      } else if (pomoRuntime.appMode === 'exam' && !hasValidExamClock) {
+        const fallbackMins = getCurrentExamMinutes();
+        pomoRuntime.flowElapsedSec = 0;
+        pomoRuntime.flowStartBaseMs = 0;
+        pomoRuntime.totalSeconds = fallbackMins * 60;
+        pomoRuntime.remainingSeconds = fallbackMins * 60;
+        pomoRuntime.sessionStartedAt = 0;
       } else {
         pomoRuntime.flowElapsedSec = 0;
         pomoRuntime.flowStartBaseMs = 0;
         pomoRuntime.totalSeconds = s.totalSeconds;
         pomoRuntime.remainingSeconds = s.remainingSeconds;
-        pomoRuntime.sessionStartedAt = Number(s.sessionStartedAt) || (Date.now() - Math.max(0, Math.round((s.totalSeconds - s.remainingSeconds) * 1000)));
+        const alreadyMs = Math.max(0, Math.round((s.totalSeconds - s.remainingSeconds) * 1000));
+        pomoRuntime.sessionStartedAt = Number(s.sessionStartedAt) || (alreadyMs > 0 ? (Date.now() - alreadyMs) : 0);
       }
       pomoRuntime.sessionDistractions = Math.max(0, parseInt(s.sessionDistractions, 10) || 0);
+      pomoRuntime.examOverlapSeconds = Math.max(0, Number(s.examOverlapSeconds) || 0);
+
+      if (hasValidBg) {
+        const bgMode = rawBg.mode === 'flow' ? 'flow' : 'focus';
+        const bgTotal = bgMode === 'flow' ? 0 : Math.max(60, Number(rawBg.totalSeconds) || (ensurePomoState().settings.focusMinutes * 60));
+        const bgRem = bgMode === 'flow' ? 0 : Math.max(0, Math.min(bgTotal, Number(rawBg.remainingSeconds) || 0));
+        const bgFlow = bgMode === 'flow' ? Math.max(0, Number(rawBg.flowElapsedSec) || 0) : 0;
+        const bgCompleted = bgMode === 'focus' && (Boolean(rawBg.completedDuringExam) || bgRem <= 0);
+        pomoRuntime.bgNormalSession = {
+          mode: bgMode,
+          totalSeconds: bgTotal,
+          remainingSeconds: bgCompleted ? 0 : bgRem,
+          flowElapsedSec: bgFlow,
+          sessionStartedAt: Math.max(0, Number(rawBg.sessionStartedAt) || 0),
+          sessionDistractions: Math.max(0, parseInt(rawBg.sessionDistractions, 10) || 0),
+          examOverlapSeconds: Math.max(0, Number(rawBg.examOverlapSeconds) || 0),
+          wasRunning: Boolean(rawBg.wasRunning),
+          completedDuringExam: bgCompleted,
+          completedPostCard: rawBg.completedPostCard && typeof rawBg.completedPostCard === 'object'
+            ? { ...rawBg.completedPostCard }
+            : null
+        };
+      } else {
+        pomoRuntime.bgNormalSession = null;
+      }
+
       pomoRuntime.running = false;
       if (pomoRuntime.appMode === 'exam' && typeof document !== 'undefined') {
         pomoRuntime.panelOpen = false;
@@ -1083,7 +1332,10 @@
         if (a5) a5.checked = pomoRuntime.examAlert5;
       }
       updatePomoTimerUI();
-      safeShowToast('Đã khôi phục phiên đang dở — bấm Resume để tiếp tục.');
+      const restoredIdleExamWithBg = pomoRuntime.appMode === 'exam' && pomoRuntime.bgNormalSession && !hasTimerProgress();
+      safeShowToast(restoredIdleExamWithBg
+        ? 'Đã khôi phục phiên đang dở — bấm Start để thi hoặc quay lại Học bình thường.'
+        : 'Đã khôi phục phiên đang dở — bấm Resume để tiếp tục.');
       return true;
     } catch (e) { return false; }
   }
@@ -1336,6 +1588,7 @@
     } else {
       label = getActiveFocusInfo().label;
     }
+    const liveBg = isExam ? getLiveBgNormalSession() : null;
     return {
       appMode: pomoRuntime.appMode,
       mode: isExam ? 'exam' : pomoRuntime.mode,
@@ -1346,14 +1599,23 @@
       clockText,
       label,
       distractions: pomoRuntime.sessionDistractions || 0,
-      examUrgent: Boolean(isExam && liveRemainingSeconds() <= 300 && hasTimerProgress())
+      examUrgent: Boolean(isExam && liveRemainingSeconds() <= 300 && hasTimerProgress()),
+      bgNormal: liveBg ? {
+        mode: liveBg.mode,
+        remainingSec: liveBg.mode === 'focus' ? Math.ceil(liveBg.remainingSeconds) : 0,
+        flowElapsedSec: liveBg.mode === 'flow' ? Math.floor(liveBg.flowElapsedSec) : 0,
+        completedDuringExam: Boolean(liveBg.completedDuringExam)
+      } : null
     };
   }
 
   let lastEmittedTickSig = '';
   function emitFocusTickIfChanged(force = false) {
     const snap = getFocusBridgeSnapshot();
-    const sig = `${snap.appMode}|${snap.mode}|${snap.running ? 1 : 0}|${snap.clockText}|${snap.label}|${snap.distractions}|${snap.examUrgent ? 1 : 0}`;
+    const bgSig = snap.bgNormal
+      ? `${snap.bgNormal.mode}:${snap.bgNormal.remainingSec}:${snap.bgNormal.flowElapsedSec}:${snap.bgNormal.completedDuringExam ? 1 : 0}`
+      : '';
+    const sig = `${snap.appMode}|${snap.mode}|${snap.running ? 1 : 0}|${snap.clockText}|${snap.label}|${snap.distractions}|${snap.examUrgent ? 1 : 0}|${bgSig}`;
     if (force || sig !== lastEmittedTickSig) {
       lastEmittedTickSig = sig;
       emitFocusEvent('studyos:focus-tick', snap);
@@ -1490,6 +1752,51 @@
     const stopBtn = document.getElementById('btn-pomo-stop');
     if (stopBtn) stopBtn.classList.toggle('can-stop', inProgress);
 
+    // Parallel normal Focus/Flow badge while in Exam mode
+    const parallelPill = document.getElementById('pomo-parallel-pill');
+    const parallelText = document.getElementById('pomo-parallel-text');
+    const parallelReturnBtn = document.getElementById('btn-pomo-parallel-return');
+    const liveBg = isExam ? getLiveBgNormalSession() : null;
+    if (parallelPill && parallelText) {
+      if (!liveBg) {
+        parallelPill.classList.add('hidden');
+        parallelText.textContent = '';
+      } else {
+        parallelPill.classList.remove('hidden');
+        const isBgFlow = liveBg.mode === 'flow';
+        const isBgDone = !isBgFlow && Boolean(liveBg.completedDuringExam);
+        const stateKey = isBgDone
+          ? 'done'
+          : (pomoRuntime.running ? (isBgFlow ? 'flow-sync' : 'focus-sync') : (isBgFlow ? 'flow-wait' : 'focus-wait'));
+        parallelPill.dataset.state = stateKey;
+        if (isBgDone) {
+          parallelText.textContent = 'Focus đã hoàn thành trong lúc thi ✓';
+          if (parallelReturnBtn) {
+            parallelReturnBtn.textContent = '↩ Về Break/Focus';
+            parallelReturnBtn.title = 'Quay lại Học bình thường';
+          }
+        } else if (isBgFlow) {
+          const clk = formatPomoClock(liveBg.flowElapsedSec, true);
+          parallelText.textContent = pomoRuntime.running
+            ? `Flow ∞ song song: ${clk} (đang cộng)`
+            : `Đang giữ Flow ∞: ${clk} (chờ Start thi)`;
+          if (parallelReturnBtn) {
+            parallelReturnBtn.textContent = '↩ Chạy tiếp Flow';
+            parallelReturnBtn.title = 'Quay lại Học bình thường và chạy tiếp phiên Flow ∞';
+          }
+        } else {
+          const clk = formatPomoClock(liveBg.remainingSeconds, false);
+          parallelText.textContent = pomoRuntime.running
+            ? `Focus song song: còn ${clk} (đang trừ)`
+            : `Đang giữ Focus: còn ${clk} (chờ Start thi)`;
+          if (parallelReturnBtn) {
+            parallelReturnBtn.textContent = '↩ Chạy tiếp Focus';
+            parallelReturnBtn.title = 'Quay lại Học bình thường và chạy tiếp phiên Focus';
+          }
+        }
+      }
+    }
+
     // Quick action buttons below ring
     const finishEarlyBtn = document.getElementById('btn-pomo-finish-early');
     const submitExamBtn = document.getElementById('btn-pomo-exam-submit');
@@ -1553,26 +1860,56 @@
 
   async function switchAppMode(targetAppMode) {
     if (targetAppMode === pomoRuntime.appMode) return;
+
+    if (targetAppMode === 'exam') {
+      const carryNormal = canCarryNormalSessionToExam();
+      if (!carryNormal && hasTimerProgress()) {
+        const ok = await askConfirm({
+          title: 'Chuyển sang Thi thật?',
+          message: 'Phiên Break hiện tại đang chạy dở. Chuyển chế độ sẽ dừng giờ nghỉ và đặt lại đồng hồ.',
+          confirmText: 'Chuyển chế độ'
+        });
+        if (!ok) return;
+      }
+      if (carryNormal) {
+        stashNormalSessionForExam();
+      } else {
+        stopPomoInterval();
+        pomoRuntime.bgNormalSession = null;
+      }
+      pomoRuntime.appMode = 'exam';
+      pomoRuntime.panelOpen = false;
+      if (typeof document !== 'undefined') {
+        document.getElementById('btn-pomo-toggle-tasks')?.classList.remove('active');
+      }
+      resetExamTimer();
+      renderPomoTasksPanel();
+      updatePomoTimerUI();
+      if (carryNormal && pomoRuntime.bgNormalSession) {
+        const bgLbl = pomoRuntime.bgNormalSession.mode === 'flow' ? 'Flow ∞' : 'Focus';
+        safeShowToast(`Đã giữ song song phiên ${bgLbl} — đồng hồ sẽ tính cùng nhịp khi bạn bấm Start thi.`);
+      }
+      return;
+    }
+
+    // exam -> normal
+    const hasBg = Boolean(pomoRuntime.bgNormalSession);
     if (hasTimerProgress()) {
       const ok = await askConfirm({
-        title: `Chuyển sang ${targetAppMode === 'exam' ? 'Thi thật' : 'Học bình thường'}?`,
-        message: 'Phiên hiện tại đang chạy dở. Chuyển chế độ sẽ lưu thời gian đã tập trung và đặt lại đồng hồ.',
-        confirmText: 'Chuyển chế độ'
+        title: 'Chuyển sang Học bình thường?',
+        message: hasBg
+          ? 'Phiên Thi thật đang chạy dở. Chuyển về Học bình thường sẽ lưu thời gian đã thi và chạy tiếp phiên học đang giữ song song.'
+          : 'Phiên hiện tại đang chạy dở. Chuyển chế độ sẽ lưu thời gian đã tập trung và đặt lại đồng hồ.',
+        confirmText: hasBg ? 'Quay lại & Chạy tiếp' : 'Chuyển chế độ'
       });
       if (!ok) return;
     }
 
     stopPomoInterval();
-    if (targetAppMode !== 'exam') {
-      pomoRuntime.examMasteryRef = null;
-    }
-    pomoRuntime.appMode = targetAppMode;
-
-    if (targetAppMode === 'exam') {
-      // Tự động thu gọn bảng Tasks khi vào chế độ Thi thật
-      pomoRuntime.panelOpen = false;
-      document.getElementById('btn-pomo-toggle-tasks')?.classList.remove('active');
-      resetExamTimer();
+    pomoRuntime.examMasteryRef = null;
+    pomoRuntime.appMode = 'normal';
+    if (hasBg) {
+      await restoreBgNormalSessionAfterExam({ autoResume: true });
     } else {
       resetPomoToMode('focus');
     }
@@ -1645,23 +1982,41 @@
       const deltaSec = (now - pomoRuntime.lastTickMs) / 1000;
       pomoRuntime.lastTickMs = now;
 
-      // Focus bình thường, Flowmodoro và Thi thật đều cộng dồn vào Focus Streak, Challenge & Task
-      if (isExam || pomoRuntime.mode === 'focus' || pomoRuntime.mode === 'flow') {
+      if (isFlow) {
         pomoRuntime.unsavedSeconds += deltaSec;
         if (pomoRuntime.unsavedSeconds >= 10) {
           flushUnsavedSeconds();
           if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
         }
-      }
-
-      if (isFlow) {
         pomoRuntime.flowElapsedSec = Math.max(0, (now - pomoRuntime.flowStartBaseMs) / 1000);
         updatePomoTimerUI();
         return;
       }
 
+      const prevRem = pomoRuntime.remainingSeconds;
       const rem = Math.max(0, (pomoRuntime.endTimeMs - now) / 1000);
+      const tickElapsed = Math.max(0, prevRem - rem);
       pomoRuntime.remainingSeconds = rem;
+
+      // Focus bình thường và Thi thật đều cộng dồn vào Focus Streak, Challenge & Task (tránh cộng lố khi ngủ máy)
+      if (isExam) {
+        if (tickElapsed > 0) {
+          pomoRuntime.unsavedSeconds += tickElapsed;
+          advanceBgNormalSession(tickElapsed);
+        }
+        if (pomoRuntime.unsavedSeconds >= 10) {
+          flushUnsavedSeconds();
+          if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
+        }
+      } else if (pomoRuntime.mode === 'focus') {
+        if (tickElapsed > 0) {
+          pomoRuntime.unsavedSeconds += tickElapsed;
+        }
+        if (pomoRuntime.unsavedSeconds >= 10) {
+          flushUnsavedSeconds();
+          if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
+        }
+      }
 
       // Cảnh báo mốc 15p & 5p cuối cho chế độ Thi thật
       if (isExam) {
@@ -1698,18 +2053,21 @@
             log: logged?.log || null,
             suggestedBreakMin: 0
           });
-          safeShowToast('Hết giờ làm bài! Nhấn "Nộp bài & Lưu điểm" để ghi kết quả.');
+          const hasBg = Boolean(pomoRuntime.bgNormalSession);
+          safeShowToast(hasBg
+            ? 'Hết giờ làm bài! Nhấn "Nộp bài & Lưu điểm" hoặc quay lại Học bình thường để tiếp tục.'
+            : 'Hết giờ làm bài! Nhấn "Nộp bài & Lưu điểm" để ghi kết quả.');
           sendDesktopNotification('Hết giờ làm bài thi!', 'Nhấn "Nộp bài & Lưu điểm" để lưu kết quả đề thi.');
         } else if (pomoRuntime.mode === 'focus') {
-          const completedDur = Math.round(pomoRuntime.totalSeconds);
-          const logged = recordStudySessionAndCard('focus', completedDur, { skipPostCard: true });
+          const pureDur = Math.max(0, Math.round((pomoRuntime.totalSeconds || 0) - (pomoRuntime.examOverlapSeconds || 0)));
+          const logged = pureDur >= 60 ? recordStudySessionAndCard('focus', pureDur, { skipPostCard: true }) : null;
           const nextCard = logged ? logged.card : null;
           recordCompletedFocusSession(true);
           renderPomoTasksPanel();
           emitFocusEvent('studyos:focus-session-end', {
             appMode: 'normal',
             mode: 'focus',
-            durationSec: completedDur,
+            durationSec: pureDur,
             distractions: logged?.log?.distractions || 0,
             log: logged?.log || null,
             suggestedBreakMin: 0
@@ -1773,16 +2131,24 @@
     const elapsedSec = isFlow
       ? Math.floor(liveFlowElapsedSeconds())
       : Math.max(0, Math.round((pomoRuntime.totalSeconds || 0) - liveRemainingSeconds()));
+    const overlapSec = (!isExam && (pomoRuntime.mode === 'focus' || isFlow))
+      ? Math.round(pomoRuntime.examOverlapSeconds || 0)
+      : 0;
+    const logSec = Math.max(0, elapsedSec - overlapSec);
 
     let postCard = null;
-    if ((isExam || pomoRuntime.mode === 'focus' || isFlow) && elapsedSec >= 60) {
-      const logged = recordStudySessionAndCard(isExam ? 'exam' : (isFlow ? 'flow' : 'focus'), elapsedSec, { skipPostCard: true });
+    if ((isExam || pomoRuntime.mode === 'focus' || isFlow) && logSec >= 60) {
+      const logged = recordStudySessionAndCard(
+        isExam ? 'exam' : (isFlow ? 'flow' : 'focus'),
+        logSec,
+        { skipPostCard: true, breakBasisSec: isFlow ? elapsedSec : logSec }
+      );
       postCard = logged ? logged.card : null;
       if (isFlow) recordCompletedFocusSession(true);
       emitFocusEvent('studyos:focus-session-end', {
         appMode: pomoRuntime.appMode,
         mode: isExam ? 'exam' : pomoRuntime.mode,
-        durationSec: elapsedSec,
+        durationSec: logSec,
         distractions: logged?.log?.distractions || 0,
         log: logged?.log || null,
         suggestedBreakMin: logged?.suggestedBreakMin || 0
@@ -1870,7 +2236,8 @@
       : null;
     if (!ctx) return false;
 
-    if (hasTimerProgress()) {
+    const carryNormal = canCarryNormalSessionToExam();
+    if (!carryNormal && hasTimerProgress()) {
       const ok = await askConfirm({
         title: 'Bắt đầu bấm giờ đề thi này?',
         message: 'Đồng hồ hiện tại đang có phiên chạy dở. Chuyển sang đề mới sẽ lưu thời gian đã tập trung và đặt lại đồng hồ.',
@@ -1882,7 +2249,14 @@
     const ensuredCat = M.ensureExamCategoryForNode(ctx.subject.id, ctx.setNode ? ctx.setNode.id : ctx.node.id, { skipSave: true });
     const categoryId = (ensuredCat && ensuredCat.id) || ctx.categoryId || '';
 
-    stopPomoInterval();
+    if (carryNormal) {
+      stashNormalSessionForExam();
+    } else {
+      if (pomoRuntime.appMode === 'normal') {
+        pomoRuntime.bgNormalSession = null;
+      }
+      stopPomoInterval();
+    }
 
     const matchingPreset = EXAM_PRESETS.find(pr => pr.key === ctx.examSubject);
     const targetMins = Math.max(1, Math.min(360, Number(ctx.duration) || (matchingPreset ? matchingPreset.minutes : 50)));
@@ -1918,6 +2292,8 @@
 
     pomoRuntime.totalSeconds = targetMins * 60;
     pomoRuntime.remainingSeconds = targetMins * 60;
+    pomoRuntime.sessionStartedAt = 0;
+    pomoRuntime.sessionDistractions = 0;
     pomoRuntime.examAlert15Fired = false;
     pomoRuntime.examAlert5Fired = false;
 
@@ -1934,7 +2310,10 @@
     if (!pomoRuntime.running) {
       await togglePomoTimer();
     }
-    showToast(`Đang bấm giờ Thi thật: ${pomoRuntime.examName}`);
+    const bgTag = carryNormal && pomoRuntime.bgNormalSession
+      ? ` (giữ song song ${pomoRuntime.bgNormalSession.mode === 'flow' ? 'Flow ∞' : 'Focus'})`
+      : '';
+    showToast(`Đang bấm giờ Thi thật: ${pomoRuntime.examName}${bgTag}`);
     return true;
   }
 
@@ -1981,7 +2360,8 @@
       const matchingPreset = EXAM_PRESETS.find(pr => pr.key === subject);
       const targetMins = Math.max(1, Math.min(360, parseInt(opts.duration, 10) || (matchingPreset ? matchingPreset.minutes : 60)));
 
-      if (hasTimerProgress()) {
+      const carryNormal = canCarryNormalSessionToExam();
+      if (!carryNormal && hasTimerProgress()) {
         const ok = await askConfirm({
           title: 'Bắt đầu bấm giờ đề thi này?',
           message: 'Đồng hồ hiện tại đang có phiên chạy dở. Chuyển sang đề mới sẽ lưu thời gian đã tập trung và đặt lại đồng hồ.',
@@ -1990,7 +2370,15 @@
         if (!ok) return false;
       }
 
-      stopPomoInterval();
+      if (carryNormal) {
+        stashNormalSessionForExam();
+      } else {
+        if (pomoRuntime.appMode === 'normal') {
+          pomoRuntime.bgNormalSession = null;
+        }
+        stopPomoInterval();
+      }
+
       pomoRuntime.appMode = 'exam';
       pomoRuntime.panelOpen = false;
       document.getElementById('btn-pomo-toggle-tasks')?.classList.remove('active');
@@ -2011,6 +2399,8 @@
 
       pomoRuntime.totalSeconds = targetMins * 60;
       pomoRuntime.remainingSeconds = targetMins * 60;
+      pomoRuntime.sessionStartedAt = 0;
+      pomoRuntime.sessionDistractions = 0;
       pomoRuntime.examAlert15Fired = false;
       pomoRuntime.examAlert5Fired = false;
 
@@ -2021,7 +2411,10 @@
       if (!pomoRuntime.running) {
         await togglePomoTimer();
       }
-      safeShowToast(`Đang bấm giờ Thi thật: ${pomoRuntime.examName || (matchingPreset ? matchingPreset.name : 'Đề thi')}`);
+      const bgTag = carryNormal && pomoRuntime.bgNormalSession
+        ? ` (giữ song song ${pomoRuntime.bgNormalSession.mode === 'flow' ? 'Flow ∞' : 'Focus'})`
+        : '';
+      safeShowToast(`Đang bấm giờ Thi thật: ${pomoRuntime.examName || (matchingPreset ? matchingPreset.name : 'Đề thi')}${bgTag}`);
       return true;
     };
 
@@ -2039,7 +2432,11 @@
         stopPomoInterval();
         pomoRuntime.examMasteryRef = null;
         pomoRuntime.appMode = 'normal';
-        resetPomoToMode('focus');
+        if (pomoRuntime.bgNormalSession) {
+          await restoreBgNormalSessionAfterExam({ autoResume: true, silentToast: true });
+        } else {
+          resetPomoToMode('focus');
+        }
       } else {
         flushUnsavedSeconds();
       }
@@ -3602,6 +3999,15 @@
               </div>
             </div>
 
+            <div class="pomo-parallel-pill hidden" id="pomo-parallel-pill" data-state="focus-wait">
+              <span class="pomo-parallel-dot" id="pomo-parallel-dot" aria-hidden="true"></span>
+              <span class="pomo-parallel-text" id="pomo-parallel-text"></span>
+              <div class="pomo-parallel-actions">
+                <button type="button" class="pomo-parallel-return-btn" id="btn-pomo-parallel-return" title="Quay lại Học bình thường và chạy tiếp phiên này">↩ Chạy tiếp</button>
+                <button type="button" class="pomo-parallel-clear-btn" id="btn-pomo-parallel-clear" title="Bỏ giữ phiên học bình thường">✕</button>
+              </div>
+            </div>
+
             <div class="pomo-quick-actions">
               <button type="button" class="pomo-mini-action hidden" id="btn-pomo-plus5" title="Gia hạn thêm 5 phút">+5p</button>
               <button type="button" class="pomo-mini-action pomo-distract-btn hidden" id="btn-pomo-distract" title="Ghi nhận 1 lần phân tâm">⚡ Phân tâm (0)</button>
@@ -3676,6 +4082,7 @@
   }
 
   function renderPomoTasksPanel() {
+    if (typeof document === 'undefined') return;
     const panel = document.getElementById('pomo-tasks-panel');
     if (!panel) return;
     panel.classList.toggle('collapsed', !pomoRuntime.panelOpen);
@@ -4506,6 +4913,27 @@
     document.getElementById('btn-pomo-stop').addEventListener('click', stopPomoSession);
     document.getElementById('btn-pomo-exam-submit').addEventListener('click', submitExamAndOpenModal);
 
+    document.getElementById('btn-pomo-parallel-return')?.addEventListener('click', () => {
+      switchAppMode('normal');
+    });
+    document.getElementById('btn-pomo-parallel-clear')?.addEventListener('click', async () => {
+      const bg = pomoRuntime.bgNormalSession;
+      if (!bg) return;
+      if (!bg.completedDuringExam) {
+        const lbl = bg.mode === 'flow' ? 'Flow ∞' : 'Focus';
+        const ok = await askConfirm({
+          title: `Bỏ giữ phiên ${lbl}?`,
+          message: `Phiên ${lbl} đang chạy song song sẽ bị hủy (thời gian đã học vẫn đã được lưu vào Streak/Task).`,
+          confirmText: 'Bỏ giữ',
+          danger: true
+        });
+        if (!ok) return;
+      }
+      pomoRuntime.bgNormalSession = null;
+      updatePomoTimerUI();
+      safeShowToast('Đã bỏ giữ phiên học bình thường.');
+    });
+
     document.getElementById('btn-pomo-plus5')?.addEventListener('click', () => {
       addFiveMinutes();
     });
@@ -4534,23 +4962,33 @@
           confirmText: 'Kết thúc Flow'
         });
         if (!ok) return;
+        const p = ensurePomoState();
+        const overlap = Math.round(pomoRuntime.examOverlapSeconds || 0);
         stopPomoInterval();
         if (elapsed >= 60) {
-          const logged = recordStudySessionAndCard('flow', elapsed, { skipPostCard: true });
+          const pureElapsed = Math.max(0, elapsed - overlap);
+          const logged = pureElapsed >= 60
+            ? recordStudySessionAndCard('flow', pureElapsed, { skipPostCard: true, breakBasisSec: elapsed })
+            : null;
           const card = logged ? logged.card : null;
+          const suggestedBreak = logged?.suggestedBreakMin || computeSuggestedBreakMinutes(elapsed, p.settings.flowBreakRatio);
           recordCompletedFocusSession(true);
           resetPomoToMode('flow', { keepPostCard: true });
-          pomoRuntime.postSessionCard = card;
-          updatePomoTimerUI();
+          if (card) {
+            pomoRuntime.postSessionCard = card;
+            updatePomoTimerUI();
+          }
           emitFocusEvent('studyos:focus-session-end', {
             appMode: 'normal',
             mode: 'flow',
-            durationSec: elapsed,
+            durationSec: pureElapsed,
             distractions: logged?.log?.distractions || 0,
             log: logged?.log || null,
-            suggestedBreakMin: logged?.suggestedBreakMin || 0
+            suggestedBreakMin: suggestedBreak
           });
-          safeShowToast('Đã hoàn thành phiên Flow!');
+          safeShowToast(pureElapsed >= 60
+            ? 'Đã hoàn thành phiên Flow!'
+            : `Đã hoàn thành phiên Flow! (Gợi ý nghỉ ${suggestedBreak} phút)`);
         } else {
           resetPomoToMode('flow');
           safeShowToast('Đã lưu thời gian học!');
@@ -4566,10 +5004,12 @@
       });
       if (!ok) return;
       const p = ensurePomoState();
+      const overlap = Math.round(pomoRuntime.examOverlapSeconds || 0);
       stopPomoInterval();
       if (pomoRuntime.mode === 'focus') {
         const elapsed = Math.max(0, Math.round((pomoRuntime.totalSeconds || 0) - liveRemainingSeconds()));
-        const logged = elapsed >= 60 ? recordStudySessionAndCard('focus', elapsed, { skipPostCard: true }) : null;
+        const pureElapsed = Math.max(0, elapsed - overlap);
+        const logged = pureElapsed >= 60 ? recordStudySessionAndCard('focus', pureElapsed, { skipPostCard: true }) : null;
         const card = logged ? logged.card : null;
         recordCompletedFocusSession(true);
         resetPomoToMode(p.settings.noBreak ? 'focus' : 'break', { keepPostCard: true });
@@ -4580,7 +5020,7 @@
         emitFocusEvent('studyos:focus-session-end', {
           appMode: 'normal',
           mode: 'focus',
-          durationSec: elapsed,
+          durationSec: pureElapsed,
           distractions: logged?.log?.distractions || 0,
           log: logged?.log || null,
           suggestedBreakMin: 0
@@ -5466,17 +5906,43 @@
       addFiveMinutes,
       formatPomoClock,
       getFocusBridgeSnapshot,
+      canCarryNormalSessionToExam,
+      stashNormalSessionForExam,
+      advanceBgNormalSession,
+      getLiveBgNormalSession,
+      restoreBgNormalSessionAfterExam,
+      switchAppMode,
+      resetExamTimer,
+      resetPomoToMode,
+      savePomoSession,
+      restorePomoSession,
+      togglePomoTimer,
+      stopPomoInterval,
       getRuntimeState: () => pomoRuntime,
       resetRuntimeForTest: () => {
-        stopPomoInterval();
+        clearInterval(pomoRuntime.intervalId);
+        pomoRuntime.intervalId = null;
+        pomoRuntime.running = false;
+        pomoRuntime.endTimeMs = null;
+        pomoRuntime.lastTickMs = null;
+        pomoRuntime.unsavedSeconds = 0;
         pomoRuntime.appMode = 'normal';
         pomoRuntime.mode = 'focus';
+        pomoRuntime.examSubject = 'hsg';
+        pomoRuntime.examCustomMins = 60;
+        pomoRuntime.examName = '';
+        pomoRuntime.examAlert15 = true;
+        pomoRuntime.examAlert5 = true;
+        pomoRuntime.examAlert15Fired = false;
+        pomoRuntime.examAlert5Fired = false;
         pomoRuntime.totalSeconds = 3600;
         pomoRuntime.remainingSeconds = 3600;
         pomoRuntime.flowElapsedSec = 0;
         pomoRuntime.flowStartBaseMs = 0;
         pomoRuntime.sessionStartedAt = 0;
         pomoRuntime.sessionDistractions = 0;
+        pomoRuntime.examOverlapSeconds = 0;
+        pomoRuntime.bgNormalSession = null;
         pomoRuntime.postSessionCard = null;
         pomoRuntime.examMasteryRef = null;
       },

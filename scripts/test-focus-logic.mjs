@@ -6,6 +6,7 @@ const require = createRequire(import.meta.url);
 // Mock minimal globals for pomodoro.js
 let saveCount = 0;
 const dispatchedEvents = [];
+const mockStorage = new Map();
 
 globalThis.window = globalThis;
 globalThis.CustomEvent = class CustomEvent {
@@ -23,6 +24,13 @@ globalThis.saveState = () => {
   saveCount++;
 };
 globalThis.showToast = () => {};
+globalThis.askConfirm = async () => true;
+globalThis.localStorage = {
+  getItem: (k) => (mockStorage.has(k) ? mockStorage.get(k) : null),
+  setItem: (k, v) => mockStorage.set(String(k), String(v)),
+  removeItem: (k) => mockStorage.delete(String(k)),
+  clear: () => mockStorage.clear()
+};
 globalThis.state = {};
 
 const P = require('../pomodoro.js');
@@ -30,24 +38,28 @@ const P = require('../pomodoro.js');
 let pass = 0;
 let fail = 0;
 
-function test(name, fn) {
+async function test(name, fn) {
   saveCount = 0;
   dispatchedEvents.length = 0;
+  mockStorage.clear();
   P.resetRuntimeForTest();
   globalThis.state = {};
+  globalThis.askConfirm = async () => true;
   try {
-    fn();
+    await fn();
     pass++;
     console.log('  ✓ ' + name);
   } catch (e) {
     fail++;
     console.error('  ✗ ' + name + '\n    ' + e.stack);
+  } finally {
+    P.resetRuntimeForTest();
   }
 }
 
-console.log('Running Focus Studio Phase 4 logic tests...\n');
+console.log('Running Focus Studio logic tests...\n');
 
-test('ensurePomoState() khởi tạo mặc định đầy đủ khi state.pomodoro chưa tồn tại', () => {
+await test('ensurePomoState() khởi tạo mặc định đầy đủ khi state.pomodoro chưa tồn tại', () => {
   const p = P.ensurePomoState();
   assert.equal(p.settings.focusMinutes, 60);
   assert.equal(p.settings.breakMinutes, 10);
@@ -63,7 +75,7 @@ test('ensurePomoState() khởi tạo mặc định đầy đủ khi state.pomodo
   assert.deepEqual(p.sessionLogs, []);
 });
 
-test('ensurePomoState() tương thích ngược 100% với dữ liệu JSON cũ thiếu trường mới', () => {
+await test('ensurePomoState() tương thích ngược 100% với dữ liệu JSON cũ thiếu trường mới', () => {
   globalThis.state = {
     pomodoro: {
       settings: { focusMinutes: 45, breakMinutes: 8, noBreak: false, flowBreakRatio: 99 },
@@ -88,7 +100,7 @@ test('ensurePomoState() tương thích ngược 100% với dữ liệu JSON cũ 
   assert.deepEqual(p.sessionLogs, []);
 });
 
-test('computeSuggestedBreakMinutes() tính đúng tỷ lệ 1/4, 1/5, 1/6 và kẹp [3..30]', () => {
+await test('computeSuggestedBreakMinutes() tính đúng tỷ lệ 1/4, 1/5, 1/6 và kẹp [3..30]', () => {
   assert.equal(P.computeSuggestedBreakMinutes(60, 5), 3);      // 1p / 5 = 0.2 -> clamp min 3
   assert.equal(P.computeSuggestedBreakMinutes(25 * 60, 5), 5); // 25 / 5 = 5
   assert.equal(P.computeSuggestedBreakMinutes(40 * 60, 5), 8); // 40 / 5 = 8
@@ -98,7 +110,7 @@ test('computeSuggestedBreakMinutes() tính đúng tỷ lệ 1/4, 1/5, 1/6 và k�
   assert.equal(P.computeSuggestedBreakMinutes(50 * 60, 99), 10); // invalid ratio -> fallback 5
 });
 
-test('appendSessionLog() giới hạn cuốn chiếu tối đa 400 bản ghi & updateSessionLogNote() sửa ghi chú chuẩn', () => {
+await test('appendSessionLog() giới hạn cuốn chiếu tối đa 400 bản ghi & updateSessionLogNote() sửa ghi chú chuẩn', () => {
   P.ensurePomoState();
   for (let i = 1; i <= 425; i++) {
     P.appendSessionLog({
@@ -132,7 +144,7 @@ test('appendSessionLog() giới hạn cuốn chiếu tối đa 400 bản ghi & u
   assert.ok(byteSize < 850 * 1024, `Payload size ${byteSize} bytes phải nhỏ hơn 850 KB`);
 });
 
-test('addFiveMinutes() cộng +5p cho Focus và Thi thật, bỏ qua ở Break/Flow', () => {
+await test('addFiveMinutes() cộng +5p cho Focus và Thi thật, bỏ qua ở Break/Flow', () => {
   const rt = P.getRuntimeState();
   rt.appMode = 'normal';
   rt.mode = 'focus';
@@ -166,7 +178,7 @@ test('addFiveMinutes() cộng +5p cho Focus và Thi thật, bỏ qua ở Break/F
   assert.equal(P.addFiveMinutes({ skipUI: true }), false);
 });
 
-test('formatPomoClock() & StudyOSFocusBridge.getSnapshot() hỗ trợ Flow đếm tiến & countdown', () => {
+await test('formatPomoClock() & StudyOSFocusBridge.getSnapshot() hỗ trợ Flow đếm tiến & countdown', () => {
   assert.equal(P.formatPomoClock(0, true), '00:00');
   assert.equal(P.formatPomoClock(59.9, true), '00:59');
   assert.equal(P.formatPomoClock(3600, true), '01:00:00');
@@ -189,7 +201,7 @@ test('formatPomoClock() & StudyOSFocusBridge.getSnapshot() hỗ trợ Flow đế
   assert.equal(typeof P.StudyOSFocusBridge.toggleZen, 'function');
 });
 
-test('Xuất/Nhập .json bảo toàn presets, flowBreakRatio và sessionLogs', () => {
+await test('Xuất/Nhập .json bảo toàn presets, flowBreakRatio và sessionLogs', () => {
   const p = P.ensurePomoState();
   p.settings.focusMinutes = 40;
   p.settings.breakMinutes = 8;
@@ -219,5 +231,248 @@ test('Xuất/Nhập .json bảo toàn presets, flowBreakRatio và sessionLogs', 
   assert.equal(restored.sessionLogs[0].distractions, 2);
 });
 
+// ================= PARALLEL NORMAL SESSION <-> EXAM MODE TESTS =================
+
+await test('1. Focus 60p (còn 50p) → Thi thật → đứng yên khi Exam chưa Start → thi 20p trừ còn 30p → quay lại tự chạy tiếp 30p', async () => {
+  P.ensurePomoState();
+  const rt = P.getRuntimeState();
+  rt.appMode = 'normal';
+  rt.mode = 'focus';
+  rt.totalSeconds = 60 * 60;
+  rt.remainingSeconds = 50 * 60;
+  rt.sessionStartedAt = Date.now() - 10 * 60 * 1000;
+  assert.equal(P.canCarryNormalSessionToExam(), true);
+
+  let confirmAsked = 0;
+  globalThis.askConfirm = async () => {
+    confirmAsked++;
+    return true;
+  };
+
+  // Normal -> Exam should NOT prompt to discard Focus
+  await P.switchAppMode('exam');
+  assert.equal(confirmAsked, 0);
+  assert.equal(rt.appMode, 'exam');
+  assert.equal(rt.running, false);
+  assert.ok(rt.bgNormalSession);
+  assert.equal(rt.bgNormalSession.mode, 'focus');
+  assert.equal(rt.bgNormalSession.remainingSeconds, 50 * 60);
+
+  // While Exam is idle, getLiveBgNormalSession remains at 50m
+  const liveIdle = P.getLiveBgNormalSession();
+  assert.equal(liveIdle.remainingSeconds, 50 * 60);
+  assert.equal(P.StudyOSFocusBridge.getSnapshot().bgNormal.remainingSec, 50 * 60);
+
+  // Simulate 20m of Exam running
+  P.advanceBgNormalSession(20 * 60);
+  assert.equal(rt.bgNormalSession.remainingSeconds, 30 * 60);
+  assert.equal(rt.bgNormalSession.examOverlapSeconds, 20 * 60);
+
+  // Return to Normal -> restores 30m and auto-resumes!
+  await P.switchAppMode('normal');
+  assert.equal(rt.appMode, 'normal');
+  assert.equal(rt.mode, 'focus');
+  assert.equal(rt.bgNormalSession, null);
+  assert.equal(rt.running, true);
+  assert.equal(Math.round(rt.remainingSeconds), 30 * 60);
+  assert.equal(rt.examOverlapSeconds, 20 * 60);
+});
+
+await test('2. Exam dài hơn Focus còn lại (còn 20p, thi 50p) → tự hoàn thành êm ở mốc 20p, không kêu chuông, quay lại vào Break chờ Start', async () => {
+  const p = P.ensurePomoState();
+  p.focusCount = 2;
+  p.activeFocus = { source: 'quick', taskId: 'pt_hsg', subtaskId: null };
+
+  const rt = P.getRuntimeState();
+  rt.appMode = 'normal';
+  rt.mode = 'focus';
+  rt.totalSeconds = 60 * 60;
+  rt.remainingSeconds = 20 * 60; // 40m pure Focus already completed
+  rt.sessionStartedAt = Date.now() - 40 * 60 * 1000;
+
+  await P.switchAppMode('exam');
+  dispatchedEvents.length = 0;
+
+  // First 20m of Exam completes the background Focus silently
+  P.advanceBgNormalSession(20 * 60);
+  assert.equal(rt.bgNormalSession.completedDuringExam, true);
+  assert.equal(rt.bgNormalSession.remainingSeconds, 0);
+  assert.equal(p.focusCount, 3);
+  assert.equal(p.sessionLogs.length, 1);
+  assert.equal(p.sessionLogs[0].mode, 'focus');
+  assert.equal(p.sessionLogs[0].durationSec, 40 * 60);
+  assert.equal(p.sessionLogs[0].targetLabel, 'HSG Toán');
+  assert.equal(
+    dispatchedEvents.some(e => e.type === 'studyos:focus-session-end'),
+    false,
+    'Silent completion during exam must not emit studyos:focus-session-end'
+  );
+
+  // Remaining 30m of Exam must NOT complete Focus a second time
+  P.advanceBgNormalSession(30 * 60);
+  assert.equal(p.focusCount, 3);
+  assert.equal(p.sessionLogs.length, 1);
+
+  // Switch back to Normal -> ready at Break (not auto-started) with postSessionCard
+  await P.switchAppMode('normal');
+  assert.equal(rt.appMode, 'normal');
+  assert.equal(rt.mode, 'break');
+  assert.equal(rt.running, false);
+  assert.equal(rt.bgNormalSession, null);
+  assert.ok(rt.postSessionCard);
+  assert.equal(rt.postSessionCard.durationSec, 40 * 60);
+});
+
+await test('3. Flow ∞ (15p) → chuyển Thi thật → thi 30p → Flow nền lên 45p → quay lại chạy tiếp từ 45p', async () => {
+  P.ensurePomoState();
+  const rt = P.getRuntimeState();
+  rt.appMode = 'normal';
+  rt.mode = 'flow';
+  rt.totalSeconds = 0;
+  rt.remainingSeconds = 0;
+  rt.flowElapsedSec = 15 * 60;
+  rt.sessionStartedAt = Date.now() - 15 * 60 * 1000;
+  assert.equal(P.canCarryNormalSessionToExam(), true);
+
+  await P.switchAppMode('exam');
+  assert.equal(rt.appMode, 'exam');
+  assert.ok(rt.bgNormalSession);
+  assert.equal(rt.bgNormalSession.mode, 'flow');
+  assert.equal(rt.bgNormalSession.flowElapsedSec, 15 * 60);
+
+  P.advanceBgNormalSession(30 * 60);
+  assert.equal(rt.bgNormalSession.flowElapsedSec, 45 * 60);
+  assert.equal(rt.bgNormalSession.examOverlapSeconds, 30 * 60);
+
+  await P.switchAppMode('normal');
+  assert.equal(rt.appMode, 'normal');
+  assert.equal(rt.mode, 'flow');
+  assert.equal(rt.running, true);
+  assert.equal(Math.round(rt.flowElapsedSec), 45 * 60);
+  assert.equal(rt.examOverlapSeconds, 30 * 60);
+});
+
+await test('4. Break đang chạy dở → canCarryNormalSessionToExam() === false, không giữ sang Thi thật', async () => {
+  P.ensurePomoState();
+  const rt = P.getRuntimeState();
+  rt.appMode = 'normal';
+  rt.mode = 'break';
+  rt.totalSeconds = 10 * 60;
+  rt.remainingSeconds = 5 * 60;
+
+  assert.equal(P.canCarryNormalSessionToExam(), false);
+
+  let confirmCalled = false;
+  globalThis.askConfirm = async () => {
+    confirmCalled = true;
+    return true;
+  };
+  await P.switchAppMode('exam');
+  assert.equal(confirmCalled, true);
+  assert.equal(rt.appMode, 'exam');
+  assert.equal(rt.bgNormalSession, null);
+});
+
+await test('5. Thi 2 đề liên tiếp (resetExamTimer() giữa chừng) → vẫn giữ nguyên bgNormalSession và trừ tiếp chính xác', async () => {
+  P.ensurePomoState();
+  const rt = P.getRuntimeState();
+  rt.appMode = 'normal';
+  rt.mode = 'focus';
+  rt.totalSeconds = 60 * 60;
+  rt.remainingSeconds = 50 * 60;
+
+  await P.switchAppMode('exam');
+  P.advanceBgNormalSession(15 * 60); // 50m -> 35m
+  assert.equal(rt.bgNormalSession.remainingSeconds, 35 * 60);
+
+  // Switch/reset to second exam
+  P.resetExamTimer();
+  assert.ok(rt.bgNormalSession);
+  assert.equal(rt.bgNormalSession.remainingSeconds, 35 * 60);
+
+  P.advanceBgNormalSession(10 * 60); // 35m -> 25m
+  assert.equal(rt.bgNormalSession.remainingSeconds, 25 * 60);
+  assert.equal(rt.bgNormalSession.examOverlapSeconds, 25 * 60);
+
+  await P.switchAppMode('normal');
+  assert.equal(Math.round(rt.remainingSeconds), 25 * 60);
+  assert.equal(rt.examOverlapSeconds, 25 * 60);
+  assert.equal(rt.running, true);
+});
+
+await test('6. Lưu/khôi phục localStorage (savePomoSession / restorePomoSession) giữ trọn bgNormalSession', async () => {
+  P.ensurePomoState();
+  const rt = P.getRuntimeState();
+  rt.appMode = 'normal';
+  rt.mode = 'focus';
+  rt.totalSeconds = 60 * 60;
+  rt.remainingSeconds = 40 * 60;
+
+  await P.switchAppMode('exam');
+  P.advanceBgNormalSession(10 * 60);
+  rt.totalSeconds = 50 * 60;
+  rt.remainingSeconds = 40 * 60;
+  P.savePomoSession();
+
+  P.resetRuntimeForTest();
+  assert.equal(P.restorePomoSession(), true);
+  assert.equal(rt.appMode, 'exam');
+  assert.equal(rt.remainingSeconds, 40 * 60);
+  assert.ok(rt.bgNormalSession);
+  assert.equal(rt.bgNormalSession.mode, 'focus');
+  assert.equal(rt.bgNormalSession.remainingSeconds, 30 * 60);
+  assert.equal(rt.bgNormalSession.examOverlapSeconds, 10 * 60);
+
+  // Also test restoring when exam clock already hit 00:00 while Flow bgNormalSession exists
+  P.resetRuntimeForTest();
+  rt.appMode = 'normal';
+  rt.mode = 'flow';
+  rt.flowElapsedSec = 20 * 60;
+  await P.switchAppMode('exam');
+  rt.remainingSeconds = 0; // finished exam
+  P.savePomoSession();
+
+  P.resetRuntimeForTest();
+  assert.equal(P.restorePomoSession(), true);
+  assert.equal(rt.appMode, 'exam');
+  assert.ok(rt.remainingSeconds > 0);
+  assert.ok(rt.bgNormalSession);
+  assert.equal(rt.bgNormalSession.mode, 'flow');
+  assert.equal(rt.bgNormalSession.flowElapsedSec, 20 * 60);
+});
+
+await test('7. Chống cộng đúp dailyLogs và sessionLogs khi Exam chạy song song với Focus', async () => {
+  const p = P.ensurePomoState();
+  const rt = P.getRuntimeState();
+  const now = new Date();
+  const todayISO = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+  // Simulate 10m of pure Focus already credited to dailyLogs
+  rt.appMode = 'normal';
+  rt.mode = 'focus';
+  rt.totalSeconds = 60 * 60;
+  rt.remainingSeconds = 50 * 60;
+  p.dailyLogs[todayISO] = { seconds: 10 * 60, sessions: 0 };
+
+  await P.switchAppMode('exam');
+
+  // Simulate Exam running for 50m via stopPomoInterval sub-tick calculation (no double count)
+  rt.totalSeconds = 50 * 60;
+  rt.remainingSeconds = 50 * 60;
+  rt.running = true;
+  rt.endTimeMs = Date.now(); // 50m elapsed right now
+  P.stopPomoInterval();
+
+  // dailyLogs should have 10m + 50m = 60m (3600s), NEVER 10m + 50m + 50m!
+  assert.equal(p.dailyLogs[todayISO].seconds, 60 * 60);
+  // Background Focus (50m left) finished silently inside that 50m Exam:
+  // pure Focus log = 60m total - 50m exam overlap = 10m (600s)
+  assert.equal(rt.bgNormalSession.completedDuringExam, true);
+  assert.equal(p.sessionLogs.length, 1);
+  assert.equal(p.sessionLogs[0].mode, 'focus');
+  assert.equal(p.sessionLogs[0].durationSec, 10 * 60);
+});
+
 console.log(`\nKết quả: ${pass} passed, ${fail} failed.`);
 if (fail > 0) process.exit(1);
+
