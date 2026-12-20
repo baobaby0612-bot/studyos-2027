@@ -2,18 +2,25 @@
   "title": "Thời khóa biểu — TENS Toán 2K9",
   "weeks": [
     {
-      "label": "Tuần 14/12/2026-20/12/2026",
-      "range": "14/12/2026-20/12/2026",
+      "label": "Tuần 21/12/2026-27/12/2026",
+      "range": "21/12/2026-27/12/2026",
       "subtitle": "THỜI KHÓA BIỂU - THÁNG 12, 12 NĂM 2026 · KHÓA TENS MÔN TOÁN 2K9",
       "days": [
         {
           "day": "Thứ 2",
-          "date": "2026-12-14",
+          "date": "2026-12-21",
           "isRest": false,
           "sessions": [
             {
-              "time": "21:30",
-              "title": "BOOK2F1 - Xác suất có điều kiện",
+              "time": "19:00",
+              "title": "54A3.1 - Quy tắc đếm, hoán vị, chỉnh hợp, tổ hợp",
+              "type": "session",
+              "location": "Live web",
+              "teacher": null
+            },
+            {
+              "time": "21:00",
+              "title": "TENSA - Giải mã TSA cùng thầy Đức, thầy Trọng, thầy Thuyết",
               "type": "session",
               "location": null,
               "teacher": null
@@ -22,40 +29,61 @@
         },
         {
           "day": "Thứ 3",
-          "date": "2026-12-15",
+          "date": "2026-12-22",
           "isRest": false,
           "sessions": [
             {
-              "time": "21:30",
-              "title": "BOOK2F2 - Công thức xác suất toàn phần, công thức Bayes",
+              "time": "19:00",
+              "title": "54A3.2 - Xác suất cổ điển",
               "type": "session",
               "location": null,
+              "teacher": null
+            },
+            {
+              "time": "21:30",
+              "title": "T3$11 - Bài toán nước dâng",
+              "type": "session",
+              "location": "Live web",
               "teacher": null
             }
           ]
         },
         {
           "day": "Thứ 4",
-          "date": "2026-12-16",
+          "date": "2026-12-23",
           "isRest": false,
           "sessions": [
             {
-              "time": "21:30",
-              "title": "BOOK2F3 - Biến ngẫu nhiên rời rạc và các số đặc trưng",
+              "time": "19:00",
+              "title": "54A4.1 - Giá trị lượng giác, công thức lượng giác",
               "type": "session",
-              "location": null,
+              "location": "Live web",
+              "teacher": null
+            },
+            {
+              "time": "21:30",
+              "title": "T2E2 - Các dạng toán phương trình đường thẳng (phần 1)",
+              "type": "session",
+              "location": "Live web",
               "teacher": null
             }
           ]
         },
         {
           "day": "Thứ 5",
-          "date": "2026-12-17",
+          "date": "2026-12-24",
           "isRest": false,
           "sessions": [
             {
+              "time": "19:00",
+              "title": "54A4.2 - Phương trình lượng giác",
+              "type": "session",
+              "location": "Live web",
+              "teacher": null
+            },
+            {
               "time": "21:30",
-              "title": "54A2.3 và 54A2.4 - Phương trình đường thẳng và phương trình đường tròn",
+              "title": "T2E2 - Các dạng toán phương trình đường thẳng (phần 2)",
               "type": "session",
               "location": null,
               "teacher": null
@@ -64,55 +92,91 @@
         },
         {
           "day": "Thứ 6",
-          "date": "2026-12-18",
+          "date": "2026-12-25",
           "isRest": false,
           "sessions": [
             {
-              "time": "21:30",
-              "title": "Khai giảng | Giai đoạn 2 khóa TENS 2027",
+              "time": "19:00",
+              "title": "54A5.1 - Cấp số cộng",
               "type": "session",
-              "location": null,
+              "location": "Live web",
+              "teacher": null
+            },
+            {
+              "time": "21:30",
+              "title": "T2E3 - Các dạng toán phương trình mặt cầu (phần 1)",
+              "type": "session",
+              "location": "Live web",
               "teacher": null
             }
           ]
         },
         {
           "day": "Thứ 7",
-          "date": "2026-12-19",
+          "date": "2026-12-26",
           "isRest": false,
           "sessions": [
             {
+              "time": "19:00",
+              "title": "54A5.2 - Cấp số nhân",
+              "type": "session",
+              "location": "Live web",
+              "teacher": null
+            },
+            {
               "time": "21:30",
-              "title": "Live T2 | Oxyz - Các dạng toán và phương pháp giải (buổi 2)",
-              "type": "live",
-              "location": null,
+              "title": "T2E3 - Các dạng toán phương trình mặt cầu (phần 2)",
+              "type": "session",
+              "location": "Live web",
               "teacher": null
             }
           ]
         },
         {
           "day": "CN",
-          "date": "2026-12-20",
+          "date": "2026-12-27",
           "isRest": false,
-          "sessions": []
+          "sessions": [
+            {
+              "time": "19:00",
+              "title": "54A5.3 - Giới hạn, hàm số liên tục",
+              "type": "session",
+              "location": null,
+              "teacher": null
+            },
+            {
+              "time": "21:30",
+              "title": "T2E4 - Chữa đề tự luyện tổng hợp các dạng toán",
+              "type": "session",
+              "location": null,
+              "teacher": null
+            }
+          ]
         }
       ],
-      "summary": "Tuần 14/12/2026-20/12/2026 — Thứ 2: 21:30 BOOK2F1 - Xác suất có điều kiện | Thứ 3: 21:30 BOOK2F2 - Công thức xác suất toàn phần, công thức Bayes | Thứ 4: 21:30 BOOK2F3 - Biến ngẫu nhiên rời rạc và các số đặc trưng | Thứ 5: 21:30 54A2.3 và 54A2.4 - Phương trình đường thẳng và phương trình đường tròn | Thứ 6: 21:30 Khai giảng | Giai đoạn 2 khóa TENS 2027 | Thứ 7: 21:30 Live T2 | Oxyz - Các dạng toán và phương pháp giải (buổi 2) | CN: nghỉ"
+      "summary": "Tuần 21/12/2026-27/12/2026 — Thứ 2: 19:00 54A3.1 - Quy tắc đếm, hoán vị, chỉnh hợp, tổ hợp; 21:00 TENSA - Giải mã TSA cùng thầy Đức, thầy Trọng, thầy Thuyết | Thứ 3: 19:00 54A3.2 - Xác suất cổ điển; 21:30 T3$11 - Bài toán nước dâng | Thứ 4: 19:00 54A4.1 - Giá trị lượng giác, công thức lượng giác; 21:30 T2E2 - Các dạng toán phương trình đường thẳng (phần 1) | Thứ 5: 19:00 54A4.2 - Phương trình lượng giác; 21:30 T2E2 - Các dạng toán phương trình đường thẳng (phần 2) | Thứ 6: 19:00 54A5.1 - Cấp số cộng; 21:30 T2E3 - Các dạng toán phương trình mặt cầu (phần 1) | Thứ 7: 19:00 54A5.2 - Cấp số nhân; 21:30 T2E3 - Các dạng toán phương trình mặt cầu (phần 2) | CN: 19:00 54A5.3 - Giới hạn, hàm số liên tục; 21:30 T2E4 - Chữa đề tự luyện tổng hợp các dạng toán"
     }
   ],
   "currentWeek": {
-    "label": "Tuần 14/12/2026-20/12/2026",
-    "range": "14/12/2026-20/12/2026",
+    "label": "Tuần 21/12/2026-27/12/2026",
+    "range": "21/12/2026-27/12/2026",
     "subtitle": "THỜI KHÓA BIỂU - THÁNG 12, 12 NĂM 2026 · KHÓA TENS MÔN TOÁN 2K9",
     "days": [
       {
         "day": "Thứ 2",
-        "date": "2026-12-14",
+        "date": "2026-12-21",
         "isRest": false,
         "sessions": [
           {
-            "time": "21:30",
-            "title": "BOOK2F1 - Xác suất có điều kiện",
+            "time": "19:00",
+            "title": "54A3.1 - Quy tắc đếm, hoán vị, chỉnh hợp, tổ hợp",
+            "type": "session",
+            "location": "Live web",
+            "teacher": null
+          },
+          {
+            "time": "21:00",
+            "title": "TENSA - Giải mã TSA cùng thầy Đức, thầy Trọng, thầy Thuyết",
             "type": "session",
             "location": null,
             "teacher": null
@@ -121,40 +185,61 @@
       },
       {
         "day": "Thứ 3",
-        "date": "2026-12-15",
+        "date": "2026-12-22",
         "isRest": false,
         "sessions": [
           {
-            "time": "21:30",
-            "title": "BOOK2F2 - Công thức xác suất toàn phần, công thức Bayes",
+            "time": "19:00",
+            "title": "54A3.2 - Xác suất cổ điển",
             "type": "session",
             "location": null,
+            "teacher": null
+          },
+          {
+            "time": "21:30",
+            "title": "T3$11 - Bài toán nước dâng",
+            "type": "session",
+            "location": "Live web",
             "teacher": null
           }
         ]
       },
       {
         "day": "Thứ 4",
-        "date": "2026-12-16",
+        "date": "2026-12-23",
         "isRest": false,
         "sessions": [
           {
-            "time": "21:30",
-            "title": "BOOK2F3 - Biến ngẫu nhiên rời rạc và các số đặc trưng",
+            "time": "19:00",
+            "title": "54A4.1 - Giá trị lượng giác, công thức lượng giác",
             "type": "session",
-            "location": null,
+            "location": "Live web",
+            "teacher": null
+          },
+          {
+            "time": "21:30",
+            "title": "T2E2 - Các dạng toán phương trình đường thẳng (phần 1)",
+            "type": "session",
+            "location": "Live web",
             "teacher": null
           }
         ]
       },
       {
         "day": "Thứ 5",
-        "date": "2026-12-17",
+        "date": "2026-12-24",
         "isRest": false,
         "sessions": [
           {
+            "time": "19:00",
+            "title": "54A4.2 - Phương trình lượng giác",
+            "type": "session",
+            "location": "Live web",
+            "teacher": null
+          },
+          {
             "time": "21:30",
-            "title": "54A2.3 và 54A2.4 - Phương trình đường thẳng và phương trình đường tròn",
+            "title": "T2E2 - Các dạng toán phương trình đường thẳng (phần 2)",
             "type": "session",
             "location": null,
             "teacher": null
@@ -163,67 +248,83 @@
       },
       {
         "day": "Thứ 6",
-        "date": "2026-12-18",
+        "date": "2026-12-25",
         "isRest": false,
         "sessions": [
           {
-            "time": "21:30",
-            "title": "Khai giảng | Giai đoạn 2 khóa TENS 2027",
+            "time": "19:00",
+            "title": "54A5.1 - Cấp số cộng",
             "type": "session",
-            "location": null,
+            "location": "Live web",
+            "teacher": null
+          },
+          {
+            "time": "21:30",
+            "title": "T2E3 - Các dạng toán phương trình mặt cầu (phần 1)",
+            "type": "session",
+            "location": "Live web",
             "teacher": null
           }
         ]
       },
       {
         "day": "Thứ 7",
-        "date": "2026-12-19",
+        "date": "2026-12-26",
         "isRest": false,
         "sessions": [
           {
+            "time": "19:00",
+            "title": "54A5.2 - Cấp số nhân",
+            "type": "session",
+            "location": "Live web",
+            "teacher": null
+          },
+          {
             "time": "21:30",
-            "title": "Live T2 | Oxyz - Các dạng toán và phương pháp giải (buổi 2)",
-            "type": "live",
-            "location": null,
+            "title": "T2E3 - Các dạng toán phương trình mặt cầu (phần 2)",
+            "type": "session",
+            "location": "Live web",
             "teacher": null
           }
         ]
       },
       {
         "day": "CN",
-        "date": "2026-12-20",
+        "date": "2026-12-27",
         "isRest": false,
-        "sessions": []
+        "sessions": [
+          {
+            "time": "19:00",
+            "title": "54A5.3 - Giới hạn, hàm số liên tục",
+            "type": "session",
+            "location": null,
+            "teacher": null
+          },
+          {
+            "time": "21:30",
+            "title": "T2E4 - Chữa đề tự luyện tổng hợp các dạng toán",
+            "type": "session",
+            "location": null,
+            "teacher": null
+          }
+        ]
       }
     ],
-    "summary": "Tuần 14/12/2026-20/12/2026 — Thứ 2: 21:30 BOOK2F1 - Xác suất có điều kiện | Thứ 3: 21:30 BOOK2F2 - Công thức xác suất toàn phần, công thức Bayes | Thứ 4: 21:30 BOOK2F3 - Biến ngẫu nhiên rời rạc và các số đặc trưng | Thứ 5: 21:30 54A2.3 và 54A2.4 - Phương trình đường thẳng và phương trình đường tròn | Thứ 6: 21:30 Khai giảng | Giai đoạn 2 khóa TENS 2027 | Thứ 7: 21:30 Live T2 | Oxyz - Các dạng toán và phương pháp giải (buổi 2) | CN: nghỉ"
+    "summary": "Tuần 21/12/2026-27/12/2026 — Thứ 2: 19:00 54A3.1 - Quy tắc đếm, hoán vị, chỉnh hợp, tổ hợp; 21:00 TENSA - Giải mã TSA cùng thầy Đức, thầy Trọng, thầy Thuyết | Thứ 3: 19:00 54A3.2 - Xác suất cổ điển; 21:30 T3$11 - Bài toán nước dâng | Thứ 4: 19:00 54A4.1 - Giá trị lượng giác, công thức lượng giác; 21:30 T2E2 - Các dạng toán phương trình đường thẳng (phần 1) | Thứ 5: 19:00 54A4.2 - Phương trình lượng giác; 21:30 T2E2 - Các dạng toán phương trình đường thẳng (phần 2) | Thứ 6: 19:00 54A5.1 - Cấp số cộng; 21:30 T2E3 - Các dạng toán phương trình mặt cầu (phần 1) | Thứ 7: 19:00 54A5.2 - Cấp số nhân; 21:30 T2E3 - Các dạng toán phương trình mặt cầu (phần 2) | CN: 19:00 54A5.3 - Giới hạn, hàm số liên tục; 21:30 T2E4 - Chữa đề tự luyện tổng hợp các dạng toán"
   },
   "sourceUrl": "https://lotrinh2k9.tenschool.vn/thoi-khoa-bieu",
-  "contentHash": "7d9d2040",
+  "contentHash": "8807e47c",
   "todayAndNext": {
-    "today": {
-      "day": "Thứ 2",
-      "date": "2026-12-14",
-      "isRest": false,
-      "sessions": [
-        {
-          "time": "21:30",
-          "title": "BOOK2F1 - Xác suất có điều kiện",
-          "type": "session",
-          "location": null,
-          "teacher": null
-        }
-      ]
-    },
+    "today": null,
     "next": {
-      "date": "2026-12-14",
+      "date": "2026-12-21",
       "day": "Thứ 2",
-      "time": "21:30",
-      "title": "BOOK2F1 - Xác suất có điều kiện",
+      "time": "19:00",
+      "title": "54A3.1 - Quy tắc đếm, hoán vị, chỉnh hợp, tổ hợp",
       "type": "session",
-      "location": null,
+      "location": "Live web",
       "teacher": null
     }
   },
-  "lastChecked": "2026-12-14T02:47:30.687Z"
+  "lastChecked": "2026-12-20T16:26:26.498Z"
 }
