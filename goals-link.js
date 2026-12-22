@@ -1917,7 +1917,10 @@
   function closeLinkPicker() {
     finishPickerDrag();
     const modal = document.getElementById('modal-goal-link-picker');
-    if (modal) modal.classList.add('hidden');
+    if (modal) {
+      if (window.StudyOSModalStack && window.StudyOSModalStack.hideModalSmooth) window.StudyOSModalStack.hideModalSmooth(modal);
+      else modal.classList.add('hidden');
+    }
     pickerState._lastCandidates = [];
   }
 

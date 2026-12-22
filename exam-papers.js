@@ -1106,11 +1106,12 @@
       const body = modal.querySelector('#ep-viewer-body');
       if (body) body.innerHTML = '';
     };
-    if (window.StudyOSModalStack && typeof window.StudyOSModalStack.close === 'function') {
-      window.StudyOSModalStack.close(modal);
+    if (window.StudyOSModalStack && typeof window.StudyOSModalStack.hideModalSmooth === 'function') {
+      window.StudyOSModalStack.hideModalSmooth(modal, cleanup);
+    } else {
+      modal.classList.add('hidden');
+      cleanup();
     }
-    modal.classList.add('hidden');
-    cleanup();
   }
 
   function ensurePaperViewerModal() {
@@ -1583,7 +1584,7 @@
     modal.id = 'modal-ep-manual-json';
     modal.className = 'modal-backdrop hidden';
     modal.innerHTML = `
-      <div class="modal-card modal-lg ep-modal-card">
+      <div class="modal-box modal-lg ep-modal-card">
         <div class="modal-header">
           <h3 id="ep-mj-title">📋 Copy Prompt → Dán JSON (0đ)</h3>
           <button type="button" class="btn-icon" id="btn-ep-mj-close" aria-label="Đóng">✕</button>
@@ -1605,7 +1606,7 @@
     document.body.appendChild(modal);
 
     const closeModal = () => {
-      if (window.StudyOSModalStack?.close) window.StudyOSModalStack.close(modal);
+      if (window.StudyOSModalStack?.hideModalSmooth) window.StudyOSModalStack.hideModalSmooth(modal);
       else modal.classList.add('hidden');
     };
     modal.querySelector('#btn-ep-mj-close').addEventListener('click', closeModal);
@@ -1680,7 +1681,7 @@
     modal.id = 'modal-ep-edit-question';
     modal.className = 'modal-backdrop hidden';
     modal.innerHTML = `
-      <div class="modal-card modal-lg ep-modal-card">
+      <div class="modal-box modal-lg ep-modal-card">
         <div class="modal-header">
           <h3 id="ep-eq-title">✎ Chỉnh sửa câu hỏi đã tách</h3>
           <button type="button" class="btn-icon" id="btn-ep-eq-close" aria-label="Đóng">✕</button>
@@ -1722,7 +1723,7 @@
     document.body.appendChild(modal);
 
     const closeModal = () => {
-      if (window.StudyOSModalStack?.close) window.StudyOSModalStack.close(modal);
+      if (window.StudyOSModalStack?.hideModalSmooth) window.StudyOSModalStack.hideModalSmooth(modal);
       else modal.classList.add('hidden');
     };
     const updatePreview = () => {

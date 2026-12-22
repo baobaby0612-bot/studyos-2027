@@ -4193,7 +4193,11 @@ function getEdScoreTier(score, maxScore, subject) {
 }
 
 function closeExamDetailModal() {
-  document.getElementById('modal-exam-detail')?.classList.add('hidden');
+  const edm = document.getElementById('modal-exam-detail');
+  if (edm) {
+    if (window.StudyOSModalStack && window.StudyOSModalStack.hideModalSmooth) window.StudyOSModalStack.hideModalSmooth(edm);
+    else edm.classList.add('hidden');
+  }
   activeExamDetailContext = null;
 }
 window.closeExamDetailModal = closeExamDetailModal;
