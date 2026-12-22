@@ -162,7 +162,9 @@ html, body {
   padding: 2px 7px;
   border-radius: 6px;
   cursor: pointer;
-  transition: all 0.15s;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: color 0.15s, border-color 0.15s, background-color 0.15s;
 }
 .btn-res-manage:hover {
   color: var(--accent-hover);

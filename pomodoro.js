@@ -2017,10 +2017,11 @@
         syncSavedBadge();
       };
       if (typeof root?.bindImeSafeInput === 'function') {
-        root.bindImeSafeInput(el, handler);
+        root.bindImeSafeInput(el, handler, 0);
       } else {
         el.addEventListener('input', handler);
       }
+      el.addEventListener('change', handler);
     };
     bindCandInput('#pomo-cand-fullname', 'fullName');
     bindCandInput('#pomo-cand-sbd', 'sbd');

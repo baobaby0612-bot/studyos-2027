@@ -1193,10 +1193,9 @@
       }
     }
 
-    if (window.StudyOSModalStack && typeof window.StudyOSModalStack.open === 'function') {
-      window.StudyOSModalStack.open(modal);
-    } else {
-      modal.classList.remove('hidden');
+    modal.classList.remove('hidden');
+    if (window.StudyOSModalStack && typeof window.StudyOSModalStack.bringToFront === 'function') {
+      window.StudyOSModalStack.bringToFront(modal);
     }
   }
 
@@ -1668,8 +1667,8 @@
       : 'Chưa có câu sai/lưu ý đánh dấu (vẫn có thể dán JSON tùy ý)';
     modal.querySelector('#ep-mj-textarea').value = '';
     modal.querySelector('#ep-mj-error').classList.add('hidden');
-    if (window.StudyOSModalStack?.open) window.StudyOSModalStack.open(modal);
-    else modal.classList.remove('hidden');
+    modal.classList.remove('hidden');
+    if (window.StudyOSModalStack?.bringToFront) window.StudyOSModalStack.bringToFront(modal);
   }
 
   let editQContext = null;
@@ -1815,8 +1814,8 @@
     modal.querySelector('#ep-eq-answer').value = q ? (q.answerShort || '') : '';
     modal.querySelector('#ep-eq-note').value = q ? (q.userNote || '') : '';
     modal.querySelector('#ep-eq-preview-box').innerHTML = '';
-    if (window.StudyOSModalStack?.open) window.StudyOSModalStack.open(modal);
-    else modal.classList.remove('hidden');
+    modal.classList.remove('hidden');
+    if (window.StudyOSModalStack?.bringToFront) window.StudyOSModalStack.bringToFront(modal);
   }
 
   // ================= PHASE 5: EXAM DETAIL EXTRACTS SECTION =================
