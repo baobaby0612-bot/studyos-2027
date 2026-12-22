@@ -5,6 +5,8 @@
 (function (root) {
   const DEFAULT_DAILY_GOALS = 3;
   const MAX_DAILY_GOALS = 8;
+  const MAX_LINKS_PER_GOAL = 10;
+  const MAX_LINKS_PER_TASK = 12;
   const VALID_LINK_TYPES = new Set(['mastery_node', 'exam']);
   const VALID_NODE_KINDS = new Set(['topic', 'exam_set', 'exam']);
 
@@ -12,12 +14,22 @@
   let isSyncingGoals = false;
 
   const pickerState = {
+    mode: 'goal',
     isoDate: '',
     goalIdx: -1,
     subjectId: 'all',
     kind: 'all',
     query: '',
-    onChanged: null
+    selectedMap: new Map(),
+    lastAnchorIdx: -1,
+    dragActive: false,
+    dragTargetState: true,
+    dragPointerId: null,
+    suppressNextClick: false,
+    maxSelect: MAX_LINKS_PER_GOAL,
+    onChanged: null,
+    onConfirm: null,
+    _lastCandidates: []
   };
 
   function getGlobalState() {
@@ -172,17 +184,63 @@
     };
   }
 
+  function getLinkKey(link) {
+    if (!link || typeof link !== 'object') return '';
+    return `${link.type || ''}|${link.nodeId || ''}|${link.examId || ''}`;
+  }
+
+  function normalizeLinkList(rawList, maxLen = MAX_LINKS_PER_GOAL) {
+    const arr = Array.isArray(rawList) ? rawList : (rawList ? [rawList] : []);
+    const cap = Math.max(1, Number(maxLen) || MAX_LINKS_PER_GOAL);
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < arr.length; i++) {
+      const clean = normalizeLink(arr[i]);
+      if (!clean) continue;
+      const key = getLinkKey(clean);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(clean);
+      if (out.length >= cap) break;
+    }
+    return out;
+  }
+
+  function getGoalLinks(goal) {
+    if (!goal || typeof goal !== 'object') return [];
+    if (Array.isArray(goal.links)) {
+      return normalizeLinkList(goal.links, MAX_LINKS_PER_GOAL);
+    }
+    if (goal.link) {
+      return normalizeLinkList([goal.link], MAX_LINKS_PER_GOAL);
+    }
+    return [];
+  }
+
+  function formatLinksSummaryText(links, prefix = 'Ôn') {
+    const list = Array.isArray(links) ? links : [];
+    if (!list.length) return '';
+    const titles = list.map(l => (l?.titleSnapshot || '').trim()).filter(Boolean);
+    if (!titles.length) return '';
+    if (titles.length === 1) return titles[0];
+    if (titles.length === 2) return `${prefix} ${titles[0]}, ${titles[1]}`;
+    return `${prefix} ${titles.length} mục: ${titles[0]}, ${titles[1]} (+${titles.length - 2})`;
+  }
+
   function normalizeGoalItem(raw) {
     if (!raw || typeof raw !== 'object') {
-      return { id: genGoalId(), text: '', done: false, link: null };
+      return { id: genGoalId(), text: '', done: false, link: null, links: [] };
     }
     const id = (typeof raw.id === 'string' && raw.id.trim()) ? raw.id.trim() : genGoalId();
     const text = typeof raw.text === 'string'
       ? raw.text
       : (raw.text == null ? '' : String(raw.text));
     const done = Boolean(raw.done);
-    const link = normalizeLink(raw.link);
-    return { id, text, done, link };
+    const links = Array.isArray(raw.links)
+      ? normalizeLinkList(raw.links, MAX_LINKS_PER_GOAL)
+      : (raw.link ? normalizeLinkList([raw.link], MAX_LINKS_PER_GOAL) : []);
+    const link = links[0] || null;
+    return { id, text, done, link, links };
   }
 
   function normalizeGoalsForDate(isoDate, rawList) {
@@ -193,7 +251,7 @@
     const out = arr.slice(0, MAX_DAILY_GOALS).map(normalizeGoalItem);
 
     while (out.length < DEFAULT_DAILY_GOALS) {
-      out.push({ id: genGoalId(), text: '', done: false, link: null });
+      out.push({ id: genGoalId(), text: '', done: false, link: null, links: [] });
     }
 
     if (useState && st) {
@@ -208,18 +266,20 @@
     if (goals.length >= MAX_DAILY_GOALS) {
       return { ok: false, reason: 'MAX_DAILY_GOALS', index: -1, goals };
     }
-    goals.push({ id: genGoalId(), text: '', done: false, link: null });
+    goals.push({ id: genGoalId(), text: '', done: false, link: null, links: [] });
     if (!opts?.skipSave) callSaveState();
     return { ok: true, index: goals.length - 1, goals };
   }
 
   function cloneGoal(g) {
-    if (!g || typeof g !== 'object') return { id: genGoalId(), text: '', done: false, link: null };
+    if (!g || typeof g !== 'object') return { id: genGoalId(), text: '', done: false, link: null, links: [] };
+    const links = getGoalLinks(g).map(l => ({ ...l }));
     return {
       id: g.id || genGoalId(),
       text: g.text || '',
       done: Boolean(g.done),
-      link: g.link ? { ...g.link } : null
+      link: links[0] ? { ...links[0] } : null,
+      links
     };
   }
 
@@ -236,7 +296,7 @@
       goals.splice(i, 1);
       wasRemoved = true;
     } else {
-      goals[i] = { id: genGoalId(), text: '', done: false, link: null };
+      goals[i] = { id: genGoalId(), text: '', done: false, link: null, links: [] };
       wasRemoved = false;
     }
 
@@ -271,20 +331,137 @@
     return { ok: true, goals };
   }
 
-  function setGoalLink(isoDate, idx, linkObj, opts) {
+  function setGoalLinks(isoDate, idx, linksArray, opts) {
     const goals = normalizeGoalsForDate(isoDate);
     const i = Number(idx);
     if (!Number.isInteger(i) || i < 0 || i >= goals.length) {
       return { ok: false, reason: 'INVALID_INDEX' };
     }
-    const cleanLink = linkObj ? normalizeLink(linkObj) : null;
-    goals[i].link = cleanLink;
-    if (cleanLink && !(goals[i].text || '').trim() && cleanLink.titleSnapshot) {
-      goals[i].text = cleanLink.titleSnapshot;
+    const cleanLinks = normalizeLinkList(linksArray, MAX_LINKS_PER_GOAL);
+    goals[i].links = cleanLinks;
+    goals[i].link = cleanLinks[0] || null;
+    if (cleanLinks.length > 0 && !(goals[i].text || '').trim()) {
+      goals[i].text = formatLinksSummaryText(cleanLinks);
     }
     if (goals[i].id) dismissedFeedbackKeys.delete(`${isoDate}|${goals[i].id}`);
     if (!opts?.skipSave) callSaveState();
-    return { ok: true, goal: goals[i] };
+    return { ok: true, goal: goals[i], links: cleanLinks };
+  }
+
+  function setGoalLink(isoDate, idx, linkObj, opts) {
+    return setGoalLinks(isoDate, idx, linkObj ? [linkObj] : [], opts);
+  }
+
+  function addGoalLinks(isoDate, idx, linksArray, opts) {
+    const goals = normalizeGoalsForDate(isoDate);
+    const i = Number(idx);
+    if (!Number.isInteger(i) || i < 0 || i >= goals.length) {
+      return { ok: false, reason: 'INVALID_INDEX' };
+    }
+    const existing = getGoalLinks(goals[i]);
+    const incoming = Array.isArray(linksArray) ? linksArray : (linksArray ? [linksArray] : []);
+    return setGoalLinks(isoDate, i, [...existing, ...incoming], opts);
+  }
+
+  function removeGoalLinkAt(isoDate, idx, linkKeyOrIdx, opts) {
+    const goals = normalizeGoalsForDate(isoDate);
+    const i = Number(idx);
+    if (!Number.isInteger(i) || i < 0 || i >= goals.length) {
+      return { ok: false, reason: 'INVALID_INDEX' };
+    }
+    const cur = getGoalLinks(goals[i]);
+    let next;
+    if (typeof linkKeyOrIdx === 'number' || (typeof linkKeyOrIdx === 'string' && /^\d+$/.test(linkKeyOrIdx))) {
+      const rmIdx = Number(linkKeyOrIdx);
+      next = cur.filter((_, k) => k !== rmIdx);
+    } else if (typeof linkKeyOrIdx === 'string' && linkKeyOrIdx) {
+      next = cur.filter(l => getLinkKey(l) !== linkKeyOrIdx);
+    } else {
+      next = [];
+    }
+    return setGoalLinks(isoDate, i, next, opts);
+  }
+
+  function applyPickedLinksToGoals(isoDate, idx, pickedItems, strategy = 'merge', opts = {}) {
+    const goals = normalizeGoalsForDate(isoDate);
+    const i = Number(idx);
+    if (!Number.isInteger(i) || i < 0 || i >= goals.length) {
+      return { ok: false, reason: 'INVALID_INDEX', appliedCount: 0, skippedByCapCount: 0, createdSlots: 0, goals };
+    }
+    const rawPicked = (Array.isArray(pickedItems) ? pickedItems : []).map(p => (p && p.link ? p.link : p));
+    const uniqueIncoming = normalizeLinkList(rawPicked, 50);
+
+    if (strategy === 'split') {
+      if (!uniqueIncoming.length) {
+        return { ok: true, strategy: 'split', appliedCount: 0, skippedByCapCount: 0, createdSlots: 0, goals };
+      }
+      let appliedCount = 0;
+      let createdSlots = 0;
+      let skippedByCapCount = 0;
+
+      // First item goes into current slot i
+      const first = uniqueIncoming[0];
+      goals[i].links = [first];
+      goals[i].link = first;
+      if (!(goals[i].text || '').trim() && first.titleSnapshot) {
+        goals[i].text = first.titleSnapshot;
+      }
+      if (goals[i].id) dismissedFeedbackKeys.delete(`${isoDate}|${goals[i].id}`);
+      appliedCount++;
+
+      for (let k = 1; k < uniqueIncoming.length; k++) {
+        const item = uniqueIncoming[k];
+        // Find an empty slot first
+        const emptyIdx = goals.findIndex((g, gIdx) =>
+          gIdx !== i && !(g.text || '').trim() && getGoalLinks(g).length === 0 && !g.done
+        );
+        if (emptyIdx !== -1) {
+          goals[emptyIdx].links = [item];
+          goals[emptyIdx].link = item;
+          goals[emptyIdx].text = item.titleSnapshot || '';
+          if (goals[emptyIdx].id) dismissedFeedbackKeys.delete(`${isoDate}|${goals[emptyIdx].id}`);
+          appliedCount++;
+        } else if (goals.length < MAX_DAILY_GOALS) {
+          goals.push({
+            id: genGoalId(),
+            text: item.titleSnapshot || '',
+            done: false,
+            link: item,
+            links: [item]
+          });
+          createdSlots++;
+          appliedCount++;
+        } else {
+          skippedByCapCount++;
+        }
+      }
+
+      if (!opts?.skipSave) callSaveState();
+      return { ok: true, strategy: 'split', appliedCount, skippedByCapCount, createdSlots, goals };
+    }
+
+    // Default: 'merge'
+    const base = opts?.replace ? [] : getGoalLinks(goals[i]);
+    const combinedUnique = normalizeLinkList([...base, ...uniqueIncoming], 50);
+    const capped = combinedUnique.slice(0, MAX_LINKS_PER_GOAL);
+    const skippedByCapCount = Math.max(0, combinedUnique.length - capped.length);
+
+    goals[i].links = capped;
+    goals[i].link = capped[0] || null;
+    if (capped.length > 0 && !(goals[i].text || '').trim()) {
+      goals[i].text = formatLinksSummaryText(capped);
+    }
+    if (goals[i].id) dismissedFeedbackKeys.delete(`${isoDate}|${goals[i].id}`);
+    if (!opts?.skipSave) callSaveState();
+
+    return {
+      ok: true,
+      strategy: 'merge',
+      appliedCount: capped.length,
+      skippedByCapCount,
+      createdSlots: 0,
+      goals
+    };
   }
 
   function toggleGoalDone(isoDate, idx, opts) {
@@ -692,7 +869,7 @@
 
         let hasAnyLink = false;
         for (let j = 0; j < rawArr.length; j++) {
-          if (rawArr[j] && rawArr[j].link) {
+          if (rawArr[j] && (rawArr[j].link || (Array.isArray(rawArr[j].links) && rawArr[j].links.length > 0))) {
             hasAnyLink = true;
             break;
           }
@@ -702,11 +879,14 @@
         const goals = normalizeGoalsForDate(iso);
         for (let idx = 0; idx < goals.length; idx++) {
           const g = goals[idx];
-          if (!g || g.done || !g.link) continue;
+          const links = getGoalLinks(g);
+          if (!g || g.done || !links.length) continue;
 
-          const resolved = resolveGoalLinkState(g.link);
-          if (!resolved || !resolved.exists || !resolved.isCompleted) continue;
-          if (!goalMatchesSyncTarget(g.link, resolved, opts)) continue;
+          const resolvedList = links.map(l => ({ link: l, resolved: resolveGoalLinkState(l) }));
+          const allDone = resolvedList.every(x => x.resolved && x.resolved.exists && x.resolved.isCompleted);
+          if (!allDone) continue;
+          const anyMatches = resolvedList.some(x => goalMatchesSyncTarget(x.link, x.resolved, opts));
+          if (!anyMatches) continue;
 
           g.done = true;
           if (g.id) dismissedFeedbackKeys.delete(`${iso}|${g.id}`);
@@ -715,7 +895,7 @@
             isoDate: iso,
             index: idx,
             goalId: g.id,
-            title: g.text || resolved.title
+            title: g.text || resolvedList[0].resolved.title
           });
         }
       }
@@ -742,19 +922,30 @@
     if (!Number.isInteger(i) || i < 0 || i >= rawList.length) return null;
 
     const rawGoal = rawList[i];
-    if (!rawGoal || !rawGoal.done || !rawGoal.link) return null;
+    const links = getGoalLinks(rawGoal);
+    if (!rawGoal || !rawGoal.done || !links.length) return null;
 
     const goalId = rawGoal.id || `idx_${i}`;
     if (dismissedFeedbackKeys.has(`${isoDate}|${goalId}`)) return null;
 
-    const resolved = resolveGoalLinkState(rawGoal.link);
-    if (!resolved || !resolved.exists || resolved.isCompleted) return null;
+    let resolved = null;
+    let targetLinkIdx = 0;
+    for (let k = 0; k < links.length; k++) {
+      const r = resolveGoalLinkState(links[k]);
+      if (r && r.exists && !r.isCompleted) {
+        resolved = r;
+        targetLinkIdx = k;
+        break;
+      }
+    }
+    if (!resolved) return null;
 
     if (resolved.nodeKind === 'exam') {
       return {
         kind: 'exam',
         isoDate,
         idx: i,
+        linkIdx: targetLinkIdx,
         goalId,
         title: resolved.title,
         subjectId: resolved.subjectId,
@@ -772,6 +963,7 @@
         kind: 'topic',
         isoDate,
         idx: i,
+        linkIdx: targetLinkIdx,
         goalId,
         title: resolved.title,
         subjectId: resolved.subjectId,
@@ -875,7 +1067,8 @@
     const i = Number(idx);
     if (!Number.isInteger(i) || i < 0 || i >= goals.length) return { ok: false };
     const goal = goals[i];
-    if (!goal || !goal.link) return { ok: false };
+    const links = getGoalLinks(goal);
+    if (!goal || !links.length) return { ok: false };
 
     const goalKey = `${isoDate}|${goal.id || `idx_${i}`}`;
     if (action === 'dismiss') {
@@ -883,12 +1076,22 @@
       return { ok: true, dismissed: true };
     }
 
-    const resolved = resolveGoalLinkState(goal.link);
+    let targetLinkIdx = 0;
+    let resolved = null;
+    for (let k = 0; k < links.length; k++) {
+      const r = resolveGoalLinkState(links[k]);
+      if (r && r.exists && !r.isCompleted) {
+        resolved = r;
+        targetLinkIdx = k;
+        break;
+      }
+    }
+    if (!resolved) resolved = resolveGoalLinkState(links[0]);
     if (!resolved || !resolved.exists) return { ok: false };
 
     if (action === 'grade_now') {
       dismissedFeedbackKeys.add(goalKey);
-      triggerGoalLinkAction(isoDate, i, 'grade');
+      triggerGoalLinkAction(isoDate, i, 'grade', targetLinkIdx);
       return { ok: true, action: 'grade_now' };
     }
 
@@ -934,12 +1137,8 @@
   }
 
   // ================= 1-TAP QUICK ACTIONS =================
-  function triggerGoalLinkAction(isoDate, idx, actionType) {
-    const goals = normalizeGoalsForDate(isoDate);
-    const goal = goals[Number(idx)];
-    if (!goal || !goal.link) return false;
-
-    const resolved = resolveGoalLinkState(goal.link);
+  function triggerLinkItemAction(linkObj, actionType) {
+    const resolved = resolveGoalLinkState(linkObj);
     if (!resolved || !resolved.exists) {
       safeToast('Đối tượng liên kết đã bị xóa hoặc gỡ.', { type: 'warn' });
       return false;
@@ -1006,6 +1205,10 @@
     }
 
     if (actionType === 'open') {
+      if (resolved.nodeKind === 'exam' && resolved.examId && typeof root?.openExamDetailModal === 'function') {
+        root.openExamDetailModal(resolved.examId);
+        return true;
+      }
       if (resolved.nodeId && typeof root?.jumpToMasteryNode === 'function') {
         root.jumpToMasteryNode(resolved.subjectId, resolved.nodeId, { expandSelf: true });
         return true;
@@ -1024,6 +1227,15 @@
     return false;
   }
 
+  function triggerGoalLinkAction(isoDate, idx, actionType, linkIdx = 0) {
+    const goals = normalizeGoalsForDate(isoDate);
+    const goal = goals[Number(idx)];
+    const links = getGoalLinks(goal);
+    if (!goal || !links.length) return false;
+    const targetLink = links[Number(linkIdx) || 0] || links[0];
+    return triggerLinkItemAction(targetLink, actionType);
+  }
+
   // ================= HTML RENDER HELPERS (TODAY & CALENDAR) =================
   function getKindIcon(nodeKind) {
     if (nodeKind === 'exam') return '📝';
@@ -1031,53 +1243,129 @@
     return '📚';
   }
 
-  function renderGoalLinkChipHtml(isoDate, idx, link, opts = {}) {
-    const resolved = resolveGoalLinkState(link);
-    if (!resolved) return '';
+  function renderGoalLinkChipHtml(isoDate, idx, linkOrLinks, opts = {}) {
+    const list = Array.isArray(linkOrLinks)
+      ? normalizeLinkList(linkOrLinks, MAX_LINKS_PER_GOAL)
+      : (linkOrLinks ? normalizeLinkList([linkOrLinks], MAX_LINKS_PER_GOAL) : []);
+    if (!list.length) return '';
 
     const scope = opts.scope === 'calendar' ? 'calendar' : 'today';
-    const subColor = safeEscapeHtml(resolved.subjectColor || '#9f85f7');
-    const title = safeEscapeHtml(resolved.title || '');
-    const status = safeEscapeHtml(resolved.statusLabel || '');
-    const icon = getKindIcon(resolved.nodeKind);
 
     if (scope === 'calendar') {
-      const quickAct = resolved.canGrade && !resolved.isCompleted
-        ? 'grade'
-        : (resolved.exists ? 'open' : '');
-      const quickTitle = quickAct === 'grade' ? 'Chấm điểm đề này' : 'Mở đối tượng liên kết';
-      return `
-        <div class="cal-goal-link-mini ${resolved.exists ? '' : 'is-missing'}"
-             style="--gl-accent:${subColor};"
-             title="${safeEscapeHtml(`${resolved.subjectName}: ${resolved.title} (${resolved.statusLabel})`)}">
-          <span class="cal-goal-link-dot"></span>
-          <button type="button" class="cal-goal-link-name"
-                  ${quickAct ? `data-goal-act="${isoDate}|${idx}|${quickAct}"` : `data-goal-link-pick="${isoDate}|${idx}"`}
-                  title="${quickTitle}">
-            <span class="cal-goal-link-text">${icon} ${title}</span>
-          </button>
-          <span class="goal-link-status is-${resolved.badgeTone}">${status}</span>
-          <button type="button" class="goal-act-unlink is-mini" data-goal-unlink="${isoDate}|${idx}" title="Gỡ liên kết">×</button>
-        </div>`;
+      const visible = list.slice(0, 2);
+      const overflow = list.length - visible.length;
+      const rows = visible.map((lnk, lIdx) => {
+        const resolved = resolveGoalLinkState(lnk);
+        if (!resolved) return '';
+        const subColor = safeEscapeHtml(resolved.subjectColor || '#9f85f7');
+        const title = safeEscapeHtml(resolved.title || '');
+        const status = safeEscapeHtml(resolved.statusLabel || '');
+        const icon = getKindIcon(resolved.nodeKind);
+        const quickAct = resolved.canGrade && !resolved.isCompleted
+          ? 'grade'
+          : (resolved.exists ? 'open' : '');
+        const quickTitle = quickAct === 'grade' ? 'Chấm điểm đề này' : 'Mở đối tượng liên kết';
+        return `
+          <div class="cal-goal-link-mini ${resolved.exists ? '' : 'is-missing'}"
+               style="--gl-accent:${subColor};"
+               title="${safeEscapeHtml(`${resolved.subjectName}: ${resolved.title} (${resolved.statusLabel})`)}">
+            <span class="cal-goal-link-dot"></span>
+            <button type="button" class="cal-goal-link-name"
+                    ${quickAct ? `data-goal-act="${isoDate}|${idx}|${quickAct}|${lIdx}"` : `data-goal-link-pick="${isoDate}|${idx}"`}
+                    title="${quickTitle}">
+              <span class="cal-goal-link-text">${icon} ${title}</span>
+            </button>
+            <span class="goal-link-status is-${resolved.badgeTone}">${status}</span>
+            <button type="button" class="goal-act-unlink is-mini" data-goal-unlink="${isoDate}|${idx}|${lIdx}" title="Gỡ liên kết">×</button>
+          </div>`;
+      }).join('');
+      const moreHtml = overflow > 0
+        ? `<button type="button" class="cal-goal-link-more" data-goal-link-pick="${isoDate}|${idx}" title="Xem thêm ${overflow} mục liên kết">+${overflow} mục nữa</button>`
+        : '';
+      return rows + moreHtml;
     }
 
-    return `
-      <div class="goal-link-row ${resolved.exists ? '' : 'is-missing'}" style="--gl-accent:${subColor};">
-        <div class="goal-link-pill" title="${safeEscapeHtml(`${resolved.subjectName}: ${resolved.title}`)}">
+    return list.map((lnk, lIdx) => {
+      const resolved = resolveGoalLinkState(lnk);
+      if (!resolved) return '';
+      const subColor = safeEscapeHtml(resolved.subjectColor || '#9f85f7');
+      const title = safeEscapeHtml(resolved.title || '');
+      const status = safeEscapeHtml(resolved.statusLabel || '');
+      const icon = getKindIcon(resolved.nodeKind);
+      return `
+        <div class="goal-link-row ${resolved.exists ? '' : 'is-missing'}" style="--gl-accent:${subColor};">
+          <div class="goal-link-pill" title="${safeEscapeHtml(`${resolved.subjectName}: ${resolved.title}`)}">
+            <span class="goal-link-dot"></span>
+            <span class="goal-link-sub">${safeEscapeHtml(resolved.subjectName)}</span>
+            <span class="goal-link-sep">·</span>
+            <span class="goal-link-title">${icon} ${title}</span>
+          </div>
+          <span class="goal-link-status is-${resolved.badgeTone}">${status}</span>
+          <div class="goal-link-actions">
+            ${resolved.canFocus ? `<button type="button" class="goal-act-btn is-focus" data-goal-act="${isoDate}|${idx}|focus|${lIdx}" title="Bắt đầu Focus vào mục này">▶ Focus</button>` : ''}
+            ${resolved.canExamTimer ? `<button type="button" class="goal-act-btn is-timer" data-goal-act="${isoDate}|${idx}|timer|${lIdx}" title="Bấm giờ Thi thật">⏱ Thi</button>` : ''}
+            ${resolved.canGrade ? `<button type="button" class="goal-act-btn is-grade" data-goal-act="${isoDate}|${idx}|grade|${lIdx}" title="Chấm / Sửa điểm đề">📝 Chấm</button>` : ''}
+            ${resolved.exists ? `<button type="button" class="goal-act-btn is-open" data-goal-act="${isoDate}|${idx}|open|${lIdx}" title="Mở vị trí trong Chuyên đề / Chi tiết đề">↗ Mở</button>` : ''}
+            <button type="button" class="goal-act-unlink" data-goal-unlink="${isoDate}|${idx}|${lIdx}" title="Gỡ liên kết" aria-label="Gỡ liên kết">×</button>
+          </div>
+        </div>`;
+    }).join('');
+  }
+
+  function renderStaticLinkChipsHtml(links, opts = {}) {
+    const list = normalizeLinkList(links, MAX_LINKS_PER_TASK);
+    if (!list.length) return '';
+    const removable = Boolean(opts.removable);
+    const interactive = Boolean(opts.interactive);
+    const showActions = Boolean(opts.showActions);
+
+    return list.map((lnk, idx) => {
+      const resolved = resolveGoalLinkState(lnk) || {
+        exists: false,
+        title: lnk.titleSnapshot || 'Mục liên kết',
+        subjectName: getSubjectMeta(lnk.subjectId).name,
+        subjectColor: lnk.subjectColor || getSubjectMeta(lnk.subjectId).color,
+        nodeKind: lnk.nodeKind || 'topic',
+        statusLabel: '',
+        badgeTone: 'neutral',
+        canFocus: false,
+        canExamTimer: false
+      };
+      const subColor = safeEscapeHtml(resolved.subjectColor || '#9f85f7');
+      const icon = getKindIcon(resolved.nodeKind);
+      const title = safeEscapeHtml(resolved.title || '');
+      const subName = safeEscapeHtml(resolved.subjectName || '');
+
+      if (interactive) {
+        return `
+          <div class="gl-static-chip is-interactive ${resolved.exists ? '' : 'is-missing'}"
+               style="--gl-accent:${subColor};"
+               title="${safeEscapeHtml(`${resolved.subjectName}: ${resolved.title}${resolved.statusLabel ? ` (${resolved.statusLabel})` : ''}`)}">
+            <button type="button" class="gl-static-chip-main" data-task-link-open="${idx}">
+              <span class="goal-link-dot"></span>
+              <span class="gl-static-chip-sub">${subName}</span>
+              <span class="gl-static-chip-title">${icon} ${title}</span>
+              ${resolved.statusLabel ? `<span class="goal-link-status is-${resolved.badgeTone}">${safeEscapeHtml(resolved.statusLabel)}</span>` : ''}
+            </button>
+            ${showActions && resolved.exists ? `
+              <div class="gl-static-chip-acts">
+                ${resolved.canFocus ? `<button type="button" class="gl-static-act-btn" data-task-link-act="${idx}|focus" title="Focus mục này">▶</button>` : ''}
+                ${resolved.canExamTimer ? `<button type="button" class="gl-static-act-btn" data-task-link-act="${idx}|timer" title="Thi thật đề này">⏱</button>` : ''}
+              </div>
+            ` : ''}
+          </div>`;
+      }
+
+      return `
+        <span class="gl-static-chip ${resolved.exists ? '' : 'is-missing'}"
+              style="--gl-accent:${subColor};"
+              title="${safeEscapeHtml(`${resolved.subjectName}: ${resolved.title}`)}">
           <span class="goal-link-dot"></span>
-          <span class="goal-link-sub">${safeEscapeHtml(resolved.subjectName)}</span>
-          <span class="goal-link-sep">·</span>
-          <span class="goal-link-title">${icon} ${title}</span>
-        </div>
-        <span class="goal-link-status is-${resolved.badgeTone}">${status}</span>
-        <div class="goal-link-actions">
-          ${resolved.canFocus ? `<button type="button" class="goal-act-btn is-focus" data-goal-act="${isoDate}|${idx}|focus" title="Bắt đầu Focus vào mục này">▶ Focus</button>` : ''}
-          ${resolved.canExamTimer ? `<button type="button" class="goal-act-btn is-timer" data-goal-act="${isoDate}|${idx}|timer" title="Bấm giờ Thi thật">⏱ Thi</button>` : ''}
-          ${resolved.canGrade ? `<button type="button" class="goal-act-btn is-grade" data-goal-act="${isoDate}|${idx}|grade" title="Chấm / Sửa điểm đề">📝 Chấm</button>` : ''}
-          ${resolved.exists ? `<button type="button" class="goal-act-btn is-open" data-goal-act="${isoDate}|${idx}|open" title="Mở vị trí trong Chuyên đề / Chi tiết đề">↗ Mở</button>` : ''}
-          <button type="button" class="goal-act-unlink" data-goal-unlink="${isoDate}|${idx}" title="Gỡ liên kết" aria-label="Gỡ liên kết">×</button>
-        </div>
-      </div>`;
+          <span class="gl-static-chip-sub">${subName}</span>
+          <span class="gl-static-chip-title">${icon} ${title}</span>
+          ${removable ? `<button type="button" class="gl-static-chip-rm" data-remove-task-link="${idx}" title="Gỡ mục này" aria-label="Gỡ mục này">×</button>` : ''}
+        </span>`;
+    }).join('');
   }
 
   function renderGoalFeedbackHtml(isoDate, idx, opts = {}) {
@@ -1101,7 +1389,106 @@
       </div>`;
   }
 
-  // ================= MODAL #modal-goal-link-picker =================
+  // ================= MODAL #modal-goal-link-picker (SHARED MULTI-SELECT + DRAG) =================
+  function setPickerCandidateSelected(candidate, shouldSelect) {
+    if (!candidate || !candidate.link) return false;
+    const key = getLinkKey(candidate.link);
+    if (!key) return false;
+    if (shouldSelect) {
+      if (!pickerState.selectedMap.has(key)) {
+        const cap = pickerState.maxSelect || (pickerState.mode === 'task' ? MAX_LINKS_PER_TASK : MAX_LINKS_PER_GOAL);
+        if (pickerState.selectedMap.size >= cap) {
+          return false;
+        }
+        pickerState.selectedMap.set(key, candidate.link);
+      }
+      return true;
+    } else {
+      pickerState.selectedMap.delete(key);
+      return true;
+    }
+  }
+
+  function updatePickerRowSelectionDom(rowEl, isSelected) {
+    if (!rowEl) return;
+    rowEl.classList.toggle('is-selected', isSelected);
+    const chk = rowEl.querySelector('.glp-drag-check');
+    if (chk) {
+      chk.classList.toggle('checked', isSelected);
+      chk.textContent = isSelected ? '✓' : '';
+      chk.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+    }
+  }
+
+  function renderPickerSelectionFooter() {
+    const countEl = document.getElementById('glp-sel-count');
+    const clearSelBtn = document.getElementById('btn-glp-clear-sel');
+    const actionsWrap = document.getElementById('glp-footer-actions');
+    const count = pickerState.selectedMap.size;
+
+    if (countEl) {
+      countEl.textContent = count > 0 ? `Đã chọn ${count} mục` : 'Chưa chọn mục nào';
+      countEl.classList.toggle('has-sel', count > 0);
+    }
+    if (clearSelBtn) {
+      clearSelBtn.classList.toggle('hidden', count === 0);
+    }
+    if (!actionsWrap) return;
+
+    if (pickerState.mode === 'task') {
+      actionsWrap.innerHTML = `
+        <button type="button" class="btn-ghost btn-sm" data-close-modal="modal-goal-link-picker">Hủy</button>
+        <button type="button" class="btn-primary btn-sm" id="btn-glp-confirm-task">
+          ${count > 0 ? `Gắn ${count} mục vào nhiệm vụ` : 'Lưu (không gắn mục nào)'}
+        </button>`;
+      return;
+    }
+
+    // mode === 'goal'
+    const goals = normalizeGoalsForDate(pickerState.isoDate);
+    const curGoal = goals[pickerState.goalIdx] || null;
+    const hadLinks = getGoalLinks(curGoal).length > 0;
+
+    if (count === 0) {
+      actionsWrap.innerHTML = `
+        ${hadLinks ? `<button type="button" class="btn-danger-ghost btn-sm" id="btn-glp-unlink">✕ Gỡ liên kết hiện tại</button>` : ''}
+        <button type="button" class="btn-ghost btn-sm" data-close-modal="modal-goal-link-picker">Đóng</button>`;
+      return;
+    }
+
+    if (count === 1) {
+      actionsWrap.innerHTML = `
+        <button type="button" class="btn-ghost btn-sm" data-close-modal="modal-goal-link-picker">Đóng</button>
+        <button type="button" class="btn-primary btn-sm" id="btn-glp-confirm-merge">Gắn vào mục tiêu</button>`;
+      return;
+    }
+
+    // count >= 2: show both Merge and Split options
+    const emptySlots = goals.filter((g, gIdx) =>
+      gIdx !== pickerState.goalIdx && !(g.text || '').trim() && getGoalLinks(g).length === 0 && !g.done
+    ).length;
+    const canAddSlots = Math.max(0, MAX_DAILY_GOALS - goals.length);
+    const maxSplitFit = 1 + emptySlots + canAddSlots;
+    const splitWarn = count > maxSplitFit ? ` (tối đa ${maxSplitFit}/${count})` : '';
+
+    actionsWrap.innerHTML = `
+      <button type="button" class="btn-ghost btn-sm" id="btn-glp-confirm-merge" title="Gộp tất cả ${count} mục vào chung 1 dòng mục tiêu này">
+        Gộp vào 1 mục tiêu
+      </button>
+      <button type="button" class="btn-primary btn-sm" id="btn-glp-confirm-split" title="Tách mỗi mục thành 1 dòng mục tiêu riêng (tối đa ${MAX_DAILY_GOALS} dòng/ngày)">
+        Tách thành ${Math.min(count, maxSplitFit)} dòng${splitWarn}
+      </button>`;
+  }
+
+  function finishPickerDrag() {
+    if (!pickerState.dragActive) return;
+    pickerState.dragActive = false;
+    pickerState.dragPointerId = null;
+    const listEl = document.getElementById('glp-candidates-list');
+    if (listEl) listEl.classList.remove('is-dragging');
+    setTimeout(() => { pickerState.suppressNextClick = false; }, 60);
+  }
+
   function injectPickerModal() {
     if (typeof document === 'undefined' || !document.body) return null;
     let modal = document.getElementById('modal-goal-link-picker');
@@ -1113,8 +1500,8 @@
         <div class="modal-box modal-lg glp-modal-box">
           <div class="modal-header">
             <div>
-              <h2>Gắn Chuyên đề / Đề thi vào Mục tiêu</h2>
-              <div class="glp-subtitle" id="glp-subtitle">Chọn tối đa 1 Chuyên đề, Bộ đề hoặc Đề thi để đồng bộ 2 chiều</div>
+              <h2 id="glp-modal-title">Gắn Chuyên đề / Đề thi</h2>
+              <div class="glp-subtitle" id="glp-subtitle">Kéo trên cột ô vuông để chọn nhanh nhiều mục hoặc Shift+Click</div>
             </div>
             <button type="button" class="btn-icon" id="btn-close-goal-link-picker" data-close-modal="modal-goal-link-picker" title="Đóng">✕</button>
           </div>
@@ -1134,10 +1521,17 @@
                 <button type="button" class="glp-chip" data-glp-kind="exam_set">🗂 Bộ đề</button>
               </div>
             </div>
+            <div class="glp-bulk-bar">
+              <span class="glp-drag-hint">💡 Kéo dọc ô vuông để chọn liên tiếp · Shift+Click chọn khoảng</span>
+              <div class="glp-bulk-btns">
+                <button type="button" class="glp-bulk-btn" id="btn-glp-select-all">Chọn tất cả đang lọc</button>
+                <button type="button" class="glp-bulk-btn hidden" id="btn-glp-clear-sel">Bỏ chọn</button>
+              </div>
+            </div>
             <div class="glp-list" id="glp-candidates-list"></div>
-            <div class="glp-footer-row">
-              <button type="button" class="btn-danger-ghost btn-sm hidden" id="btn-glp-unlink">✕ Gỡ liên kết hiện tại</button>
-              <button type="button" class="btn-ghost btn-sm" data-close-modal="modal-goal-link-picker">Đóng</button>
+            <div class="glp-footer-row" id="glp-selection-footer">
+              <span class="glp-sel-count" id="glp-sel-count">Chưa chọn mục nào</span>
+              <div class="glp-footer-actions" id="glp-footer-actions"></div>
             </div>
           </div>
         </div>
@@ -1175,6 +1569,63 @@
       searchInp?.focus();
     });
 
+    // Pointer Drag / Sweep-Select on .glp-drag-col (PC & Mobile)
+    const listEl = document.getElementById('glp-candidates-list');
+    listEl?.addEventListener('pointerdown', (e) => {
+      const dragCol = e.target.closest('.glp-drag-col');
+      if (!dragCol) return;
+      const row = dragCol.closest('[data-glp-pick-idx]');
+      if (!row) return;
+      const idx = Number(row.dataset.glpPickIdx);
+      const candidates = pickerState._lastCandidates || [];
+      const cand = candidates[idx];
+      if (!cand) return;
+
+      e.preventDefault();
+      const key = getLinkKey(cand.link);
+      const wasSelected = pickerState.selectedMap.has(key);
+      pickerState.dragActive = true;
+      pickerState.dragTargetState = !wasSelected;
+      pickerState.dragPointerId = e.pointerId;
+      pickerState.suppressNextClick = true;
+      pickerState.lastAnchorIdx = idx;
+
+      const ok = setPickerCandidateSelected(cand, pickerState.dragTargetState);
+      if (!ok && pickerState.dragTargetState) {
+        safeToast(`Chỉ chọn tối đa ${pickerState.maxSelect} mục cùng lúc.`, { type: 'info' });
+      }
+      updatePickerRowSelectionDom(row, pickerState.selectedMap.has(key));
+      renderPickerSelectionFooter();
+      listEl.classList.add('is-dragging');
+    });
+
+    const handlePointerMove = (e) => {
+      if (!pickerState.dragActive) return;
+      if (pickerState.dragPointerId !== null && e.pointerId !== pickerState.dragPointerId) return;
+      const hitEl = document.elementFromPoint(e.clientX, e.clientY);
+      const row = hitEl ? hitEl.closest('#glp-candidates-list [data-glp-pick-idx]') : null;
+      if (!row) return;
+      const idx = Number(row.dataset.glpPickIdx);
+      const candidates = pickerState._lastCandidates || [];
+      const cand = candidates[idx];
+      if (!cand) return;
+
+      const key = getLinkKey(cand.link);
+      const isNowSelected = pickerState.selectedMap.has(key);
+      if (isNowSelected !== pickerState.dragTargetState) {
+        setPickerCandidateSelected(cand, pickerState.dragTargetState);
+        updatePickerRowSelectionDom(row, pickerState.selectedMap.has(key));
+        renderPickerSelectionFooter();
+      }
+      pickerState.lastAnchorIdx = idx;
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointermove', handlePointerMove, { passive: true });
+      window.addEventListener('pointerup', finishPickerDrag);
+      window.addEventListener('pointercancel', finishPickerDrag);
+    }
+
     modal.addEventListener('click', (e) => {
       if (e.target === modal || e.target.closest('[data-close-modal="modal-goal-link-picker"]')) {
         closeLinkPicker();
@@ -1197,23 +1648,114 @@
         return;
       }
 
-      const pickBtn = e.target.closest('[data-glp-pick-idx]');
-      if (pickBtn) {
-        const idx = Number(pickBtn.dataset.glpPickIdx);
+      if (e.target.closest('#btn-glp-select-all')) {
+        const candidates = pickerState._lastCandidates || [];
+        let hitCap = false;
+        candidates.forEach((cand) => {
+          if (!setPickerCandidateSelected(cand, true)) hitCap = true;
+        });
+        renderPickerList();
+        if (hitCap) {
+          safeToast(`Đã chọn tối đa ${pickerState.maxSelect} mục.`, { type: 'info' });
+        }
+        return;
+      }
+
+      if (e.target.closest('#btn-glp-clear-sel')) {
+        pickerState.selectedMap.clear();
+        pickerState.lastAnchorIdx = -1;
+        renderPickerList();
+        return;
+      }
+
+      // Click on candidate row (toggle or Shift+Click range)
+      const pickRow = e.target.closest('[data-glp-pick-idx]');
+      if (pickRow) {
+        if (pickerState.suppressNextClick && e.target.closest('.glp-drag-col')) {
+          return;
+        }
+        const idx = Number(pickRow.dataset.glpPickIdx);
         const candidates = pickerState._lastCandidates || [];
         const picked = candidates[idx];
         if (!picked) return;
-        setGoalLink(pickerState.isoDate, pickerState.goalIdx, picked.link);
+
+        if (e.shiftKey && pickerState.lastAnchorIdx >= 0 && pickerState.lastAnchorIdx < candidates.length) {
+          const from = Math.min(pickerState.lastAnchorIdx, idx);
+          const to = Math.max(pickerState.lastAnchorIdx, idx);
+          const key = getLinkKey(picked.link);
+          const targetState = !pickerState.selectedMap.has(key);
+          let hitCap = false;
+          for (let k = from; k <= to; k++) {
+            const c = candidates[k];
+            if (!setPickerCandidateSelected(c, targetState)) hitCap = true;
+          }
+          pickerState.lastAnchorIdx = idx;
+          renderPickerList();
+          if (hitCap && targetState) {
+            safeToast(`Đã chọn tối đa ${pickerState.maxSelect} mục.`, { type: 'info' });
+          }
+          return;
+        }
+
+        const key = getLinkKey(picked.link);
+        const nextSel = !pickerState.selectedMap.has(key);
+        const ok = setPickerCandidateSelected(picked, nextSel);
+        if (!ok && nextSel) {
+          safeToast(`Chỉ chọn tối đa ${pickerState.maxSelect} mục cùng lúc.`, { type: 'info' });
+          return;
+        }
+        pickerState.lastAnchorIdx = idx;
+        updatePickerRowSelectionDom(pickRow, pickerState.selectedMap.has(key));
+        renderPickerSelectionFooter();
+        return;
+      }
+
+      if (e.target.closest('#btn-glp-confirm-task')) {
+        const pickedLinks = Array.from(pickerState.selectedMap.values());
+        const cb = pickerState.onConfirm;
+        closeLinkPicker();
+        if (typeof cb === 'function') cb(pickedLinks);
+        return;
+      }
+
+      if (e.target.closest('#btn-glp-confirm-merge')) {
+        const pickedLinks = Array.from(pickerState.selectedMap.values());
+        const res = applyPickedLinksToGoals(pickerState.isoDate, pickerState.goalIdx, pickedLinks, 'merge', { replace: true });
         const cb = pickerState.onChanged;
         closeLinkPicker();
         refreshAllGoalViews();
-        if (typeof cb === 'function') cb();
-        safeToast(`Đã gắn "${picked.title}" vào mục tiêu!`, { type: 'success' });
+        if (typeof cb === 'function') cb(res);
+        if (res.ok) {
+          safeToast(
+            pickedLinks.length === 1
+              ? `Đã gắn "${pickedLinks[0].titleSnapshot || 'mục'}" vào mục tiêu!`
+              : `Đã gộp ${res.appliedCount} mục vào 1 mục tiêu!`,
+            { type: 'success' }
+          );
+        }
+        return;
+      }
+
+      if (e.target.closest('#btn-glp-confirm-split')) {
+        const pickedLinks = Array.from(pickerState.selectedMap.values());
+        const res = applyPickedLinksToGoals(pickerState.isoDate, pickerState.goalIdx, pickedLinks, 'split');
+        const cb = pickerState.onChanged;
+        closeLinkPicker();
+        refreshAllGoalViews();
+        if (typeof cb === 'function') cb(res);
+        if (res.ok) {
+          const skipMsg = res.skippedByCapCount > 0
+            ? ` (bỏ qua ${res.skippedByCapCount} mục do chạm trần ${MAX_DAILY_GOALS} dòng/ngày)`
+            : '';
+          safeToast(`Đã tách thành ${res.appliedCount} dòng mục tiêu!${skipMsg}`, {
+            type: res.skippedByCapCount > 0 ? 'warn' : 'success'
+          });
+        }
         return;
       }
 
       if (e.target.closest('#btn-glp-unlink')) {
-        setGoalLink(pickerState.isoDate, pickerState.goalIdx, null);
+        setGoalLinks(pickerState.isoDate, pickerState.goalIdx, []);
         const cb = pickerState.onChanged;
         closeLinkPicker();
         refreshAllGoalViews();
@@ -1249,10 +1791,6 @@
     const listEl = document.getElementById('glp-candidates-list');
     if (!listEl) return;
 
-    const goals = normalizeGoalsForDate(pickerState.isoDate);
-    const curGoal = goals[pickerState.goalIdx] || null;
-    const curLink = curGoal?.link || null;
-
     const candidates = collectLinkCandidates({
       subjectId: pickerState.subjectId,
       kind: pickerState.kind,
@@ -1262,6 +1800,7 @@
 
     if (!candidates.length) {
       listEl.innerHTML = `<div class="glp-empty">Không tìm thấy Chuyên đề, Bộ đề hay Đề thi nào khớp bộ lọc.</div>`;
+      renderPickerSelectionFooter();
       return;
     }
 
@@ -1272,11 +1811,8 @@
     };
 
     listEl.innerHTML = candidates.map((c, idx) => {
-      const isSelected = Boolean(
-        curLink &&
-        ((c.link.nodeId && curLink.nodeId === c.link.nodeId) ||
-          (!c.link.nodeId && c.link.examId && curLink.examId === c.link.examId))
-      );
+      const key = getLinkKey(c.link);
+      const isSelected = pickerState.selectedMap.has(key);
       const trailHtml = c.parentTrail.length
         ? `<div class="glp-item-trail">${safeEscapeHtml(c.parentTrail.join(' › '))}</div>`
         : '';
@@ -1284,8 +1820,13 @@
         ? `<span class="goal-link-status is-${c.resolved.badgeTone}">${safeEscapeHtml(c.resolved.statusLabel)}</span>`
         : '';
       return `
-        <button type="button" class="glp-item ${isSelected ? 'is-selected' : ''}" data-glp-pick-idx="${idx}"
-                style="--glp-sub-color:${safeEscapeHtml(c.subjectColor)};">
+        <div class="glp-item ${isSelected ? 'is-selected' : ''}" data-glp-pick-idx="${idx}"
+             role="option" aria-selected="${isSelected ? 'true' : 'false'}"
+             style="--glp-sub-color:${safeEscapeHtml(c.subjectColor)};">
+          <div class="glp-drag-col" title="Nhấn hoặc kéo dọc để chọn liên tiếp">
+            <span class="glp-drag-grip" aria-hidden="true">⋮⋮</span>
+            <span class="glp-drag-check ${isSelected ? 'checked' : ''}" role="checkbox" aria-checked="${isSelected ? 'true' : 'false'}">${isSelected ? '✓' : ''}</span>
+          </div>
           <div class="glp-item-main">
             <div class="glp-item-top">
               <span class="glp-sub-tag">${safeEscapeHtml(c.subjectName)}</span>
@@ -1296,41 +1837,54 @@
           </div>
           <div class="glp-item-right">
             ${statusHtml}
-            <span class="glp-pick-badge">${isSelected ? '✓ Đang gắn' : 'Chọn'}</span>
           </div>
-        </button>`;
+        </div>`;
     }).join('');
+
+    renderPickerSelectionFooter();
   }
 
-  function openLinkPicker(isoDate, idx, opts = {}) {
-    const goals = normalizeGoalsForDate(isoDate);
-    const i = Number(idx);
-    if (!Number.isInteger(i) || i < 0 || i >= goals.length) return;
-
+  function openMultiLinkPicker(opts = {}) {
     const modal = injectPickerModal();
     if (!modal) return;
 
-    pickerState.isoDate = isoDate;
-    pickerState.goalIdx = i;
-    pickerState.subjectId = 'all';
-    pickerState.kind = 'all';
+    const mode = opts.mode === 'task' ? 'task' : 'goal';
+    pickerState.mode = mode;
+    pickerState.isoDate = opts.isoDate || '';
+    pickerState.goalIdx = Number.isInteger(Number(opts.goalIdx)) ? Number(opts.goalIdx) : -1;
+    pickerState.subjectId = (opts.defaultSubjectId && opts.defaultSubjectId !== 'other') ? opts.defaultSubjectId : 'all';
+    pickerState.kind = opts.defaultKind || 'all';
     pickerState.query = '';
+    pickerState.lastAnchorIdx = -1;
+    pickerState.dragActive = false;
+    pickerState.maxSelect = Number(opts.maxSelect) || (mode === 'task' ? MAX_LINKS_PER_TASK : MAX_LINKS_PER_GOAL);
     pickerState.onChanged = typeof opts.onChanged === 'function' ? opts.onChanged : null;
+    pickerState.onConfirm = typeof opts.onConfirm === 'function' ? opts.onConfirm : null;
 
-    const curGoal = goals[i];
+    pickerState.selectedMap = new Map();
+    const initial = normalizeLinkList(opts.initialLinks || [], pickerState.maxSelect);
+    initial.forEach(lnk => {
+      const k = getLinkKey(lnk);
+      if (k) pickerState.selectedMap.set(k, lnk);
+    });
+
+    const titleEl = document.getElementById('glp-modal-title');
+    if (titleEl) {
+      titleEl.textContent = opts.title || (mode === 'task'
+        ? 'Chọn Chuyên đề / Đề cho Nhiệm vụ'
+        : 'Gắn Chuyên đề / Đề thi vào Mục tiêu');
+    }
     const subEl = document.getElementById('glp-subtitle');
     if (subEl) {
-      const label = (curGoal?.text || '').trim() || `Mục tiêu ${i + 1}`;
-      subEl.textContent = `Gắn cho "${label}" (${isoDate})`;
+      subEl.textContent = opts.subtitle || (mode === 'task'
+        ? `Chọn nhiều Chuyên đề, Bộ đề hoặc Đề thi (tối đa ${pickerState.maxSelect} mục)`
+        : 'Chọn 1 hoặc kéo chọn nhiều mục để gộp chung / tách dòng mục tiêu');
     }
 
     const searchInp = document.getElementById('glp-search-input');
     const clearBtn = document.getElementById('glp-clear-search');
     if (searchInp) searchInp.value = '';
     if (clearBtn) clearBtn.classList.add('hidden');
-
-    const unlinkBtn = document.getElementById('btn-glp-unlink');
-    if (unlinkBtn) unlinkBtn.classList.toggle('hidden', !curGoal?.link);
 
     renderPickerFilters();
     renderPickerList();
@@ -1342,7 +1896,26 @@
     setTimeout(() => searchInp?.focus(), 40);
   }
 
+  function openLinkPicker(isoDate, idx, opts = {}) {
+    const goals = normalizeGoalsForDate(isoDate);
+    const i = Number(idx);
+    if (!Number.isInteger(i) || i < 0 || i >= goals.length) return;
+    const curGoal = goals[i];
+    const label = (curGoal?.text || '').trim() || `Mục tiêu ${i + 1}`;
+    openMultiLinkPicker({
+      mode: 'goal',
+      isoDate,
+      goalIdx: i,
+      initialLinks: getGoalLinks(curGoal),
+      defaultSubjectId: opts.defaultSubjectId || 'all',
+      title: 'Gắn Chuyên đề / Đề thi vào Mục tiêu',
+      subtitle: `Gắn cho "${label}" (${isoDate}) — có thể kéo chọn nhiều mục`,
+      onChanged: opts.onChanged
+    });
+  }
+
   function closeLinkPicker() {
+    finishPickerDrag();
     const modal = document.getElementById('modal-goal-link-picker');
     if (modal) modal.classList.add('hidden');
     pickerState._lastCandidates = [];
@@ -1534,18 +2107,22 @@
 
       const actBtn = e.target.closest('[data-goal-act]');
       if (actBtn) {
-        const [iso, idxStr, act] = actBtn.dataset.goalAct.split('|');
+        const [iso, idxStr, act, linkIdxStr] = actBtn.dataset.goalAct.split('|');
         if (act === 'focus' || act === 'timer' || act === 'open') {
           closeDayGoalsModal();
         }
-        triggerGoalLinkAction(iso, Number(idxStr), act);
+        triggerGoalLinkAction(iso, Number(idxStr), act, linkIdxStr !== undefined ? Number(linkIdxStr) : 0);
         return;
       }
 
       const unlinkBtn = e.target.closest('[data-goal-unlink]');
       if (unlinkBtn) {
-        const [iso, idxStr] = unlinkBtn.dataset.goalUnlink.split('|');
-        setGoalLink(iso, Number(idxStr), null);
+        const [iso, idxStr, linkIdxStr] = unlinkBtn.dataset.goalUnlink.split('|');
+        if (linkIdxStr !== undefined) {
+          removeGoalLinkAt(iso, Number(idxStr), Number(linkIdxStr));
+        } else {
+          setGoalLinks(iso, Number(idxStr), []);
+        }
         renderDayGoalsModal();
         refreshAllGoalViews({ skipDayModal: true });
         safeToast('Đã gỡ liên kết khỏi mục tiêu.', { type: 'info' });
@@ -1567,7 +2144,7 @@
         const idx = Number(idxStr);
         const goals = normalizeGoalsForDate(iso);
         const curItem = goals[idx];
-        const hasAnything = Boolean(curItem && (curItem.text || curItem.done || curItem.link || goals.length > DEFAULT_DAILY_GOALS));
+        const hasAnything = Boolean(curItem && (curItem.text || curItem.done || getGoalLinks(curItem).length > 0 || goals.length > DEFAULT_DAILY_GOALS));
         if (!hasAnything) return;
 
         const res = removeOrClearGoal(iso, idx);
@@ -1599,7 +2176,7 @@
       goals[i].text = trimmed;
       const clearBtn = inp.closest('.goal-item')?.querySelector('.goal-clear-btn');
       if (clearBtn) {
-        clearBtn.classList.toggle('is-empty', !trimmed && !goals[i].done && !goals[i].link && goals.length <= DEFAULT_DAILY_GOALS);
+        clearBtn.classList.toggle('is-empty', !trimmed && !goals[i].done && getGoalLinks(goals[i]).length === 0 && goals.length <= DEFAULT_DAILY_GOALS);
       }
       dayGoalsModalState.suppressRerender = true;
       try {
@@ -1661,8 +2238,10 @@
     bodyEl.innerHTML = `
       <div class="today-goals-list dg-goals-list">
         ${goals.map((g, idx) => {
-          const hasContent = Boolean(g.text || g.done || g.link || goals.length > DEFAULT_DAILY_GOALS);
-          const chipHtml = g.link ? renderGoalLinkChipHtml(iso, idx, g.link, { scope: 'today' }) : '';
+          const gLinks = getGoalLinks(g);
+          const hasLinks = gLinks.length > 0;
+          const hasContent = Boolean(g.text || g.done || hasLinks || goals.length > DEFAULT_DAILY_GOALS);
+          const chipHtml = hasLinks ? renderGoalLinkChipHtml(iso, idx, gLinks, { scope: 'today' }) : '';
           const fbHtml = renderGoalFeedbackHtml(iso, idx, { scope: 'today' });
           return `
             <div class="goal-item-wrap">
@@ -1674,9 +2253,9 @@
                        data-dg-goal-input="${safeEscapeHtml(iso)}|${idx}"
                        value="${safeEscapeHtml(g.text)}"
                        placeholder="Mục tiêu quan trọng ${idx + 1}..." />
-                <button type="button" class="goal-link-btn ${g.link ? 'has-link' : ''}"
+                <button type="button" class="goal-link-btn ${hasLinks ? 'has-link' : ''}"
                         data-dg-goal-link="${safeEscapeHtml(iso)}|${idx}"
-                        title="${g.link ? 'Đổi / gỡ liên kết Chuyên đề hoặc Đề' : 'Gắn Chuyên đề / Đề thi'}"
+                        title="${hasLinks ? `Đang gắn ${gLinks.length} mục — nhấn để thêm/đổi` : 'Gắn Chuyên đề / Đề thi (có thể chọn nhiều)'}"
                         aria-label="Gắn liên kết">🔗</button>
                 <button type="button" class="goal-clear-btn ${hasContent ? '' : 'is-empty'}"
                         data-dg-goal-clear="${safeEscapeHtml(iso)}|${idx}"
@@ -1704,7 +2283,7 @@
       root.StudyOSModalStack.bringToFront(modal);
     }
     const goals = normalizeGoalsForDate(isoDate);
-    const firstEmptyIdx = goals.findIndex(g => !(g.text || '').trim() && !g.link);
+    const firstEmptyIdx = goals.findIndex(g => !(g.text || '').trim() && getGoalLinks(g).length === 0);
     const focusIdx = firstEmptyIdx !== -1 ? firstEmptyIdx : 0;
     setTimeout(() => {
       modal.querySelector(`[data-dg-goal-input="${isoDate}|${focusIdx}"]`)?.focus();
@@ -1771,22 +2350,34 @@
   const api = {
     DEFAULT_DAILY_GOALS,
     MAX_DAILY_GOALS,
+    MAX_LINKS_PER_GOAL,
+    MAX_LINKS_PER_TASK,
     genGoalId,
+    getLinkKey,
     normalizeLink,
+    normalizeLinkList,
+    getGoalLinks,
+    formatLinksSummaryText,
     normalizeGoalItem,
     normalizeGoalsForDate,
     addGoalSlot,
     removeOrClearGoal,
     restoreGoalSnapshot,
     setGoalLink,
+    setGoalLinks,
+    addGoalLinks,
+    removeGoalLinkAt,
+    applyPickedLinksToGoals,
     toggleGoalDone,
     collectLinkCandidates,
     resolveGoalLinkState,
     syncGoalsFromProgress,
     getSmartFeedbackPrompt,
     applyQuickFeedbackAction,
+    triggerLinkItemAction,
     triggerGoalLinkAction,
     renderGoalLinkChipHtml,
+    renderStaticLinkChipsHtml,
     renderGoalFeedbackHtml,
     getDateGoalsSummary,
     renderCalendarGoalCellHtml,
@@ -1794,6 +2385,7 @@
     closeDayGoalsModal,
     renderDayGoalsModal,
     injectPickerModal,
+    openMultiLinkPicker,
     openLinkPicker,
     closeLinkPicker,
     refreshAllGoalViews

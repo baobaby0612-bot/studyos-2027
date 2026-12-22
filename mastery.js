@@ -1852,9 +1852,13 @@
             const GL = window.StudyOSGoalsLink;
             const minG = GL?.DEFAULT_DAILY_GOALS || 3;
             return goals.map((g, idx) => {
-              const hasContent = Boolean(g.text || g.done || g.link || goals.length > minG);
-              const chipHtml = (g.link && GL && typeof GL.renderGoalLinkChipHtml === 'function')
-                ? GL.renderGoalLinkChipHtml(todayISO, idx, g.link, { scope: 'today' })
+              const gLinks = (GL && typeof GL.getGoalLinks === 'function')
+                ? GL.getGoalLinks(g)
+                : (g.link ? [g.link] : []);
+              const hasLinks = gLinks.length > 0;
+              const hasContent = Boolean(g.text || g.done || hasLinks || goals.length > minG);
+              const chipHtml = (hasLinks && GL && typeof GL.renderGoalLinkChipHtml === 'function')
+                ? GL.renderGoalLinkChipHtml(todayISO, idx, gLinks, { scope: 'today' })
                 : '';
               const fbHtml = (GL && typeof GL.renderGoalFeedbackHtml === 'function')
                 ? GL.renderGoalFeedbackHtml(todayISO, idx, { scope: 'today' })
@@ -1869,9 +1873,9 @@
                          data-today-goal-input="${todayISO}|${idx}"
                          value="${escapeHtml(g.text)}"
                          placeholder="Mục tiêu quan trọng ${idx + 1}..." />
-                  <button type="button" class="goal-link-btn ${g.link ? 'has-link' : ''}"
+                  <button type="button" class="goal-link-btn ${hasLinks ? 'has-link' : ''}"
                           data-today-goal-link="${todayISO}|${idx}"
-                          title="${g.link ? 'Đổi / gỡ liên kết Chuyên đề hoặc Đề' : 'Gắn Chuyên đề / Đề thi'}"
+                          title="${hasLinks ? `Đang gắn ${gLinks.length} mục — nhấn để thêm/đổi` : 'Gắn Chuyên đề / Đề thi (có thể chọn nhiều)'}"
                           aria-label="Gắn liên kết">🔗</button>
                   <button type="button" class="goal-clear-btn ${hasContent ? '' : 'is-empty'}"
                           data-today-goal-clear="${todayISO}|${idx}"
@@ -5839,15 +5843,19 @@
 
       const actBtn = e.target.closest('[data-goal-act]');
       if (actBtn && GL) {
-        const [iso, idxStr, act] = actBtn.dataset.goalAct.split('|');
-        GL.triggerGoalLinkAction(iso, Number(idxStr), act);
+        const [iso, idxStr, act, linkIdxStr] = actBtn.dataset.goalAct.split('|');
+        GL.triggerGoalLinkAction(iso, Number(idxStr), act, linkIdxStr !== undefined ? Number(linkIdxStr) : 0);
         return;
       }
 
       const unlinkBtn = e.target.closest('[data-goal-unlink]');
       if (unlinkBtn && GL) {
-        const [iso, idxStr] = unlinkBtn.dataset.goalUnlink.split('|');
-        GL.setGoalLink(iso, Number(idxStr), null);
+        const [iso, idxStr, linkIdxStr] = unlinkBtn.dataset.goalUnlink.split('|');
+        if (linkIdxStr !== undefined && typeof GL.removeGoalLinkAt === 'function') {
+          GL.removeGoalLinkAt(iso, Number(idxStr), Number(linkIdxStr));
+        } else {
+          GL.setGoalLink(iso, Number(idxStr), null);
+        }
         renderTodayDashboard();
         if (typeof renderCalendar === 'function') renderCalendar();
         showToast('Đã gỡ liên kết khỏi mục tiêu.', { type: 'info' });

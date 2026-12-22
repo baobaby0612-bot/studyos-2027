@@ -161,7 +161,9 @@
       const rawList = Array.isArray(allGoals[iso]) ? allGoals[iso] : [];
       goalsByDate[iso] = rawList.slice(0, 8).map((g, idx) => {
         const item = g && typeof g === 'object' ? g : { text: String(g || ''), done: false };
-        const link = item.link && typeof item.link === 'object' ? item.link : null;
+        const linksArr = Array.isArray(item.links) ? item.links.filter(Boolean) : [];
+        const link = linksArr[0] || (item.link && typeof item.link === 'object' ? item.link : null);
+        const linkCount = linksArr.length > 0 ? linksArr.length : (link ? 1 : 0);
         let subjectColor = '';
         let linkLabel = '';
         if (link) {
@@ -173,7 +175,8 @@
           text: trimText(item.text || '', 160),
           done: Boolean(item.done),
           subjectColor,
-          linkLabel
+          linkLabel,
+          linkCount
         };
       });
     }

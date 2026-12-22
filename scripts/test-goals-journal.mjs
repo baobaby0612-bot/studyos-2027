@@ -747,3 +747,83 @@ const R = require('../reminders.js');
 }
 
 console.log('✓ All Phase 2 Daily Journal Store & Reminders unit tests passed!');
+
+// ================= PHASE 2: MULTI-LINK GOALS (links[], MERGE / SPLIT, CAP 8) =================
+{
+  const isoLegacy = '2026-12-25';
+  const legacyLink = {
+    type: 'mastery_node',
+    subjectId: 'hsg',
+    nodeId: 'lf_cuctri',
+    nodeKind: 'topic',
+    titleSnapshot: 'Dạng 1: Cực trị chứa tham số m',
+    subjectColor: '#f28b82'
+  };
+  const norm = GL.normalizeGoalsForDate(isoLegacy, [
+    { text: 'Mục tiêu legacy', done: false, link: legacyLink }
+  ]);
+  assert.equal(norm[0].links.length, 1);
+  assert.equal(norm[0].links[0].nodeId, 'lf_cuctri');
+  assert.equal(norm[0].link.nodeId, 'lf_cuctri');
+
+  // Merge deduplicates and respects MAX_LINKS_PER_GOAL = 10
+  const isoMerge = '2026-12-26';
+  GL.normalizeGoalsForDate(isoMerge);
+  const manyLinks = [];
+  for (let k = 1; k <= 12; k++) {
+    manyLinks.push({
+      type: 'mastery_node',
+      subjectId: 'toan',
+      nodeId: `nd_${k}`,
+      nodeKind: 'topic',
+      titleSnapshot: `Chuyên đề ${k}`,
+      subjectColor: '#8ab4f8'
+    });
+  }
+  // Include a duplicate of nd_1
+  manyLinks.push({ ...manyLinks[0] });
+
+  const mergeRes = GL.applyPickedLinksToGoals(isoMerge, 0, manyLinks, 'merge');
+  assert.equal(mergeRes.ok, true);
+  assert.equal(mergeRes.appliedCount, 10);
+  assert.equal(mergeRes.skippedByCapCount, 2);
+  assert.equal(mergeRes.goals[0].links.length, 10);
+  assert.equal(mergeRes.goals[0].link.nodeId, 'nd_1');
+  assert.ok(mergeRes.goals[0].text.includes('Ôn 10 mục'));
+
+  // Remove single link by index preserves remaining links and updates link alias
+  GL.removeGoalLinkAt(isoMerge, 0, 0);
+  const afterRm = GL.normalizeGoalsForDate(isoMerge);
+  assert.equal(afterRm[0].links.length, 9);
+  assert.equal(afterRm[0].link.nodeId, 'nd_2');
+
+  // removeOrClearGoal + restoreGoalSnapshot preserves full links[]
+  const delMulti = GL.removeOrClearGoal(isoMerge, 0);
+  assert.equal(delMulti.ok, true);
+  assert.equal(delMulti.prevGoal.links.length, 9);
+  assert.equal(delMulti.goals[0].links.length, 0);
+  GL.restoreGoalSnapshot(isoMerge, delMulti.prevIndex, delMulti.prevGoal, delMulti.wasRemoved);
+  const restoredMulti = GL.normalizeGoalsForDate(isoMerge);
+  assert.equal(restoredMulti[0].links.length, 9);
+  assert.equal(restoredMulti[0].link.nodeId, 'nd_2');
+
+  // Split mode fills empty slots, creates new slots up to MAX_DAILY_GOALS = 8, and reports skippedByCapCount
+  const isoSplit = '2026-12-27';
+  const splitGoals = GL.normalizeGoalsForDate(isoSplit);
+  // Pre-fill slot 1 so only slot 0 (target) and slot 2 are empty; 6 more slots can be created (total 8 -> 7 available)
+  splitGoals[1].text = 'Việc cố định';
+  const tenItems = manyLinks.slice(0, 10);
+  const splitRes = GL.applyPickedLinksToGoals(isoSplit, 0, tenItems, 'split');
+  assert.equal(splitRes.ok, true);
+  assert.equal(splitRes.goals.length, 8);
+  assert.equal(splitRes.appliedCount, 7);
+  assert.equal(splitRes.skippedByCapCount, 3);
+  assert.equal(splitRes.createdSlots, 5);
+  assert.equal(splitRes.goals[0].link.nodeId, 'nd_1');
+  assert.equal(splitRes.goals[1].text, 'Việc cố định');
+  assert.equal(splitRes.goals[2].link.nodeId, 'nd_2');
+  assert.equal(splitRes.goals[7].link.nodeId, 'nd_7');
+}
+
+console.log('✓ All Phase 2 Multi-Link Goals (links[], merge/split, cap 8) unit tests passed!');
+

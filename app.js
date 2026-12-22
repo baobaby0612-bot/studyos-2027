@@ -2738,6 +2738,11 @@ function openTaskViewModal(taskId) {
     }
   }
 
+  const GL = window.StudyOSGoalsLink;
+  const taskLinkedItems = (GL && typeof GL.normalizeLinkList === 'function')
+    ? GL.normalizeLinkList(t.linkedItems || [], GL.MAX_LINKS_PER_TASK || 12)
+    : (Array.isArray(t.linkedItems) ? t.linkedItems : []);
+
   const content = document.getElementById('task-view-content');
   content.innerHTML = `
     <div class="tv-head-row">
@@ -2774,6 +2779,18 @@ function openTaskViewModal(taskId) {
         ` : ''}
       </div>
     </div>
+
+    ${taskLinkedItems.length && GL && typeof GL.renderStaticLinkChipsHtml === 'function' ? `
+      <div class="tv-row">
+        <div class="tv-icon">📚</div>
+        <div class="tv-body">
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:6px;">Chuyên đề / Đề liên kết (${taskLinkedItems.length})</div>
+          <div class="task-linked-chips-wrap" id="tv-linked-items-wrap">
+            ${GL.renderStaticLinkChipsHtml(taskLinkedItems, { interactive: true, showActions: true })}
+          </div>
+        </div>
+      </div>
+    ` : ''}
 
     <div class="tv-row">
       <div class="tv-icon">🔔</div>
@@ -2853,6 +2870,29 @@ function openTaskViewModal(taskId) {
     document.getElementById('modal-task-view').classList.add('hidden');
     if (window.startFocusForCalendarTask) window.startFocusForCalendarTask(taskId);
   });
+  if (taskLinkedItems.length && GL && typeof GL.triggerLinkItemAction === 'function') {
+    const linkedWrap = document.getElementById('tv-linked-items-wrap');
+    linkedWrap?.addEventListener('click', (ev) => {
+      const actBtn = ev.target.closest('[data-task-link-act]');
+      if (actBtn) {
+        const [idxStr, act] = actBtn.dataset.taskLinkAct.split('|');
+        const item = taskLinkedItems[Number(idxStr)];
+        if (item) {
+          document.getElementById('modal-task-view').classList.add('hidden');
+          GL.triggerLinkItemAction(item, act);
+        }
+        return;
+      }
+      const openBtn = ev.target.closest('[data-task-link-open]');
+      if (openBtn) {
+        const item = taskLinkedItems[Number(openBtn.dataset.taskLinkOpen)];
+        if (item) {
+          document.getElementById('modal-task-view').classList.add('hidden');
+          GL.triggerLinkItemAction(item, 'open');
+        }
+      }
+    });
+  }
   if (examRef) {
     document.getElementById('btn-tv-exam-timer')?.addEventListener('click', () => {
       document.getElementById('modal-task-view').classList.add('hidden');
@@ -3188,6 +3228,18 @@ function addFilesToDraft(fileList) {
 }
 
 let activeTaskMasteryExamRef = null;
+let activeTaskLinkedItems = [];
+
+function renderTaskLinkedItemsEditor() {
+  const wrap = document.getElementById('task-linked-items-chips');
+  if (!wrap) return;
+  const GL = window.StudyOSGoalsLink;
+  if (!activeTaskLinkedItems.length || !GL || typeof GL.renderStaticLinkChipsHtml !== 'function') {
+    wrap.innerHTML = '';
+    return;
+  }
+  wrap.innerHTML = GL.renderStaticLinkChipsHtml(activeTaskLinkedItems, { removable: true });
+}
 
 function openTaskModal(task = null, presetDate = null, presetStartMin = null, presetEndMin = null, presetExtra = null) {
   const modal = document.getElementById('modal-task');
@@ -3196,6 +3248,31 @@ function openTaskModal(task = null, presetDate = null, presetStartMin = null, pr
   activeTaskMasteryExamRef = task?.masteryExamRef
     ? { ...task.masteryExamRef }
     : (presetExtra?.masteryExamRef ? { ...presetExtra.masteryExamRef } : null);
+
+  const GL = window.StudyOSGoalsLink;
+  if (task && Array.isArray(task.linkedItems) && task.linkedItems.length) {
+    activeTaskLinkedItems = GL && typeof GL.normalizeLinkList === 'function'
+      ? GL.normalizeLinkList(task.linkedItems, GL.MAX_LINKS_PER_TASK || 12)
+      : JSON.parse(JSON.stringify(task.linkedItems));
+  } else if (activeTaskMasteryExamRef && activeTaskMasteryExamRef.nodeId) {
+    const foundNode = window.StudyOSMastery?.findNode?.(activeTaskMasteryExamRef.nodeId, activeTaskMasteryExamRef.subjectId);
+    const subMeta = SUBJECTS[activeTaskMasteryExamRef.subjectId] || SUBJECTS.other;
+    activeTaskLinkedItems = [{
+      type: 'mastery_node',
+      subjectId: activeTaskMasteryExamRef.subjectId || '',
+      nodeId: activeTaskMasteryExamRef.nodeId,
+      examId: foundNode?.node?.examId || '',
+      nodeKind: foundNode?.node?.nodeKind || 'exam',
+      titleSnapshot: foundNode?.node?.name || task?.title || 'Đề thi',
+      subjectColor: subMeta?.color || '#9f85f7'
+    }];
+  } else if (Array.isArray(presetExtra?.linkedItems) && presetExtra.linkedItems.length) {
+    activeTaskLinkedItems = GL && typeof GL.normalizeLinkList === 'function'
+      ? GL.normalizeLinkList(presetExtra.linkedItems, GL.MAX_LINKS_PER_TASK || 12)
+      : JSON.parse(JSON.stringify(presetExtra.linkedItems));
+  } else {
+    activeTaskLinkedItems = [];
+  }
 
   document.getElementById('task-id').value = task ? task.id : '';
   document.getElementById('task-title').value = task ? task.title : (presetExtra?.title || '');
@@ -3219,6 +3296,7 @@ function openTaskModal(task = null, presetDate = null, presetStartMin = null, pr
     ? JSON.parse(JSON.stringify(task.attachments))
     : [];
 
+  renderTaskLinkedItemsEditor();
   renderTaskLinksEditor();
   renderTaskAttachmentsEditor();
   const R = window.StudyOSReminders;
@@ -5415,15 +5493,19 @@ function bindEvents() {
 
     const actBtn = e.target.closest('[data-goal-act]');
     if (actBtn && GL) {
-      const [iso, idxStr, act] = actBtn.dataset.goalAct.split('|');
-      GL.triggerGoalLinkAction(iso, Number(idxStr), act);
+      const [iso, idxStr, act, linkIdxStr] = actBtn.dataset.goalAct.split('|');
+      GL.triggerGoalLinkAction(iso, Number(idxStr), act, linkIdxStr !== undefined ? Number(linkIdxStr) : 0);
       return;
     }
 
     const unlinkBtn = e.target.closest('[data-goal-unlink]');
     if (unlinkBtn && GL) {
-      const [iso, idxStr] = unlinkBtn.dataset.goalUnlink.split('|');
-      GL.setGoalLink(iso, Number(idxStr), null);
+      const [iso, idxStr, linkIdxStr] = unlinkBtn.dataset.goalUnlink.split('|');
+      if (linkIdxStr !== undefined && typeof GL.removeGoalLinkAt === 'function') {
+        GL.removeGoalLinkAt(iso, Number(idxStr), Number(linkIdxStr));
+      } else {
+        GL.setGoalLink(iso, Number(idxStr), null);
+      }
       renderCalendar({ preservePeek: true });
       if (document.getElementById('view-today')?.classList.contains('active') && typeof window.renderTodayDashboard === 'function') {
         window.renderTodayDashboard();
@@ -5807,6 +5889,36 @@ function bindEvents() {
     }
   });
 
+  // Task Multi-Link Picker (Chuyên đề / Bộ đề / Đề thi)
+  document.getElementById('btn-open-task-link-picker')?.addEventListener('click', () => {
+    const GL = window.StudyOSGoalsLink;
+    if (!GL || typeof GL.openMultiLinkPicker !== 'function') return;
+    const subVal = document.getElementById('task-subject')?.value || 'all';
+    GL.openMultiLinkPicker({
+      mode: 'task',
+      initialLinks: activeTaskLinkedItems,
+      defaultSubjectId: subVal !== 'other' ? subVal : 'all',
+      onConfirm: (pickedLinks) => {
+        activeTaskLinkedItems = GL.normalizeLinkList(pickedLinks, GL.MAX_LINKS_PER_TASK || 12);
+        renderTaskLinkedItemsEditor();
+        const titleInp = document.getElementById('task-title');
+        if (titleInp && !titleInp.value.trim() && activeTaskLinkedItems.length > 0 && typeof GL.formatLinksSummaryText === 'function') {
+          titleInp.value = GL.formatLinksSummaryText(activeTaskLinkedItems);
+        }
+      }
+    });
+  });
+
+  document.getElementById('task-linked-items-chips')?.addEventListener('click', (e) => {
+    const rmBtn = e.target.closest('[data-remove-task-link]');
+    if (!rmBtn) return;
+    const idx = Number(rmBtn.dataset.removeTaskLink);
+    if (Number.isInteger(idx) && idx >= 0 && idx < activeTaskLinkedItems.length) {
+      activeTaskLinkedItems.splice(idx, 1);
+      renderTaskLinkedItemsEditor();
+    }
+  });
+
   // Save / Delete Task
   document.getElementById('form-task').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -5835,6 +5947,11 @@ function bindEvents() {
         )
       : existingTask?.reminder;
 
+    const GL = window.StudyOSGoalsLink;
+    const normalizedLinked = GL && typeof GL.normalizeLinkList === 'function'
+      ? GL.normalizeLinkList(activeTaskLinkedItems, GL.MAX_LINKS_PER_TASK || 12)
+      : [...activeTaskLinkedItems];
+
     const payload = {
       id: id || uid(),
       title: document.getElementById('task-title').value.trim(),
@@ -5847,9 +5964,26 @@ function bindEvents() {
       lessonLinks: draftTaskLinks,
       attachments: draftTaskAttachments
     };
-    const keptMasteryExamRef = existingTask?.masteryExamRef
-      ? { ...existingTask.masteryExamRef }
-      : (activeTaskMasteryExamRef ? { ...activeTaskMasteryExamRef } : null);
+    if (normalizedLinked.length > 0) {
+      payload.linkedItems = normalizedLinked;
+    }
+
+    // Sync masteryExamRef with first exam item in linkedItems (backward compatible)
+    const firstExamLink = normalizedLinked.find(l => l && (l.nodeKind === 'exam' || l.type === 'exam') && l.nodeId);
+    let keptMasteryExamRef = null;
+    if (firstExamLink) {
+      const foundNode = window.StudyOSMastery?.findNode?.(firstExamLink.nodeId, firstExamLink.subjectId);
+      const existingRef = existingTask?.masteryExamRef || activeTaskMasteryExamRef;
+      const sameAsExisting = existingRef && existingRef.nodeId === firstExamLink.nodeId;
+      keptMasteryExamRef = {
+        subjectId: firstExamLink.subjectId || foundNode?.subject?.id || payload.subject,
+        nodeId: firstExamLink.nodeId,
+        ...(sameAsExisting && existingRef.setNodeId ? { setNodeId: existingRef.setNodeId } : {}),
+        ...(foundNode?.node?.hsgSyncRef?.setId ? { hsgSetId: foundNode.node.hsgSyncRef.setId, hsgExamId: foundNode.node.hsgSyncRef.examId } : (sameAsExisting && existingRef.hsgSetId ? { hsgSetId: existingRef.hsgSetId, hsgExamId: existingRef.hsgExamId } : {}))
+      };
+    } else if (!normalizedLinked.length && !activeTaskLinkedItems.length) {
+      keptMasteryExamRef = null;
+    }
     if (keptMasteryExamRef) {
       payload.masteryExamRef = keptMasteryExamRef;
     }
@@ -5866,8 +6000,9 @@ function bindEvents() {
       state.tasks.push(payload);
     }
     activeTaskMasteryExamRef = null;
+    activeTaskLinkedItems = [];
     saveState();
-    if (keptMasteryExamRef && window.StudyOSHsgSetsSync?.recordScheduleChange) {
+    if ((keptMasteryExamRef || existingTask?.masteryExamRef) && window.StudyOSHsgSetsSync?.recordScheduleChange) {
       window.StudyOSHsgSetsSync.recordScheduleChange();
     }
     document.getElementById('modal-task').classList.add('hidden');
