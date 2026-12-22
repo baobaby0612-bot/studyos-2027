@@ -3702,6 +3702,9 @@
 
     const notePreview = (ex.mistakes || ex.comment || '').trim();
     const rowLvlCls = isPending ? 'lvl-ok' : (scoreCls === 'is-done-strong' ? 'lvl-strong' : (scoreCls === 'is-done-weak' ? 'lvl-weak' : 'lvl-ok'));
+    const epSum = window.StudyOSExamPapers?.getExtractSummary?.(ex.id) || null;
+    const epFlags = window.StudyOSExamPapers?.extractFlaggedItems?.(ex) || [];
+    const epBadgesHtml = `${epSum ? `<span class="ep-mastery-badge" title="Đã tách ${epSum.count} câu sai/lưu ý">📑 ${epSum.count}</span>` : ''}${epFlags.length ? `<span class="ep-mastery-badge is-star" title="${epFlags.length} câu đánh dấu lưu ý">⭐ ${epFlags.length}</span>` : ''}`;
 
     return `
       <div class="mastery-sub-row mastery-exam-row ${rowLvlCls}" data-ms-sa-detail="${escapeHtml(ex.id)}" title="Nhấn để xem chi tiết đề & lỗi sai">
@@ -3709,6 +3712,7 @@
           <div class="mastery-sub-info">
             <div class="mastery-sub-name-row">
               <span class="mastery-sub-name">${escapeHtml(ex.name || 'Đề thi')}</span>
+              ${epBadgesHtml}
               ${resultMetaHtml}
             </div>
             ${ex.topics ? `<div class="mastery-sub-note" style="color:var(--text-dim);">Chuyên đề: ${escapeHtml(ex.topics)}</div>` : ''}
@@ -3925,6 +3929,10 @@
       ? `<div class="mh-card-excerpt">${excerptParts.join(' · ')}</div>`
       : '';
 
+    const epSum = window.StudyOSExamPapers?.getExtractSummary?.(ex.id) || null;
+    const epFlags = window.StudyOSExamPapers?.extractFlaggedItems?.(ex) || [];
+    const epBadgesHtml = `${epSum ? `<span class="ep-mastery-badge" title="Đã tách ${epSum.count} câu sai/lưu ý">📑 ${epSum.count}</span>` : ''}${epFlags.length ? `<span class="ep-mastery-badge is-star" title="${epFlags.length} câu đánh dấu lưu ý">⭐ ${epFlags.length}</span>` : ''}`;
+
     return `
       <div class="mastery-topic-card mh-exam-card ${cardLvlCls}" data-mh-open-detail="${escapeHtml(ex.id)}" title="Nhấn để xem Chi tiết Đề thi & Lỗi sai">
         <div class="mh-card-top">
@@ -3932,6 +3940,7 @@
             <div class="mh-card-title-row">
               <span class="mh-card-title">${escapeHtml(ex.name || 'Đề thi')}</span>
               <span class="subject-badge ${escapeHtml(ex.subject)}">${escapeHtml(sub.name)}</span>
+              ${epBadgesHtml}
             </div>
             <div class="mh-card-subline">
               <span>📅 ${formatDateVN(ex.date)}</span>
@@ -8449,6 +8458,10 @@
       if (isViewMasteryActive()) {
         renderActiveMasterySubView();
       }
+    });
+
+    window.addEventListener('studyos:exam-extracts-changed', () => {
+      if (isViewMasteryActive()) renderActiveMasterySubView();
     });
 
     window.addEventListener('studyos:hsg-synced', () => {

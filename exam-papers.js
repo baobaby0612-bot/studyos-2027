@@ -1199,6 +1199,802 @@
     }
   }
 
+  // ================= PHASE 5: LAZY CDN LOADERS (KATEX & PDF.JS) =================
+  const KATEX_CSS_URL = 'https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css';
+  const KATEX_JS_URL = 'https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js';
+  const KATEX_AUTORENDER_URL = 'https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js';
+  const PDFJS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+  const PDFJS_WORKER_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const MAX_DIRECT_PDF_BYTES = 12 * 1024 * 1024;
+
+  let katexLoadPromise = null;
+  let pdfJsLoadPromise = null;
+
+  function loadExternalStylesheet(href) {
+    return new Promise((resolve) => {
+      if (!isBrowser) { resolve(false); return; }
+      const existing = document.querySelector(`link[href="${href}"]`);
+      if (existing) { resolve(true); return; }
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = href;
+      link.crossOrigin = 'anonymous';
+      link.onload = () => resolve(true);
+      link.onerror = () => resolve(false);
+      document.head.appendChild(link);
+    });
+  }
+
+  function loadExternalScript(src) {
+    return new Promise((resolve) => {
+      if (!isBrowser) { resolve(false); return; }
+      const existing = document.querySelector(`script[src="${src}"]`);
+      if (existing) {
+        if (existing.dataset.loaded === '1') { resolve(true); return; }
+        existing.addEventListener('load', () => resolve(true), { once: true });
+        existing.addEventListener('error', () => resolve(false), { once: true });
+        return;
+      }
+      const s = document.createElement('script');
+      s.src = src;
+      s.async = true;
+      s.crossOrigin = 'anonymous';
+      s.onload = () => {
+        s.dataset.loaded = '1';
+        resolve(true);
+      };
+      s.onerror = () => resolve(false);
+      document.head.appendChild(s);
+    });
+  }
+
+  function ensureKatexLoaded() {
+    if (!isBrowser) return Promise.resolve(false);
+    if (window.katex && typeof window.renderMathInElement === 'function') {
+      return Promise.resolve(true);
+    }
+    if (katexLoadPromise) return katexLoadPromise;
+    katexLoadPromise = (async () => {
+      try {
+        await loadExternalStylesheet(KATEX_CSS_URL);
+        const okCore = await loadExternalScript(KATEX_JS_URL);
+        if (!okCore || !window.katex) {
+          katexLoadPromise = null;
+          return false;
+        }
+        const okAuto = await loadExternalScript(KATEX_AUTORENDER_URL);
+        if (!okAuto || typeof window.renderMathInElement !== 'function') {
+          katexLoadPromise = null;
+          return false;
+        }
+        return true;
+      } catch {
+        katexLoadPromise = null;
+        return false;
+      }
+    })();
+    return katexLoadPromise;
+  }
+
+  function ensurePdfJsLoaded() {
+    if (!isBrowser) return Promise.resolve(false);
+    if (window.pdfjsLib && typeof window.pdfjsLib.getDocument === 'function') {
+      return Promise.resolve(true);
+    }
+    if (pdfJsLoadPromise) return pdfJsLoadPromise;
+    pdfJsLoadPromise = (async () => {
+      try {
+        const ok = await loadExternalScript(PDFJS_URL);
+        if (!ok || !window.pdfjsLib) {
+          pdfJsLoadPromise = null;
+          return false;
+        }
+        if (window.pdfjsLib.GlobalWorkerOptions) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
+        }
+        return true;
+      } catch {
+        pdfJsLoadPromise = null;
+        return false;
+      }
+    })();
+    return pdfJsLoadPromise;
+  }
+
+  async function renderMathInScope(el) {
+    if (!isBrowser || !el) return false;
+    const text = el.textContent || '';
+    if (!/\$|\\\(|\\\[/.test(text)) return false;
+    const loaded = await ensureKatexLoaded();
+    if (!loaded || typeof window.renderMathInElement !== 'function') return false;
+    try {
+      window.renderMathInElement(el, {
+        delimiters: [
+          { left: '$$', right: '$$', display: true },
+          { left: '$', right: '$', display: false },
+          { left: '\\(', right: '\\)', display: false },
+          { left: '\\[', right: '\\]', display: true }
+        ],
+        throwOnError: false,
+        strict: 'ignore'
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // ================= PHASE 5: PROMPT & PARSER (PURE LOGIC) =================
+  function getExtractSummary(examId) {
+    if (!examId) return null;
+    const rec = getExtract(examId);
+    if (!rec || !Array.isArray(rec.questions) || !rec.questions.length) return null;
+    let wrongCount = 0;
+    let flaggedCount = 0;
+    rec.questions.forEach((q) => {
+      if (q && q.isWrong) wrongCount += 1;
+      if (q && q.isFlagged) flaggedCount += 1;
+    });
+    return {
+      count: rec.questions.length,
+      wrongCount,
+      flaggedCount,
+      updatedAt: rec.updatedAt || 0
+    };
+  }
+
+  function buildExtractQuestionsPrompt(exam, targetQuestions) {
+    const targets = Array.isArray(targetQuestions) ? targetQuestions : extractTargetQuestions(exam);
+    const examName = String(exam?.name || 'Đề thi').trim();
+    const listLines = targets.map((t, idx) => {
+      const tag = (t.isWrong && t.isFlagged) ? 'SAI + LƯU Ý' : (t.isWrong ? 'SAI' : 'LƯU Ý');
+      const notePart = t.userNote ? ` — Ghi chú: ${t.userNote}` : '';
+      return `${idx + 1}. uid="${t.uid}" | ${t.label} [${tag}]${notePart}`;
+    }).join('\n');
+
+    return [
+      `Bạn là trợ lý tách đề thi chính xác cho học sinh lớp 12. Đề thi: "${examName}".`,
+      `NHIỆM VỤ: Đọc tài liệu đề thi đính kèm (PDF hoặc ảnh) và CHỈ trích xuất ĐÚNG các câu hỏi trong danh sách sau (KHÔNG trích xuất các câu khác):`,
+      listLines || '(Không có câu cụ thể — hãy trích xuất các câu quan trọng nhất)',
+      '',
+      'QUY TẮC BẮT BUỘC:',
+      '1. Giữ nguyên văn đề bài tiếng Việt. Mọi công thức toán/lý/hóa phải viết bằng LaTeX chuẩn KaTeX bọc trong $...$ (inline) hoặc $$...$$ (display).',
+      '2. Với Phần I trắc nghiệm (uid bắt đầu bằng p1_): mảng "options" gồm ["A. ...", "B. ...", "C. ...", "D. ..."], "answerShort" chỉ ghi chữ cái đáp án đúng (VD: "B").',
+      '3. Với Phần II đúng/sai (uid bắt đầu bằng p2_): mảng "options" gồm ["a) ...", "b) ...", "c) ...", "d) ..."], "answerShort" ghi ngắn gọn dạng "a) Đúng, b) Sai, c) Đúng, d) Đúng".',
+      '4. Với Phần III trả lời ngắn (p3_) hoặc Tự luận HSG (hsg_): "options" là mảng rỗng [], "answerShort" chỉ ghi đáp số / kết quả ngắn gọn (tối đa 1–2 dòng).',
+      '5. TUYỆT ĐỐI KHÔNG viết lời giải dài, không giải thích dài dòng — chỉ trả về nguyên văn đề bài + phương án + đáp án đúng ngắn gọn để tiết kiệm token.',
+      '6. Trả về DUY NHẤT 1 JSON hợp lệ (không thêm markdown hay chữ thừa) theo đúng cấu trúc:',
+      '{',
+      '  "questions": [',
+      '    {',
+      '      "uid": "p1_5",',
+      '      "stemLatex": "Cho hàm số $f(x) = x^3 - 3x$. Giá trị cực đại của hàm số là",',
+      '      "options": ["A. $2$", "B. $-2$", "C. $0$", "D. $1$"],',
+      '      "answerShort": "A"',
+      '    }',
+      '  ]',
+      '}'
+    ].join('\n');
+  }
+
+  function clampStr(val, maxLen) {
+    const s = String(val == null ? '' : val).trim();
+    return s.length > maxLen ? s.slice(0, maxLen) : s;
+  }
+
+  function normalizeExtractedQuestionsResponse(parsedJson, targetQuestions) {
+    const targets = Array.isArray(targetQuestions) ? targetQuestions : [];
+    const rawList = Array.isArray(parsedJson)
+      ? parsedJson
+      : (Array.isArray(parsedJson?.questions) ? parsedJson.questions : []);
+
+    const targetByUid = new Map();
+    const targetByPartNum = new Map();
+    targets.forEach((t) => {
+      if (!t) return;
+      if (t.uid) targetByUid.set(String(t.uid).trim().toLowerCase(), t);
+      if (t.part && t.num != null) {
+        targetByPartNum.set(`${String(t.part).toLowerCase()}_${Number(t.num)}`, t);
+      }
+    });
+
+    const usedUids = new Set();
+    const out = [];
+
+    rawList.forEach((raw, idx) => {
+      if (!raw || typeof raw !== 'object') return;
+      const rawUid = String(raw.uid || '').trim().toLowerCase();
+      let matched = rawUid ? targetByUid.get(rawUid) : null;
+      if (!matched && raw.part && raw.num != null) {
+        matched = targetByPartNum.get(`${String(raw.part).toLowerCase()}_${Number(raw.num)}`);
+      }
+      if (!matched && targets.length === rawList.length && targets[idx] && !usedUids.has(targets[idx].uid)) {
+        matched = targets[idx];
+      }
+
+      const uid = matched ? matched.uid : (rawUid || `q_${idx + 1}`);
+      if (usedUids.has(uid)) return;
+      usedUids.add(uid);
+
+      const part = matched ? matched.part : String(raw.part || (uid.split('_')[0] || 'p1'));
+      const num = matched ? matched.num : (Number(raw.num) || (idx + 1));
+      const label = matched ? matched.label : clampStr(raw.label || `Câu ${num}`, 80);
+      const isWrong = matched ? Boolean(matched.isWrong) : Boolean(raw.isWrong);
+      const isFlagged = matched ? Boolean(matched.isFlagged) : Boolean(raw.isFlagged);
+      const userNote = matched ? clampStr(matched.userNote || '', 400) : clampStr(raw.userNote || '', 400);
+
+      const stemLatex = clampStr(raw.stemLatex || raw.stem || raw.question || '', 4000);
+      const options = Array.isArray(raw.options)
+        ? raw.options.map((o) => clampStr(o, 600)).filter(Boolean).slice(0, 8)
+        : [];
+      const answerShort = clampStr(raw.answerShort || raw.answer || '', 600);
+
+      if (!stemLatex && !options.length && !answerShort) return;
+
+      out.push({
+        uid,
+        part,
+        num,
+        label,
+        isWrong,
+        isFlagged,
+        userNote,
+        stemLatex,
+        options,
+        answerShort
+      });
+    });
+
+    return out;
+  }
+
+  // ================= PHASE 5: INDEXEDDB -> GEMINI ATTACHMENTS =================
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const str = String(reader.result || '');
+        const commaIdx = str.indexOf(',');
+        resolve(commaIdx >= 0 ? str.slice(commaIdx + 1) : str);
+      };
+      reader.onerror = () => reject(new Error('Không thể đọc dữ liệu file đề thi.'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function renderPdfPagesToAttachments(pdfBlob, maxPages = 10) {
+    const ok = await ensurePdfJsLoaded();
+    if (!ok || !window.pdfjsLib) {
+      throw new Error('File PDF lớn hơn 12 MB và không tải được PDF.js. Hãy dùng chế độ "📋 Copy Prompt → Dán JSON (0đ)" trên Gemini Web.');
+    }
+    const buf = await pdfBlob.arrayBuffer();
+    const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+    const total = Math.min(pdf.numPages || 0, maxPages);
+    const attachments = [];
+    for (let p = 1; p <= total; p += 1) {
+      const page = await pdf.getPage(p);
+      const viewport = page.getViewport({ scale: 1.5 });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      const commaIdx = dataUrl.indexOf(',');
+      attachments.push({
+        mimeType: 'image/jpeg',
+        data: commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl
+      });
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    return attachments;
+  }
+
+  async function prepareAttachmentsForGemini(examId) {
+    const rec = await getPaperFile(examId);
+    if (!rec) {
+      throw new Error('Không tìm thấy file đề thi trên máy này. Hãy đính kèm file đề trong "✎ Sửa kết quả" hoặc dùng "📋 Copy Prompt → Dán JSON (0đ)".');
+    }
+    if (rec.kind === 'pdf' && rec.pdfBlob instanceof Blob) {
+      if (rec.pdfBlob.size <= MAX_DIRECT_PDF_BYTES) {
+        const b64 = await blobToBase64(rec.pdfBlob);
+        return [{ mimeType: 'application/pdf', data: b64 }];
+      }
+      return await renderPdfPagesToAttachments(rec.pdfBlob, 10);
+    }
+    if (Array.isArray(rec.images) && rec.images.length > 0) {
+      const attachments = [];
+      for (const img of rec.images) {
+        if (!img || !(img.blob instanceof Blob)) continue;
+        const b64 = await blobToBase64(img.blob);
+        attachments.push({
+          mimeType: img.mimeType || img.blob.type || 'image/jpeg',
+          data: b64
+        });
+      }
+      if (attachments.length) return attachments;
+    }
+    throw new Error('File đề thi rỗng hoặc không hợp lệ.');
+  }
+
+  async function runAiExtractForExam(exam, opts = {}) {
+    if (!isBrowser || !exam || !exam.id) return null;
+    const targets = extractTargetQuestions(exam);
+    if (!targets.length) {
+      root.showToast?.('Đề này chưa có câu sai hoặc câu đánh dấu ⭐ Lưu ý nào để tách.', { type: 'warn' });
+      return null;
+    }
+    if (!window.StudyOSAuto || typeof window.StudyOSAuto.callGeminiJson !== 'function') {
+      root.showToast?.('Không tìm thấy module AI (automation.js).', { type: 'error' });
+      return null;
+    }
+
+    const attachments = await prepareAttachmentsForGemini(exam.id);
+    const prompt = buildExtractQuestionsPrompt(exam, targets);
+    const cfg = window.StudyOSAuto.getGeminiConfig?.() || {};
+    const parsed = await window.StudyOSAuto.callGeminiJson({
+      prompt,
+      attachments
+    });
+    const questions = normalizeExtractedQuestionsResponse(parsed, targets);
+    if (!questions.length) {
+      throw new Error('AI không trả về câu hỏi hợp lệ nào. Hãy thử lại hoặc dùng chế độ Copy Prompt → Dán JSON (0đ).');
+    }
+
+    const saved = upsertExtract(exam.id, {
+      sourceKind: 'gemini',
+      model: cfg.model || '',
+      questions
+    });
+    root.showToast?.(`✨ Đã tách xong ${questions.length} câu sai / lưu ý!`, { type: 'success' });
+    if (typeof opts.onDone === 'function') opts.onDone(saved);
+    return saved;
+  }
+
+  // ================= PHASE 5: MANUAL JSON & EDIT QUESTION MODALS =================
+  function copyTextToClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text).then(() => true).catch(() => false);
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return Promise.resolve(ok);
+    } catch {
+      return Promise.resolve(false);
+    }
+  }
+
+  let manualJsonContext = null;
+
+  function ensureManualJsonModal() {
+    let modal = document.getElementById('modal-ep-manual-json');
+    if (modal) return modal;
+    modal = document.createElement('div');
+    modal.id = 'modal-ep-manual-json';
+    modal.className = 'modal-backdrop hidden';
+    modal.innerHTML = `
+      <div class="modal-card modal-lg ep-modal-card">
+        <div class="modal-header">
+          <h3 id="ep-mj-title">📋 Copy Prompt → Dán JSON (0đ)</h3>
+          <button type="button" class="btn-icon" id="btn-ep-mj-close" aria-label="Đóng">✕</button>
+        </div>
+        <div class="modal-body ep-mj-body">
+          <p class="ep-mj-hint">Bước 1: Nhấn <strong>Copy Prompt</strong> rồi gửi kèm ảnh/PDF đề thi lên Gemini Web hoặc ChatGPT.<br/>Bước 2: Dán đoạn JSON kết quả vào ô bên dưới và nhấn <strong>Kiểm tra & Lưu</strong>.</p>
+          <div class="ep-mj-actions-top">
+            <button type="button" class="btn-ghost btn-sm" id="btn-ep-mj-copy">📋 Copy Prompt tách câu</button>
+            <span class="ep-mj-target-info" id="ep-mj-target-info"></span>
+          </div>
+          <textarea id="ep-mj-textarea" class="ep-mj-textarea" rows="10" placeholder='Dán JSON kết quả vào đây, VD:\n{\n  "questions": [\n    { "uid": "p1_5", "stemLatex": "Cho hàm số $f(x)=x^2$...", "options": ["A. 1", "B. 2"], "answerShort": "A" }\n  ]\n}'></textarea>
+          <div class="ep-mj-error hidden" id="ep-mj-error"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-ghost btn-sm" id="btn-ep-mj-cancel">Hủy</button>
+          <button type="button" class="btn-primary btn-sm" id="btn-ep-mj-save">✓ Kiểm tra & Lưu</button>
+        </div>
+      </div>`;
+    document.body.appendChild(modal);
+
+    const closeModal = () => {
+      if (window.StudyOSModalStack?.close) window.StudyOSModalStack.close(modal);
+      else modal.classList.add('hidden');
+    };
+    modal.querySelector('#btn-ep-mj-close').addEventListener('click', closeModal);
+    modal.querySelector('#btn-ep-mj-cancel').addEventListener('click', closeModal);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+    modal.querySelector('#btn-ep-mj-copy').addEventListener('click', async () => {
+      if (!manualJsonContext) return;
+      const prompt = buildExtractQuestionsPrompt(manualJsonContext.exam, manualJsonContext.targets);
+      const ok = await copyTextToClipboard(prompt);
+      root.showToast?.(ok ? '📋 Đã copy Prompt! Hãy dán kèm file đề lên Gemini Web.' : 'Không thể copy tự động.', { type: ok ? 'success' : 'warn' });
+    });
+
+    modal.querySelector('#btn-ep-mj-save').addEventListener('click', () => {
+      if (!manualJsonContext) return;
+      const raw = modal.querySelector('#ep-mj-textarea').value.trim();
+      const errEl = modal.querySelector('#ep-mj-error');
+      errEl.classList.add('hidden');
+      if (!raw) {
+        errEl.textContent = 'Hãy dán JSON kết quả từ AI trước khi lưu.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      try {
+        const parsed = (window.StudyOSAuto && typeof window.StudyOSAuto.extractJsonFromText === 'function')
+          ? window.StudyOSAuto.extractJsonFromText(raw)
+          : JSON.parse(raw);
+        const questions = normalizeExtractedQuestionsResponse(parsed, manualJsonContext.targets);
+        if (!questions.length) {
+          throw new Error('Không tìm thấy câu hỏi nào trong JSON (cần mảng "questions").');
+        }
+        const saved = upsertExtract(manualJsonContext.exam.id, {
+          sourceKind: 'manual_json',
+          model: '',
+          questions
+        });
+        closeModal();
+        root.showToast?.(`✓ Đã lưu ${questions.length} câu hỏi từ JSON!`, { type: 'success' });
+        manualJsonContext.onSaved?.(saved);
+      } catch (err) {
+        errEl.textContent = err?.message || 'JSON không hợp lệ. Hãy kiểm tra lại.';
+        errEl.classList.remove('hidden');
+      }
+    });
+
+    if (typeof window.hardenVietnameseTextInputs === 'function') {
+      window.hardenVietnameseTextInputs(modal);
+    }
+    return modal;
+  }
+
+  function openManualJsonModal(exam, onSaved) {
+    if (!isBrowser || !exam || !exam.id) return;
+    const targets = extractTargetQuestions(exam);
+    manualJsonContext = { exam, targets, onSaved };
+    const modal = ensureManualJsonModal();
+    modal.querySelector('#ep-mj-target-info').textContent = targets.length
+      ? `Sẽ tách ${targets.length} câu sai / lưu ý`
+      : 'Chưa có câu sai/lưu ý đánh dấu (vẫn có thể dán JSON tùy ý)';
+    modal.querySelector('#ep-mj-textarea').value = '';
+    modal.querySelector('#ep-mj-error').classList.add('hidden');
+    if (window.StudyOSModalStack?.open) window.StudyOSModalStack.open(modal);
+    else modal.classList.remove('hidden');
+  }
+
+  let editQContext = null;
+
+  function ensureEditQuestionModal() {
+    let modal = document.getElementById('modal-ep-edit-question');
+    if (modal) return modal;
+    modal = document.createElement('div');
+    modal.id = 'modal-ep-edit-question';
+    modal.className = 'modal-backdrop hidden';
+    modal.innerHTML = `
+      <div class="modal-card modal-lg ep-modal-card">
+        <div class="modal-header">
+          <h3 id="ep-eq-title">✎ Chỉnh sửa câu hỏi đã tách</h3>
+          <button type="button" class="btn-icon" id="btn-ep-eq-close" aria-label="Đóng">✕</button>
+        </div>
+        <div class="modal-body ep-eq-body">
+          <div class="ep-eq-row">
+            <label for="ep-eq-label">Nhãn câu</label>
+            <input type="text" id="ep-eq-label" class="ep-eq-input" placeholder="VD: Phần I · Câu 5" />
+          </div>
+          <div class="ep-eq-row">
+            <label for="ep-eq-stem">Nguyên văn đề bài (hỗ trợ KaTeX <code>$...$</code> / <code>$$...$$</code>)</label>
+            <textarea id="ep-eq-stem" class="ep-eq-textarea" rows="4" placeholder="Nhập đề bài..."></textarea>
+          </div>
+          <div class="ep-eq-row">
+            <label for="ep-eq-options">Các phương án (mỗi phương án 1 dòng, để trống nếu tự luận / trả lời ngắn)</label>
+            <textarea id="ep-eq-options" class="ep-eq-textarea" rows="4" placeholder="A. ...\nB. ...\nC. ...\nD. ..."></textarea>
+          </div>
+          <div class="ep-eq-row">
+            <label for="ep-eq-answer">Đáp án đúng ngắn gọn</label>
+            <input type="text" id="ep-eq-answer" class="ep-eq-input" placeholder="VD: B hoặc a) Đúng, b) Sai..." />
+          </div>
+          <div class="ep-eq-row">
+            <label for="ep-eq-note">Ghi chú cá nhân</label>
+            <input type="text" id="ep-eq-note" class="ep-eq-input" placeholder="Ghi chú lỗi sai / mẹo nhớ..." />
+          </div>
+          <div class="ep-eq-preview-wrap">
+            <div class="ep-eq-preview-head">
+              <span>Xem trước KaTeX</span>
+              <button type="button" class="btn-ghost btn-xs" id="btn-ep-eq-preview">↻ Cập nhật xem trước</button>
+            </div>
+            <div class="ep-eq-preview-box" id="ep-eq-preview-box"></div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-ghost btn-sm" id="btn-ep-eq-cancel">Hủy</button>
+          <button type="button" class="btn-primary btn-sm" id="btn-ep-eq-save">💾 Lưu thay đổi</button>
+        </div>
+      </div>`;
+    document.body.appendChild(modal);
+
+    const closeModal = () => {
+      if (window.StudyOSModalStack?.close) window.StudyOSModalStack.close(modal);
+      else modal.classList.add('hidden');
+    };
+    const updatePreview = () => {
+      const box = modal.querySelector('#ep-eq-preview-box');
+      const stem = modal.querySelector('#ep-eq-stem').value.trim();
+      const opts = modal.querySelector('#ep-eq-options').value.split('\n').map(s => s.trim()).filter(Boolean);
+      const ans = modal.querySelector('#ep-eq-answer').value.trim();
+      box.innerHTML = `
+        <div class="ep-q-stem">${escHtml(stem || '(Chưa nhập đề bài)').replace(/\n/g, '<br>')}</div>
+        ${opts.length ? `<div class="ep-q-options">${opts.map(o => `<div class="ep-q-opt">${escHtml(o)}</div>`).join('')}</div>` : ''}
+        ${ans ? `<div class="ep-q-ans-inline"><strong>Đáp án:</strong> ${escHtml(ans)}</div>` : ''}`;
+      renderMathInScope(box);
+    };
+
+    modal.querySelector('#btn-ep-eq-close').addEventListener('click', closeModal);
+    modal.querySelector('#btn-ep-eq-cancel').addEventListener('click', closeModal);
+    modal.querySelector('#btn-ep-eq-preview').addEventListener('click', updatePreview);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+    modal.querySelector('#btn-ep-eq-save').addEventListener('click', () => {
+      if (!editQContext) return;
+      const { examId, questionIndex, existingRec, onSaved } = editQContext;
+      const label = clampStr(modal.querySelector('#ep-eq-label').value || 'Câu hỏi', 80);
+      const stemLatex = clampStr(modal.querySelector('#ep-eq-stem').value, 4000);
+      const options = modal.querySelector('#ep-eq-options').value
+        .split('\n')
+        .map(s => clampStr(s, 600))
+        .filter(Boolean)
+        .slice(0, 8);
+      const answerShort = clampStr(modal.querySelector('#ep-eq-answer').value, 600);
+      const userNote = clampStr(modal.querySelector('#ep-eq-note').value, 400);
+
+      if (!stemLatex) {
+        root.showToast?.('Vui lòng nhập nguyên văn đề bài.', { type: 'warn' });
+        return;
+      }
+
+      const list = Array.isArray(existingRec?.questions) ? clonePlain(existingRec.questions) : [];
+      if (questionIndex >= 0 && list[questionIndex]) {
+        list[questionIndex] = {
+          ...list[questionIndex],
+          label,
+          stemLatex,
+          options,
+          answerShort,
+          userNote
+        };
+      } else {
+        list.push({
+          uid: `custom_${Date.now().toString(36)}`,
+          part: 'custom',
+          num: list.length + 1,
+          label,
+          isWrong: false,
+          isFlagged: true,
+          userNote,
+          stemLatex,
+          options,
+          answerShort
+        });
+      }
+
+      const saved = upsertExtract(examId, {
+        sourceKind: 'manual_edit',
+        model: existingRec?.model || '',
+        questions: list
+      });
+      closeModal();
+      root.showToast?.('Đã lưu chỉnh sửa câu hỏi!', { type: 'success' });
+      onSaved?.(saved);
+    });
+
+    if (typeof window.hardenVietnameseTextInputs === 'function') {
+      window.hardenVietnameseTextInputs(modal);
+    }
+    return modal;
+  }
+
+  function openEditQuestionModal(examId, questionIndex, onSaved) {
+    if (!isBrowser || !examId) return;
+    const existingRec = getExtract(examId);
+    const q = (questionIndex >= 0 && existingRec?.questions?.[questionIndex]) ? existingRec.questions[questionIndex] : null;
+    editQContext = { examId, questionIndex, existingRec, onSaved };
+    const modal = ensureEditQuestionModal();
+    modal.querySelector('#ep-eq-title').textContent = q ? `✎ Sửa ${q.label || 'câu hỏi'}` : '+ Thêm câu lưu ý thủ công';
+    modal.querySelector('#ep-eq-label').value = q ? (q.label || '') : '';
+    modal.querySelector('#ep-eq-stem').value = q ? (q.stemLatex || '') : '';
+    modal.querySelector('#ep-eq-options').value = q && Array.isArray(q.options) ? q.options.join('\n') : '';
+    modal.querySelector('#ep-eq-answer').value = q ? (q.answerShort || '') : '';
+    modal.querySelector('#ep-eq-note').value = q ? (q.userNote || '') : '';
+    modal.querySelector('#ep-eq-preview-box').innerHTML = '';
+    if (window.StudyOSModalStack?.open) window.StudyOSModalStack.open(modal);
+    else modal.classList.remove('hidden');
+  }
+
+  // ================= PHASE 5: EXAM DETAIL EXTRACTS SECTION =================
+  function renderExamDetailExtractsSection(hostEl, exam, opts = {}) {
+    if (!isBrowser || !hostEl || !exam || !exam.id) return;
+    const targets = extractTargetQuestions(exam);
+    const rec = getExtract(exam.id);
+    const questions = Array.isArray(rec?.questions) ? rec.questions : [];
+
+    if (!questions.length && !targets.length) {
+      hostEl.innerHTML = '';
+      hostEl.classList.add('hidden');
+      return;
+    }
+
+    hostEl.classList.remove('hidden');
+    let filterMode = opts.filterMode || 'all'; // 'all' | 'wrong' | 'flagged'
+    let revealAll = Boolean(opts.revealAll);
+
+    const paint = () => {
+      const curRec = getExtract(exam.id);
+      const curList = Array.isArray(curRec?.questions) ? curRec.questions : [];
+      const wrongCount = curList.filter(q => q.isWrong).length;
+      const flaggedCount = curList.filter(q => q.isFlagged).length;
+      const filtered = curList.filter((q) => {
+        if (filterMode === 'wrong') return Boolean(q.isWrong);
+        if (filterMode === 'flagged') return Boolean(q.isFlagged);
+        return true;
+      });
+
+      hostEl.innerHTML = `
+        <div class="ep-extracts-section">
+          <div class="ep-extracts-head">
+            <div class="ep-extracts-title">
+              <span>📑 Câu sai & Câu lưu ý đã tách (${curList.length})</span>
+            </div>
+            <div class="ep-extracts-head-actions">
+              ${targets.length ? `<button type="button" class="btn-ghost btn-xs ep-btn-ai-run" id="btn-ep-run-ai">${curList.length ? '✨ AI tách lại' : `✨ AI tách ${targets.length} câu`}</button>` : ''}
+              <button type="button" class="btn-ghost btn-xs" id="btn-ep-open-mj">📋 Dán JSON (0đ)</button>
+              <button type="button" class="btn-ghost btn-xs" id="btn-ep-add-manual">+ Thêm câu</button>
+            </div>
+          </div>
+          <div class="ep-ai-status hidden" id="ep-ai-status"></div>
+          ${curList.length ? `
+            <div class="ep-extracts-toolbar">
+              <div class="ep-filter-chips">
+                <button type="button" class="ep-filter-chip ${filterMode === 'all' ? 'active' : ''}" data-ep-filter="all">Tất cả (${curList.length})</button>
+                <button type="button" class="ep-filter-chip ${filterMode === 'wrong' ? 'active' : ''}" data-ep-filter="wrong">❌ Sai (${wrongCount})</button>
+                <button type="button" class="ep-filter-chip ${filterMode === 'flagged' ? 'active' : ''}" data-ep-filter="flagged">⭐ Lưu ý (${flaggedCount})</button>
+              </div>
+              <button type="button" class="btn-ghost btn-xs" id="btn-ep-toggle-all-ans">${revealAll ? '🙈 Ẩn hết đáp án' : '👁 Hiện hết đáp án'}</button>
+            </div>
+            <div class="ep-q-list" id="ep-q-list">
+              ${filtered.length ? filtered.map((q) => {
+                const origIdx = curList.indexOf(q);
+                const optsHtml = Array.isArray(q.options) && q.options.length
+                  ? `<div class="ep-q-options">${q.options.map(o => `<div class="ep-q-opt">${escHtml(o)}</div>`).join('')}</div>`
+                  : '';
+                return `
+                  <article class="ep-q-card" data-ep-q-idx="${origIdx}">
+                    <div class="ep-q-card-head">
+                      <div class="ep-q-card-badges">
+                        <strong class="ep-q-label">${escHtml(q.label || `Câu ${origIdx + 1}`)}</strong>
+                        ${q.isWrong ? '<span class="ep-q-badge is-wrong">❌ Sai</span>' : ''}
+                        ${q.isFlagged ? '<span class="ep-q-badge is-flagged">⭐ Lưu ý</span>' : ''}
+                      </div>
+                      <div class="ep-q-card-actions">
+                        <button type="button" class="btn-ghost btn-xs" data-ep-edit-q="${origIdx}" title="Chỉnh sửa câu này">✎ Sửa</button>
+                        <button type="button" class="btn-ghost btn-xs ep-q-del-btn" data-ep-del-q="${origIdx}" title="Xóa câu này">🗑</button>
+                      </div>
+                    </div>
+                    ${q.userNote ? `<div class="ep-q-note">💡 ${escHtml(q.userNote)}</div>` : ''}
+                    <div class="ep-q-stem">${escHtml(q.stemLatex || '').replace(/\n/g, '<br>')}</div>
+                    ${optsHtml}
+                    ${q.answerShort ? `
+                      <div class="ep-q-ans-wrap">
+                        <button type="button" class="btn-ghost btn-xs ep-q-ans-toggle" data-ep-toggle-ans="${origIdx}">${revealAll ? '🙈 Ẩn đáp án' : '👁 Xem đáp án'}</button>
+                        <div class="ep-q-ans-box ${revealAll ? '' : 'hidden'}" data-ep-ans-box="${origIdx}">
+                          <strong>Đáp án:</strong> ${escHtml(q.answerShort)}
+                        </div>
+                      </div>` : ''}
+                  </article>`;
+              }).join('') : '<div class="ep-extracts-empty">Không có câu nào khớp bộ lọc này.</div>'}
+            </div>
+          ` : `
+            <div class="ep-extracts-empty">
+              Đề này có <strong>${targets.length} câu sai / lưu ý</strong> chưa tách đề bài. Nhấn <strong>✨ AI tách ${targets.length} câu</strong> (nếu đã đính kèm file đề) hoặc <strong>📋 Dán JSON (0đ)</strong> để lưu nguyên văn đề bài KaTeX + đáp án ngắn gọn.
+            </div>
+          `}
+        </div>`;
+
+      // Bind events
+      hostEl.querySelector('#btn-ep-run-ai')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        const statusEl = hostEl.querySelector('#ep-ai-status');
+        btn.disabled = true;
+        if (statusEl) {
+          statusEl.textContent = `⏳ Đang đọc file đề & tách ${targets.length} câu sai / lưu ý...`;
+          statusEl.classList.remove('hidden', 'is-error');
+        }
+        try {
+          await runAiExtractForExam(exam, { onDone: () => paint() });
+        } catch (err) {
+          if (statusEl) {
+            statusEl.textContent = `⚠ ${err?.message || 'Không thể chạy AI tách đề.'}`;
+            statusEl.classList.remove('hidden');
+            statusEl.classList.add('is-error');
+          }
+          btn.disabled = false;
+        }
+      });
+
+      hostEl.querySelector('#btn-ep-open-mj')?.addEventListener('click', () => {
+        openManualJsonModal(exam, () => paint());
+      });
+
+      hostEl.querySelector('#btn-ep-add-manual')?.addEventListener('click', () => {
+        openEditQuestionModal(exam.id, -1, () => paint());
+      });
+
+      hostEl.querySelectorAll('[data-ep-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          filterMode = btn.dataset.epFilter || 'all';
+          paint();
+        });
+      });
+
+      hostEl.querySelector('#btn-ep-toggle-all-ans')?.addEventListener('click', () => {
+        revealAll = !revealAll;
+        paint();
+      });
+
+      hostEl.querySelectorAll('[data-ep-toggle-ans]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = btn.dataset.epToggleAns;
+          const box = hostEl.querySelector(`[data-ep-ans-box="${idx}"]`);
+          if (!box) return;
+          const willShow = box.classList.contains('hidden');
+          box.classList.toggle('hidden', !willShow);
+          btn.textContent = willShow ? '🙈 Ẩn đáp án' : '👁 Xem đáp án';
+        });
+      });
+
+      hostEl.querySelectorAll('[data-ep-edit-q]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.dataset.epEditQ);
+          openEditQuestionModal(exam.id, idx, () => paint());
+        });
+      });
+
+      hostEl.querySelectorAll('[data-ep-del-q]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.dataset.epDelQ);
+          const latest = getExtract(exam.id);
+          if (!latest || !Array.isArray(latest.questions)) return;
+          const next = latest.questions.filter((_, i) => i !== idx);
+          if (next.length === 0) {
+            deleteExtract(exam.id);
+          } else {
+            upsertExtract(exam.id, {
+              sourceKind: 'manual_edit',
+              model: latest.model || '',
+              questions: next
+            });
+          }
+          paint();
+        });
+      });
+
+      // Lazy render KaTeX strictly after escapeHtml DOM injection
+      if (curList.length) {
+        const listEl = hostEl.querySelector('#ep-q-list');
+        if (listEl) renderMathInScope(listEl);
+      }
+    };
+
+    paint();
+  }
+
   // ================= EXPORT API =================
   const api = {
     IDB_NAME,
@@ -1215,6 +2011,7 @@
     // Extracts store
     ensureExtractsState,
     getExtract,
+    getExtractSummary,
     upsertExtract,
     deleteExtract,
     getExtractsSyncSnapshot,
@@ -1227,6 +2024,17 @@
     normalizeScoringFlags,
     extractFlaggedItems,
     extractTargetQuestions,
+    // Phase 5: Lazy CDN, Prompt, Parser & AI Runner
+    ensureKatexLoaded,
+    ensurePdfJsLoaded,
+    renderMathInScope,
+    buildExtractQuestionsPrompt,
+    normalizeExtractedQuestionsResponse,
+    prepareAttachmentsForGemini,
+    runAiExtractForExam,
+    openManualJsonModal,
+    openEditQuestionModal,
+    renderExamDetailExtractsSection,
     // Modal Draft & Viewer UI
     loadDraftPaperForExam,
     getDraftPaperMeta,

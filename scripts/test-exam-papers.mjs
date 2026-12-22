@@ -198,4 +198,55 @@ test('5. Chunking <= 700 KB: packExtractsIntoChunks & unpackExtractsChunks lossl
   assert.equal(unpacked.itemsByExamId.ex_chunk_60.questions[0].stemLatex, bigText);
 });
 
+test('6. Phase 5: buildExtractQuestionsPrompt lists target uids and forbids long solutions', () => {
+  const exam = { id: 'ex_p5', name: 'Đề Sở GD TP.HCM số 1' };
+  const targets = [
+    { uid: 'p1_5', part: 'p1', num: 5, label: 'Phần I · Câu 5', isWrong: true, isFlagged: false, userNote: 'Nhầm dấu' },
+    { uid: 'p2_2', part: 'p2', num: 2, label: 'Phần II · Câu 2', isWrong: false, isFlagged: true, userNote: 'Ý d hay' }
+  ];
+  const prompt = EP.buildExtractQuestionsPrompt(exam, targets);
+  assert.ok(prompt.includes('Đề Sở GD TP.HCM số 1'));
+  assert.ok(prompt.includes('uid="p1_5"'));
+  assert.ok(prompt.includes('uid="p2_2"'));
+  assert.ok(prompt.includes('Phần I · Câu 5'));
+  assert.ok(prompt.includes('KHÔNG viết lời giải dài'));
+});
+
+test('7. Phase 5: normalizeExtractedQuestionsResponse matches uids, preserves source flags & handles edge cases', () => {
+  const targets = [
+    { uid: 'p1_5', part: 'p1', num: 5, label: 'Phần I · Câu 5', isWrong: true, isFlagged: false, userNote: 'Nhầm dấu' },
+    { uid: 'p2_2', part: 'p2', num: 2, label: 'Phần II · Câu 2', isWrong: false, isFlagged: true, userNote: 'Ý d hay' }
+  ];
+  const parsed = {
+    questions: [
+      {
+        uid: 'P1_5',
+        isWrong: false, // AI wrong flag should be ignored in favor of target
+        isFlagged: true,
+        stemLatex: 'Tính $\\int_0^1 x^2\\,dx$.',
+        options: ['A. $\\frac{1}{3}$', 'B. $1$'],
+        answerShort: 'A'
+      },
+      {
+        part: 'p2',
+        num: 2,
+        stemLatex: 'Xét hàm số $f(x) = x^3 - 3x$.',
+        options: ['a) $f\'(x) = 3x^2 - 3$'],
+        answerShort: 'a) Đúng'
+      }
+    ]
+  };
+  const out = EP.normalizeExtractedQuestionsResponse(parsed, targets);
+  assert.equal(out.length, 2);
+  assert.equal(out[0].uid, 'p1_5');
+  assert.equal(out[0].isWrong, true);
+  assert.equal(out[0].isFlagged, false);
+  assert.equal(out[0].userNote, 'Nhầm dấu');
+  assert.equal(out[0].answerShort, 'A');
+  assert.equal(out[1].uid, 'p2_2');
+  assert.equal(out[1].isWrong, false);
+  assert.equal(out[1].isFlagged, true);
+  assert.equal(out[1].userNote, 'Ý d hay');
+});
+
 console.log(`All ${passed} exam-papers tests passed!`);

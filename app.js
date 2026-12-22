@@ -4564,7 +4564,12 @@ function openExamDetailModal(examOrId, opts = {}) {
       </div>` : ''}
   `;
 
-  bodyEl.innerHTML = `${heroHtml}${partsHtml}${reflectionHtml}`;
+  bodyEl.innerHTML = `${heroHtml}${partsHtml}${reflectionHtml}<div id="ed-extracts-host" class="hidden"></div>`;
+
+  const extractsHost = document.getElementById('ed-extracts-host');
+  if (extractsHost && window.StudyOSExamPapers && typeof window.StudyOSExamPapers.renderExamDetailExtractsSection === 'function') {
+    window.StudyOSExamPapers.renderExamDetailExtractsSection(extractsHost, exam);
+  }
 
   footerEl.innerHTML = `
     <button type="button" class="btn-danger btn-sm" id="btn-ed-delete">🗑 Xóa đề</button>

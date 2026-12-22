@@ -2002,7 +2002,7 @@
     throw new Error('Không tìm thấy dữ liệu JSON hợp lệ trong văn bản.');
   }
 
-  async function callGeminiJson({ prompt, imageBase64, mimeType, apiKeyOverride, modelOverride, onModelFallback, _retried }) {
+  async function callGeminiJson({ prompt, imageBase64, mimeType, attachments, apiKeyOverride, modelOverride, onModelFallback, _retried }) {
     const cfg = getGeminiConfig();
     const apiKey = (apiKeyOverride !== undefined ? String(apiKeyOverride).trim() : cfg.apiKey);
     const model = modelOverride || cfg.model || DEFAULT_GEMINI_MODEL;
@@ -2014,7 +2014,17 @@
     }
 
     const parts = [{ text: String(prompt || '') }];
-    if (imageBase64) {
+    if (Array.isArray(attachments) && attachments.length > 0) {
+      attachments.forEach((att) => {
+        if (!att || !att.data) return;
+        parts.push({
+          inline_data: {
+            mime_type: att.mimeType || 'image/jpeg',
+            data: att.data
+          }
+        });
+      });
+    } else if (imageBase64) {
       parts.push({
         inline_data: {
           mime_type: mimeType || 'image/jpeg',
@@ -2068,6 +2078,7 @@
             prompt,
             imageBase64,
             mimeType,
+            attachments,
             apiKeyOverride,
             modelOverride: fallbackModel,
             onModelFallback,
@@ -2075,7 +2086,14 @@
           });
         }
       }
+      if (res.status === 413) {
+        throw new Error('File đề thi quá lớn so với giới hạn gửi trực tiếp (413). Hãy dùng chế độ "📋 Copy Prompt → Dán JSON (0đ)" trên Gemini Web.');
+      }
       if (res.status === 400) {
+        const isTooLarge = /too large|payload|size|token/i.test(detail);
+        if (isTooLarge) {
+          throw new Error('File đề thi vượt kích thước xử lý (400). Hãy dùng chế độ "📋 Copy Prompt → Dán JSON (0đ)" trên Gemini Web.');
+        }
         throw new Error('Yêu cầu không hợp lệ hoặc API Key sai định dạng (400).' + (detail ? ` ${detail}` : ''));
       }
       if (res.status === 401 || res.status === 403) {
@@ -4198,6 +4216,7 @@
     getGeminiConfig,
     saveGeminiConfig,
     extractJsonFromText,
+    callGeminiJson,
     openGeminiSettingsModal,
     openAiSyllabusModal,
     openImportOutlineModal: openAiSyllabusModal
