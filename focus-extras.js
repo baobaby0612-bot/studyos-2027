@@ -612,6 +612,7 @@
 
       if (rootEl) {
         rootEl.dataset.mode = snap.mode || 'focus';
+        rootEl.dataset.examPhase = snap.examPhase || 'idle';
         rootEl.classList.toggle('is-urgent', Boolean(snap.examUrgent));
         rootEl.classList.toggle('is-running', Boolean(snap.running));
       }
@@ -621,7 +622,7 @@
         toggleBtn.textContent = snap.running ? '⏸ Tạm dừng' : '▶ Tiếp tục';
       }
       if (plus5Btn) {
-        const allowPlus5 = snap.appMode === 'exam' || snap.mode === 'focus';
+        const allowPlus5 = (snap.appMode === 'exam' && snap.examPhase === 'active') || (snap.appMode !== 'exam' && snap.mode === 'focus');
         plus5Btn.style.display = allowPlus5 ? '' : 'none';
       }
       if (barEl) {
@@ -886,6 +887,7 @@
       }
 
       bar.dataset.mode = snap.mode || 'focus';
+      bar.dataset.examPhase = snap.examPhase || 'idle';
       bar.classList.toggle('is-urgent', Boolean(snap.examUrgent));
       bar.classList.toggle('is-running', Boolean(snap.running));
 
@@ -905,7 +907,7 @@
         toggleBtn.title = snap.running ? 'Tạm dừng' : 'Bắt đầu / Tiếp tục';
       }
       if (plus5Btn) {
-        const allowPlus5 = snap.appMode === 'exam' || snap.mode === 'focus';
+        const allowPlus5 = (snap.appMode === 'exam' && snap.examPhase === 'active') || (snap.appMode !== 'exam' && snap.mode === 'focus');
         plus5Btn.classList.toggle('hidden', !allowPlus5);
       }
       if (focusBtn) {
@@ -969,14 +971,15 @@
       const s = getPomoSettings();
       const style = s.clockStyle || 'ring';
       const snap = snapOverride || getBridge()?.getSnapshot?.() || {
-        appMode: 'normal', mode: 'focus', running: false,
+        appMode: 'normal', mode: 'focus', examPhase: 'idle', running: false,
         remainingSec: 3600, flowElapsedSec: 0, totalSec: 3600,
         clockText: '60:00', examUrgent: false
       };
 
-      const isUrgent = Boolean(snap.appMode === 'exam' && snap.running && snap.remainingSec > 0 && snap.remainingSec <= 300);
+      const isUrgent = Boolean(snap.appMode === 'exam' && snap.examPhase === 'active' && snap.running && snap.remainingSec > 0 && snap.remainingSec <= 300);
       ringBox.dataset.clockStyle = style;
       ringBox.dataset.pomoMode = snap.mode || 'focus';
+      ringBox.dataset.examPhase = snap.examPhase || 'idle';
       ringBox.classList.toggle('is-running', Boolean(snap.running));
       ringBox.classList.toggle('is-exam-urgent', isUrgent);
 
@@ -1439,6 +1442,8 @@
       if (code === 'Space' || key === ' ') {
         const tag = (e.target?.tagName || '').toUpperCase();
         if ((tag === 'BUTTON' || tag === 'A') && e.target.id !== 'btn-pomo-toggle') return;
+        const snap = bridge.getSnapshot?.();
+        if (snap && snap.appMode === 'exam' && snap.examPhase === 'staging') return;
         e.preventDefault();
         bridge.toggleTimer();
         return;

@@ -457,6 +457,7 @@ await test('7. Chống cộng đúp dailyLogs và sessionLogs khi Exam chạy so
   await P.switchAppMode('exam');
 
   // Simulate Exam running for 50m via stopPomoInterval sub-tick calculation (no double count)
+  rt.examPhase = 'active';
   rt.totalSeconds = 50 * 60;
   rt.remainingSeconds = 50 * 60;
   rt.running = true;
@@ -471,6 +472,87 @@ await test('7. Chống cộng đúp dailyLogs và sessionLogs khi Exam chạy so
   assert.equal(p.sessionLogs.length, 1);
   assert.equal(p.sessionLogs[0].mode, 'focus');
   assert.equal(p.sessionLogs[0].durationSec, 10 * 60);
+});
+
+// ================= PHASE 3: EXAM ROOM PREP (5M READING & CANDIDATE) =================
+await test('8. Phase 3: ensurePomoState() khởi tạo examReadMinutes=5 và candidateProfile mặc định', () => {
+  const p = P.ensurePomoState();
+  assert.equal(p.settings.examReadMinutes, 5);
+  assert.equal(p.settings.candidateProfile.rememberName, true);
+  assert.equal(p.settings.candidateProfile.fullName, '');
+});
+
+await test('9. Phase 3: staging → reading (không examUrgent, không cộng dailyLogs/bgNormal) → active', async () => {
+  const p = P.ensurePomoState();
+  const rt = P.getRuntimeState();
+  const now = new Date();
+  const todayISO = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+  // Đang có Focus nền còn 40p
+  rt.appMode = 'normal';
+  rt.mode = 'focus';
+  rt.totalSeconds = 60 * 60;
+  rt.remainingSeconds = 40 * 60;
+  p.dailyLogs[todayISO] = { seconds: 1200, sessions: 0 };
+
+  await P.switchAppMode('exam');
+  assert.equal(rt.examPhase, 'staging');
+  assert.equal(rt.running, false);
+  assert.ok(rt.bgNormalSession);
+  assert.equal(rt.bgNormalSession.remainingSeconds, 40 * 60);
+
+  // Vào giai đoạn Đọc đề 5 phút
+  await P.enterExamReadingPhase(5);
+  assert.equal(rt.examPhase, 'reading');
+  assert.equal(rt.totalSeconds, 300);
+  assert.equal(rt.running, true);
+
+  // Kiểm tra snapshot: reading KHÔNG được bật examUrgent dù <= 300s!
+  const snapRead = P.getFocusBridgeSnapshot();
+  assert.equal(snapRead.examPhase, 'reading');
+  assert.equal(snapRead.examUrgent, false);
+
+  // Giả lập hết 5p đọc đề dừng interval: KHÔNG cộng dailyLogs và KHÔNG trừ bgNormalSession
+  rt.endTimeMs = Date.now();
+  P.stopPomoInterval();
+  assert.equal(p.dailyLogs[todayISO].seconds, 1200);
+  assert.equal(rt.bgNormalSession.remainingSeconds, 40 * 60);
+
+  // Chuyển sang làm bài chính thức (active)
+  await P.transitionToActiveExamPhase({ fromAutoReadEnd: true, autoStart: false });
+  assert.equal(rt.examPhase, 'active');
+  assert.equal(rt.totalSeconds, rt.examReadPendingTargetMins * 60);
+  assert.equal(rt.remainingSeconds, rt.examReadPendingTargetMins * 60);
+});
+
+await test('10. Phase 3: staging → active (bỏ qua đọc đề) & F5 recovery bảo toàn examPhase + candidateDraft', async () => {
+  const rt = P.getRuntimeState();
+  await P.switchAppMode('exam');
+  assert.equal(rt.examPhase, 'staging');
+
+  P.updateCandidateDraftField('fullName', 'Nguyễn Minh Anh');
+  P.updateCandidateDraftField('sbd', '012345');
+  P.updateCandidateDraftField('room', 'P.12 · 12A2');
+
+  await P.enterExamReadingPhase(3);
+  P.stopPomoInterval();
+  rt.remainingSeconds = 120;
+  rt.examReadRemainingSec = 120;
+  P.savePomoSession();
+
+  P.resetRuntimeForTest();
+  assert.equal(P.restorePomoSession(), true);
+  const rt2 = P.getRuntimeState();
+  assert.equal(rt2.appMode, 'exam');
+  assert.equal(rt2.examPhase, 'reading');
+  assert.equal(rt2.remainingSeconds, 120);
+  assert.equal(rt2.candidateDraft.fullName, 'Nguyễn Minh Anh');
+  assert.equal(rt2.candidateDraft.sbd, '012345');
+  assert.equal(rt2.candidateDraft.room, 'P.12 · 12A2');
+
+  // Chuyển thẳng sang active
+  await P.transitionToActiveExamPhase({ fromAutoReadEnd: false, autoStart: false });
+  assert.equal(rt2.examPhase, 'active');
 });
 
 console.log(`\nKết quả: ${pass} passed, ${fail} failed.`);
