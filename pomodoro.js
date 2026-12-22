@@ -277,6 +277,7 @@
           flowBreakRatio: 5,
           clockStyle: 'ring',
           ambientTheme: 'default',
+          ambientIntensity: 100,
           ambientSound: { autoStopOnEnd: true, channels: { ...DEFAULT_AMBIENT_CHANNELS } }
         },
         focusCount: 0,
@@ -1630,6 +1631,10 @@
     if (!clockEl) return;
 
     const isExam = pomoRuntime.appMode === 'exam';
+    const pomoViewEl = document.getElementById('view-pomodoro');
+    if (pomoViewEl) {
+      pomoViewEl.dataset.pomoAppmode = isExam ? 'exam' : 'normal';
+    }
     const isFlow = !isExam && pomoRuntime.mode === 'flow';
     const flowElapsed = liveFlowElapsedSeconds();
     const remLive = liveRemainingSeconds();
@@ -1662,7 +1667,7 @@
     if (ring) {
       ring.style.strokeDashoffset = String(circumference * (1 - ratio));
       if (isExam) {
-        ring.style.stroke = remLive <= 300 ? '#f28b82' : '#b095fc';
+        ring.style.stroke = '#f28b82';
       } else if (isFlow) {
         ring.style.stroke = '#8ab4f8';
       } else {
@@ -2517,13 +2522,19 @@
   }
 
   // ================= OVERLAY MANAGEMENT =================
-  function closePomoOverlays() {
-    document.querySelectorAll('.pomo-dynamic-overlay').forEach(el => el.remove());
+  function closePomoOverlays(immediate = false) {
+    document.querySelectorAll('.pomo-dynamic-overlay').forEach(el => {
+      if (immediate || !window.StudyOSMotion?.animateRemove) {
+        el.remove();
+      } else {
+        window.StudyOSMotion.animateRemove(el, { durationMs: 160 });
+      }
+    });
   }
 
-  // 1. TODAY'S CHALLENGE (Hỗ trợ nhiều challenge mỗi ngày, tính tiến độ từ lúc Accept)
+  // 1. THỬ THÁCH HÔM NAY (Hỗ trợ nhiều challenge mỗi ngày, tính tiến độ từ lúc Accept)
   function openChallengeCreateModal() {
-    closePomoOverlays();
+    closePomoOverlays(true);
     const iso = getTodayISO();
     const todayName = EN_DAYS[new Date().getDay()];
     const existingCount = getDayChallenges(iso).filter(c => c.accepted && !c.gaveUp).length;
@@ -2538,7 +2549,7 @@
     const renderPicker = () => {
       card.innerHTML = `
         <div class="pomo-ch-eyebrow">
-          <span>TODAY'S CHALLENGE ${existingCount > 0 ? `#${existingCount + 1}` : ''}</span>
+          <span>THỬ THÁCH HÔM NAY ${existingCount > 0 ? `#${existingCount + 1}` : ''}</span>
           <button type="button" class="btn-icon" data-close-overlay>✕</button>
         </div>
         <div class="pomo-ch-heading">${existingCount > 0
@@ -2677,7 +2688,7 @@
 
       pop.innerHTML = `
         <div class="pomo-ch-eyebrow">
-          <span>TODAY'S CHALLENGES (${doneCount}/${currentList.length})</span>
+          <span>THỬ THÁCH HÔM NAY (${doneCount}/${currentList.length})</span>
           <button type="button" class="btn-icon" style="width:24px;height:24px;font-size:12px;" data-close-ch-pop>✕</button>
         </div>
         <div class="pomo-ch-list">${itemsHtml}</div>
@@ -2844,7 +2855,7 @@
 
       drawer.innerHTML = `
         <div class="pomo-drawer-head">
-          <h2>Your focus</h2>
+          <h2>Thống kê tập trung</h2>
           <button type="button" class="btn-icon" data-close-overlay>✕</button>
         </div>
 
@@ -2854,16 +2865,16 @@
             ${monthOptions.map(ym => {
               const [yy, mm] = ym.split('-').map(Number);
               const isCur = yy === y && (mm - 1) === m;
-              return `<option value="${ym}" ${isCur ? 'selected' : ''}>${EN_MONTHS[mm - 1]} ${yy}</option>`;
+              return `<option value="${ym}" ${isCur ? 'selected' : ''}>Tháng ${mm}/${yy}</option>`;
             }).join('')}
           </select>
           <button type="button" class="btn-icon" id="streak-next-m">›</button>
         </div>
 
-        <div class="pomo-month-total">${mH} h ${mMin} min <small>in total</small></div>
+        <div class="pomo-month-total">${mH} giờ ${mMin} phút <small>tổng cộng</small></div>
 
         <div class="pomo-cal-weekdays">
-          <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
+          <span>T2</span><span>T3</span><span>T4</span><span>T5</span><span>T6</span><span>T7</span><span>CN</span>
         </div>
 
         <div class="pomo-cal-grid">${cellsHtml}</div>
@@ -2871,7 +2882,7 @@
         <div class="pomo-day-detail-box">
           <div class="pomo-day-detail-title">${selDayLabel} · ${selShort}</div>
           <div class="pomo-day-detail-sub">
-            ${selLog.sessions} ${selLog.sessions === 1 ? 'session' : 'sessions'}, ${selH} h ${selM} min
+            ${selLog.sessions} phiên · ${selH} giờ ${selM} phút
           </div>
         </div>
 
@@ -2885,24 +2896,24 @@
 
         <div class="pomo-streak-stats-row">
           <div>
-            <div class="pss-label">Current streak</div>
-            <div class="pss-val">🔥 ${current} ${current === 1 ? 'day' : 'days'}</div>
+            <div class="pss-label">Chuỗi hiện tại</div>
+            <div class="pss-val">🔥 ${current} ngày</div>
           </div>
           <div>
-            <div class="pss-label">Best streak</div>
-            <div class="pss-val">${best} ${best === 1 ? 'day' : 'days'}</div>
+            <div class="pss-label">Kỷ lục chuỗi</div>
+            <div class="pss-val">${best} ngày</div>
           </div>
           <div>
-            <div class="pss-label">Challenges this month</div>
+            <div class="pss-label">Thử thách tháng này</div>
             <div class="pss-val">
-              <span>${chAccepted} <small>accepted</small></span>
-              <span>${chCompleted} <small>completed</small></span>
+              <span>${chAccepted} <small>đã nhận</small></span>
+              <span>${chCompleted} <small>hoàn thành</small></span>
             </div>
           </div>
         </div>
 
         <div style="font-size:12px;color:var(--text-dim);">
-          One session, or 15 focused minutes, keeps your streak alive.
+          Hoàn thành 1 phiên hoặc 15 phút tập trung để giữ chuỗi đều đặn.
         </div>
       `;
 
@@ -2978,47 +2989,47 @@
 
   // 3. SETTINGS DRAWER
   function openSettingsDrawer() {
-    closePomoOverlays();
+    closePomoOverlays(true);
     const p = ensurePomoState();
     const locked = pomoRuntime.running;
 
     const backdrop = document.createElement('div');
     backdrop.className = 'pomo-drawer-backdrop pomo-dynamic-overlay';
-    backdrop.addEventListener('click', closePomoOverlays);
+    backdrop.addEventListener('click', () => closePomoOverlays());
 
     const drawer = document.createElement('div');
-    drawer.className = 'pomo-left-drawer pomo-dynamic-overlay';
+    drawer.className = 'pomo-left-drawer pomo-drawer-scroll pomo-dynamic-overlay';
 
     function renderDrawer() {
       const presets = p.settings.presets || [];
       drawer.innerHTML = `
         <div class="pomo-drawer-head">
-          <h2>Settings</h2>
+          <h2>Cài đặt Focus</h2>
           <button type="button" class="btn-icon" id="btn-close-set-drawer">✕</button>
         </div>
 
         <div>
-          <div class="pomo-set-section-lbl">Session lengths (chế độ Học bình thường · tối đa 1440p)</div>
+          <div class="pomo-set-section-lbl">Thời lượng phiên (Học bình thường · tối đa 1440 phút)</div>
           <div class="pomo-len-grid">
             <div class="pomo-len-col">
-              <div class="pomo-len-col-title">Focus</div>
+              <div class="pomo-len-col-title">Tập trung</div>
               <div class="pomo-len-pill ${locked ? 'locked' : ''}">
                 <button type="button" class="pomo-step-btn" id="set-focus-minus">−</button>
                 <div class="pomo-len-center">
                   <input type="number" class="pomo-len-input" id="set-focus-val" min="1" max="1440" value="${p.settings.focusMinutes}" />
-                  <div style="font-size:10.5px;color:var(--text-dim);">min</div>
+                  <div style="font-size:10.5px;color:var(--text-dim);">phút</div>
                 </div>
                 <button type="button" class="pomo-step-btn" id="set-focus-plus">+</button>
               </div>
             </div>
 
             <div class="pomo-len-col">
-              <div class="pomo-len-col-title">Break</div>
+              <div class="pomo-len-col-title">Nghỉ giải lao</div>
               <div class="pomo-len-pill ${locked || p.settings.noBreak ? 'locked' : ''}">
                 <button type="button" class="pomo-step-btn" id="set-break-minus">−</button>
                 <div class="pomo-len-center">
                   <input type="number" class="pomo-len-input" id="set-break-val" min="1" max="1440" value="${p.settings.breakMinutes}" />
-                  <div style="font-size:10.5px;color:var(--text-dim);">min</div>
+                  <div style="font-size:10.5px;color:var(--text-dim);">phút</div>
                 </div>
                 <button type="button" class="pomo-step-btn" id="set-break-plus">+</button>
               </div>
@@ -3027,12 +3038,12 @@
 
           ${locked ? `
             <div class="pomo-lock-note">
-              <span>🔒</span><span>Locked during the session. Stop the timer to change it.</span>
+              <span>🔒</span><span>Đang khóa trong lúc chạy phiên. Dừng đồng hồ để thay đổi.</span>
             </div>` : ''}
         </div>
 
         <div class="pomo-toggle-row">
-          <span>Chế độ không nghỉ (bỏ qua Break)</span>
+          <span>Chế độ không nghỉ (bỏ qua giờ nghỉ)</span>
           <label class="pomo-switch">
             <input type="checkbox" id="set-nobreak-cb" ${p.settings.noBreak ? 'checked' : ''} />
             <span class="pomo-slider"></span>
@@ -3069,14 +3080,20 @@
           </div>
           <form class="pomo-set-preset-form" id="form-add-pomo-preset" autocomplete="off">
             <input type="text" id="set-preset-name" placeholder="Tên (VD: Ôn 45/10)" maxlength="40" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" required />
-            <input type="number" id="set-preset-focus" min="1" max="1440" value="45" title="Phút Focus" required />
-            <input type="number" id="set-preset-break" min="1" max="1440" value="10" title="Phút Break" required />
+            <div class="pomo-preset-num-wrap">
+              <input type="number" id="set-preset-focus" min="1" max="1440" value="45" title="Phút tập trung" required />
+              <span class="pomo-preset-unit">p</span>
+            </div>
+            <div class="pomo-preset-num-wrap">
+              <input type="number" id="set-preset-break" min="1" max="1440" value="10" title="Phút nghỉ" required />
+              <span class="pomo-preset-unit">p</span>
+            </div>
             <button type="submit" class="btn-primary btn-sm">+ Thêm</button>
           </form>
         </div>
 
         <button type="button" class="pomo-reset-counters-btn" id="btn-set-reset-counters">
-          ↺ Reset current counters
+          ↺ Đặt lại bộ đếm phiên
         </button>
 
         <div style="border-top:1px solid var(--border);padding-top:14px;">
@@ -3091,7 +3108,7 @@
 
         <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:12px;">
           <div class="pomo-toggle-row">
-            <span>🔔 Alarm (Soft Chime dịu tai)</span>
+            <span>🔔 Chuông báo (Soft Chime dịu tai)</span>
             <label class="pomo-switch">
               <input type="checkbox" id="set-alarm-cb" ${p.settings.alarmEnabled ? 'checked' : ''} />
               <span class="pomo-slider"></span>
@@ -3100,7 +3117,7 @@
 
           <div>
             <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-muted);margin-bottom:5px;">
-              <span>Volume</span>
+              <span>Âm lượng</span>
               <span id="set-vol-label">${p.settings.alarmVolume}%</span>
             </div>
             <div style="display:flex;align-items:center;gap:10px;">
@@ -3112,7 +3129,7 @@
 
         <div style="border-top:1px solid var(--border);padding-top:14px;">
           <div class="pomo-toggle-row">
-            <span>🖥 Desktop notifications</span>
+            <span>🖥 Thông báo máy tính</span>
             <label class="pomo-switch">
               <input type="checkbox" id="set-notif-cb" ${p.settings.desktopNotifications ? 'checked' : ''} />
               <span class="pomo-slider"></span>
@@ -3125,7 +3142,7 @@
         window.hardenVietnameseTextInputs(drawer);
       }
 
-      drawer.querySelector('#btn-close-set-drawer').addEventListener('click', closePomoOverlays);
+      drawer.querySelector('#btn-close-set-drawer').addEventListener('click', () => closePomoOverlays());
 
       const updateLen = (field, val) => {
         if (locked) return;
@@ -3270,38 +3287,85 @@
 
   // 4. AESTHETICS DRAWER
   async function openAestheticsDrawer() {
-    closePomoOverlays();
+    closePomoOverlays(true);
     const p = ensurePomoState();
-    const savedBg = await loadWallpaperBlob();
+    let hasCustomBg = Boolean(await loadWallpaperBlob());
+    const savedBg = hasCustomBg ? await loadWallpaperBlob() : null;
+    const rawInt = Number(p.settings.ambientIntensity);
+    p.settings.ambientIntensity = Number.isFinite(rawInt) ? Math.max(40, Math.min(140, Math.round(rawInt))) : 100;
 
     const backdrop = document.createElement('div');
     backdrop.className = 'pomo-drawer-backdrop pomo-dynamic-overlay';
-    backdrop.addEventListener('click', closePomoOverlays);
+    backdrop.addEventListener('click', () => closePomoOverlays());
 
     const drawer = document.createElement('div');
-    drawer.className = 'pomo-left-drawer pomo-dynamic-overlay';
+    drawer.className = 'pomo-left-drawer pomo-aes-drawer pomo-drawer-scroll pomo-dynamic-overlay';
     drawer.innerHTML = `
       <div class="pomo-drawer-head">
-        <h2>Aesthetics</h2>
+        <h2>Giao diện Focus</h2>
         <button type="button" class="btn-icon" id="btn-close-aes-drawer">✕</button>
       </div>
 
       <div>
         <div class="pomo-set-section-lbl">Kiểu đồng hồ Focus</div>
-        <div class="pomo-aes-pills pomo-clock-pills" role="group" aria-label="Kiểu đồng hồ Focus">
-          <button type="button" class="filter-pill ${p.settings.clockStyle === 'ring' ? 'active' : ''}" data-clock-style="ring">⭕ Vòng tròn</button>
-          <button type="button" class="filter-pill ${p.settings.clockStyle === 'flip' ? 'active' : ''}" data-clock-style="flip">🕒 Flip Clock</button>
-          <button type="button" class="filter-pill ${p.settings.clockStyle === 'minimal' ? 'active' : ''}" data-clock-style="minimal">✨ Tối giản</button>
+        <div class="pomo-clock-preview-grid" role="group" aria-label="Kiểu đồng hồ Focus">
+          <button type="button" class="pomo-clock-preview-card ${p.settings.clockStyle === 'ring' ? 'active' : ''}" data-clock-style="ring">
+            <span class="pcp-art pcp-art-ring" aria-hidden="true">
+              <svg viewBox="0 0 44 44" width="38" height="38">
+                <circle cx="22" cy="22" r="17" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="3.2"/>
+                <circle cx="22" cy="22" r="17" fill="none" stroke="var(--accent)" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="107" stroke-dashoffset="28" transform="rotate(-90 22 22)"/>
+                <text x="22" y="25" text-anchor="middle" fill="currentColor" font-size="9.5" font-weight="700" font-family="JetBrains Mono, monospace">25:00</text>
+              </svg>
+            </span>
+            <span class="pcp-label">Vòng tròn</span>
+          </button>
+
+          <button type="button" class="pomo-clock-preview-card ${p.settings.clockStyle === 'flip' ? 'active' : ''}" data-clock-style="flip">
+            <span class="pcp-art pcp-art-flip" aria-hidden="true">
+              <span class="pcp-flip-tile">25</span>
+              <span class="pcp-flip-colon">:</span>
+              <span class="pcp-flip-tile">00</span>
+            </span>
+            <span class="pcp-label">Flip Clock</span>
+          </button>
+
+          <button type="button" class="pomo-clock-preview-card ${p.settings.clockStyle === 'minimal' ? 'active' : ''}" data-clock-style="minimal">
+            <span class="pcp-art pcp-art-minimal" aria-hidden="true">
+              <span class="pcp-min-time">25:00</span>
+              <span class="pcp-min-bar"><span></span></span>
+            </span>
+            <span class="pcp-label">Tối giản</span>
+          </button>
         </div>
       </div>
 
       <div>
         <div class="pomo-set-section-lbl">Nền động Focus <span style="opacity:.7;">(khi chưa dùng ảnh/video)</span></div>
-        <div class="pomo-aes-pills pomo-theme-pills" role="group" aria-label="Nền động Focus">
-          <button type="button" class="filter-pill ${p.settings.ambientTheme === 'default' ? 'active' : ''}" data-ambient-theme="default">Tối mặc định</button>
-          <button type="button" class="filter-pill ${p.settings.ambientTheme === 'aurora' ? 'active' : ''}" data-ambient-theme="aurora">Aurora</button>
-          <button type="button" class="filter-pill ${p.settings.ambientTheme === 'stars' ? 'active' : ''}" data-ambient-theme="stars">Sao đêm</button>
-          <button type="button" class="filter-pill ${p.settings.ambientTheme === 'rain' ? 'active' : ''}" data-ambient-theme="rain">Mưa nhẹ</button>
+        <div class="pomo-theme-swatch-grid" role="group" aria-label="Nền động Focus">
+          <button type="button" class="pomo-theme-swatch is-default ${p.settings.ambientTheme === 'default' ? 'active' : ''}" data-ambient-theme="default">
+            <span class="pts-preview"></span>
+            <span class="pts-name">Tối mặc định</span>
+          </button>
+          <button type="button" class="pomo-theme-swatch is-aurora ${p.settings.ambientTheme === 'aurora' ? 'active' : ''}" data-ambient-theme="aurora">
+            <span class="pts-preview"></span>
+            <span class="pts-name">Aurora</span>
+          </button>
+          <button type="button" class="pomo-theme-swatch is-stars ${p.settings.ambientTheme === 'stars' ? 'active' : ''}" data-ambient-theme="stars">
+            <span class="pts-preview"></span>
+            <span class="pts-name">Sao đêm</span>
+          </button>
+          <button type="button" class="pomo-theme-swatch is-rain ${p.settings.ambientTheme === 'rain' ? 'active' : ''}" data-ambient-theme="rain">
+            <span class="pts-preview"></span>
+            <span class="pts-name">Mưa nhẹ</span>
+          </button>
+        </div>
+
+        <div class="pomo-ambient-intensity-row ${(p.settings.ambientTheme === 'default' || hasCustomBg) ? 'is-dimmed' : ''}" id="aes-intensity-wrap">
+          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-muted);margin-bottom:5px;">
+            <span>Độ rõ nền động</span>
+            <span id="aes-intensity-val">${p.settings.ambientIntensity}%</span>
+          </div>
+          <input type="range" class="pomo-range" id="aes-intensity-range" min="40" max="140" step="5" value="${p.settings.ambientIntensity}" />
         </div>
       </div>
 
@@ -3312,39 +3376,62 @@
             <strong>Kéo thả ảnh / video vào đây</strong><br/>
             hoặc <span class="dropzone-pick-link">chọn file từ máy tính</span>
           </div>
-          <div class="dropzone-hint">Giữ nguyên 100% độ phân giải gốc (không nén), hỗ trợ file lớn · Khuyên dùng ảnh/video ngang 16:9 (1080p/4K).</div>
+          <div class="dropzone-hint">Giữ nguyên 100% độ phân giải gốc (không nén) · Khuyên dùng ảnh/video ngang 16:9.</div>
           <input type="file" id="pomo-bg-file-input" accept="image/*,video/*" hidden />
         </div>
         <div id="pomo-bg-status" style="font-size:12px;color:var(--accent-hover);margin-top:8px;">
-          ${savedBg ? `Đang dùng: ${escapeHtml(savedBg.name || 'Custom background')} (${formatBytes(savedBg.size || savedBg.blob?.size || 0)})` : 'Đang dùng nền tối mặc định'}
+          ${savedBg ? `Đang dùng: ${safeEscapeHtml(savedBg.name || 'Hình nền tùy chỉnh')} (${formatBytes(savedBg.size || savedBg.blob?.size || 0)})` : 'Đang dùng nền tối mặc định'}
         </div>
       </div>
 
-      <div>
-        <div class="pomo-set-section-lbl">Chế độ hiển thị hình nền</div>
-        <div class="pomo-fit-pills">
-          <button type="button" class="filter-pill ${p.settings.bgFit !== 'contain' ? 'active' : ''}" data-bg-fit="cover">Lấp đầy màn hình</button>
-          <button type="button" class="filter-pill ${p.settings.bgFit === 'contain' ? 'active' : ''}" data-bg-fit="contain">Giữ nguyên tỉ lệ</button>
+      <div class="pomo-wallpaper-opts-group ${hasCustomBg ? '' : 'is-wallpaper-inactive'}" id="pomo-wallpaper-opts-group">
+        ${!hasCustomBg ? `<div class="pomo-wallpaper-inactive-hint" id="pomo-wp-inactive-hint">Tải ảnh/video tùy chỉnh để mở khóa các tùy chọn bên dưới</div>` : ''}
+        <div>
+          <div class="pomo-set-section-lbl">Chế độ hiển thị hình nền</div>
+          <div class="pomo-fit-pills">
+            <button type="button" class="filter-pill ${p.settings.bgFit !== 'contain' ? 'active' : ''}" data-bg-fit="cover">Lấp đầy màn hình</button>
+            <button type="button" class="filter-pill ${p.settings.bgFit === 'contain' ? 'active' : ''}" data-bg-fit="contain">Giữ nguyên tỉ lệ</button>
+          </div>
         </div>
-      </div>
 
-      <div>
-        <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--text-muted);margin-bottom:6px;">
-          <span>Độ tối lớp phủ nền (giúp rõ đồng hồ)</span>
-          <span id="aes-dim-val">${p.settings.bgDim}%</span>
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--text-muted);margin-bottom:6px;">
+            <span>Độ tối lớp phủ nền (giúp rõ đồng hồ)</span>
+            <span id="aes-dim-val">${p.settings.bgDim}%</span>
+          </div>
+          <input type="range" class="pomo-range" id="aes-dim-range" min="0" max="85" value="${p.settings.bgDim}" />
         </div>
-        <input type="range" class="pomo-range" id="aes-dim-range" min="0" max="85" value="${p.settings.bgDim}" />
-      </div>
 
-      <button type="button" class="pomo-reset-counters-btn" id="btn-aes-reset-bg">
-        ↺ Khôi phục nền tối mặc định
-      </button>
+        <button type="button" class="pomo-reset-counters-btn" id="btn-aes-reset-bg">
+          ↺ Khôi phục nền tối mặc định
+        </button>
+      </div>
     `;
 
     document.body.appendChild(backdrop);
     document.body.appendChild(drawer);
 
-    drawer.querySelector('#btn-close-aes-drawer').addEventListener('click', closePomoOverlays);
+    const syncWallpaperGroupUI = () => {
+      const wpGroup = drawer.querySelector('#pomo-wallpaper-opts-group');
+      const intWrap = drawer.querySelector('#aes-intensity-wrap');
+      if (wpGroup) {
+        wpGroup.classList.toggle('is-wallpaper-inactive', !hasCustomBg);
+        const hintEl = wpGroup.querySelector('#pomo-wp-inactive-hint');
+        if (hasCustomBg && hintEl) hintEl.remove();
+        else if (!hasCustomBg && !hintEl) {
+          const h = document.createElement('div');
+          h.id = 'pomo-wp-inactive-hint';
+          h.className = 'pomo-wallpaper-inactive-hint';
+          h.textContent = 'Tải ảnh/video tùy chỉnh để mở khóa các tùy chọn bên dưới';
+          wpGroup.insertBefore(h, wpGroup.firstChild);
+        }
+      }
+      if (intWrap) {
+        intWrap.classList.toggle('is-dimmed', p.settings.ambientTheme === 'default' || hasCustomBg);
+      }
+    };
+
+    drawer.querySelector('#btn-close-aes-drawer').addEventListener('click', () => closePomoOverlays());
 
     drawer.querySelectorAll('[data-clock-style]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -3365,10 +3452,23 @@
         p.settings.ambientTheme = val;
         safeSaveState();
         drawer.querySelectorAll('[data-ambient-theme]').forEach(b => b.classList.toggle('active', b === btn));
+        syncWallpaperGroupUI();
         if (root?.StudyOSFocusExtras?.applyClockAndTheme) root.StudyOSFocusExtras.applyClockAndTheme();
         else emitFocusEvent('studyos:focus-aesthetics-changed', { ambientTheme: val });
       });
     });
+
+    const intRange = drawer.querySelector('#aes-intensity-range');
+    const intVal = drawer.querySelector('#aes-intensity-val');
+    if (intRange) {
+      intRange.addEventListener('input', (e) => {
+        const nextVal = Math.max(40, Math.min(140, Number(e.target.value) || 100));
+        p.settings.ambientIntensity = nextVal;
+        if (intVal) intVal.textContent = `${nextVal}%`;
+        safeSaveState();
+        if (root?.StudyOSFocusExtras?.applyClockAndTheme) root.StudyOSFocusExtras.applyClockAndTheme();
+      });
+    }
 
     const dropzone = drawer.querySelector('#pomo-bg-dropzone');
     const fileInput = drawer.querySelector('#pomo-bg-file-input');
@@ -3381,7 +3481,9 @@
       try {
         await saveWallpaperBlob(file);
         await applySavedWallpaper();
+        hasCustomBg = true;
         drawer.querySelector('#pomo-bg-status').textContent = `Đang dùng: ${file.name} (${formatBytes(file.size)})`;
+        syncWallpaperGroupUI();
         showToast('Đã cập nhật hình nền chất lượng gốc!');
       } catch {
         showToast('Không thể lưu tệp nền này (có thể ổ đĩa trình duyệt đã đầy).');
@@ -3426,7 +3528,9 @@
       if (!ok) return;
       await clearWallpaperBlob();
       await applySavedWallpaper();
+      hasCustomBg = false;
       drawer.querySelector('#pomo-bg-status').textContent = 'Đang dùng nền tối mặc định';
+      syncWallpaperGroupUI();
       showToast('Đã khôi phục nền mặc định.');
     });
   }
@@ -3437,13 +3541,26 @@
     const pomoView = document.getElementById('view-pomodoro');
     if (!shell || !pomoView) return;
 
+    const syncSidebarBtnState = () => {
+      const toggleBtn = document.getElementById('btn-pomo-toggle-sidebar');
+      if (!toggleBtn) return;
+      const sidebarVisible = !shell.classList.contains('pomo-immersive');
+      toggleBtn.classList.toggle('active', sidebarVisible);
+      toggleBtn.setAttribute('aria-pressed', sidebarVisible ? 'true' : 'false');
+    };
+
     const syncMode = () => {
       const isPomoActive = pomoView.classList.contains('active');
       shell.classList.toggle('pomo-immersive', isPomoActive);
+      syncSidebarBtnState();
     };
 
-    const observer = new MutationObserver(syncMode);
-    observer.observe(pomoView, { attributes: true, attributeFilter: ['class'] });
+    const viewObserver = new MutationObserver(syncMode);
+    viewObserver.observe(pomoView, { attributes: true, attributeFilter: ['class'] });
+
+    const shellObserver = new MutationObserver(syncSidebarBtnState);
+    shellObserver.observe(shell, { attributes: true, attributeFilter: ['class'] });
+
     syncMode();
   }
 

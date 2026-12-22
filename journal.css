@@ -834,3 +834,31 @@
     width: 100%;
   }
 }
+
+/* ===================== PHASE 1 — JOURNAL LEGEND & SUMMARY POLISH ===================== */
+.journal-cal-legend {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.journal-cal-legend::-webkit-scrollbar {
+  display: none;
+}
+.journal-cal-legend-item {
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.journal-summary-card-sub {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.4;
+}

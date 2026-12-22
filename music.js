@@ -704,7 +704,7 @@
       panelEl = document.createElement('div');
       panelEl.className = 'music-panel pomo-music-popover';
       panelEl.innerHTML = `
-        <h3><span>Nhạc & Âm thanh</span><span style="cursor:pointer;color:#9ca3b8" data-close>✕</span></h3>
+        <h3><span>Nhạc & Âm thanh</span><button type="button" class="btn-icon" data-close title="Đóng" aria-label="Đóng">✕</button></h3>
         <div class="pomo-music-tabs" id="pomo-music-tabs" role="tablist">
           <button type="button" class="pomo-music-tab-btn ${activeTab === 'youtube' ? 'active' : ''}" data-music-tab="youtube" role="tab" aria-selected="${activeTab === 'youtube'}">▶ YouTube</button>
           <button type="button" class="pomo-music-tab-btn ${activeTab === 'ambient' ? 'active' : ''}" data-music-tab="ambient" role="tab" aria-selected="${activeTab === 'ambient'}">🌧 Âm thanh nền</button>
@@ -739,10 +739,15 @@
 
   function closePanel() {
     if (!panelEl) return;
-    panelEl.remove();
+    const closingEl = panelEl;
     panelEl = null;
     document.removeEventListener('click', onDocClick);
     window.removeEventListener('resize', positionPanel);
+    if (window.StudyOSMotion?.animateRemove) {
+      window.StudyOSMotion.animateRemove(closingEl, { durationMs: 150 });
+    } else {
+      closingEl.remove();
+    }
   }
 
   function toggle(btn) { panelEl ? closePanel() : openPanel(btn); }

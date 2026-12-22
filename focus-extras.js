@@ -48,6 +48,8 @@
     const s = st.pomodoro.settings;
     if (!['ring', 'flip', 'minimal'].includes(s.clockStyle)) s.clockStyle = 'ring';
     if (!['default', 'aurora', 'stars', 'rain'].includes(s.ambientTheme)) s.ambientTheme = 'default';
+    const rawInt = Number(s.ambientIntensity);
+    s.ambientIntensity = Number.isFinite(rawInt) ? Math.max(40, Math.min(140, Math.round(rawInt))) : 100;
     if (!s.ambientSound || typeof s.ambientSound !== 'object') {
       s.ambientSound = { autoStopOnEnd: true, channels: { ...DEFAULT_CHANNELS } };
     }
@@ -1103,31 +1105,46 @@
       return Boolean(bgLayer && bgLayer.querySelector('img, video'));
     }
 
+    function getIntensityFactor() {
+      const raw = Number(getPomoSettings().ambientIntensity);
+      const pct = Number.isFinite(raw) ? Math.max(40, Math.min(140, raw)) : 100;
+      return pct / 100;
+    }
+
     function seedParticles(kind, w, h) {
       const eff = getMotionEffectiveMode();
       const isLight = eff === 'light' || root.innerWidth <= 960;
       if (kind === 'stars') {
-        const count = isLight ? 30 : 55;
-        particles = Array.from({ length: count }, () => ({
-          x: Math.random() * w,
-          y: Math.random() * h,
-          r: Math.random() * 1.4 + 0.5,
-          alpha: Math.random() * 0.55 + 0.25,
-          phase: Math.random() * Math.PI * 2,
-          speed: Math.random() * 0.9 + 0.4,
-          driftX: (Math.random() - 0.5) * 3.5,
-          driftY: (Math.random() - 0.5) * 2.5
-        }));
+        const count = isLight ? 38 : 72;
+        particles = Array.from({ length: count }, (_, idx) => {
+          const isHero = idx % 5 === 0;
+          return {
+            x: Math.random() * w,
+            y: Math.random() * h,
+            r: isHero ? (Math.random() * 1.1 + 1.55) : (Math.random() * 1.1 + 0.55),
+            hasHalo: isHero,
+            tint: isHero ? (idx % 2 === 0 ? '200, 192, 255' : '180, 215, 255') : '226, 232, 255',
+            alpha: isHero ? (Math.random() * 0.35 + 0.55) : (Math.random() * 0.45 + 0.3),
+            phase: Math.random() * Math.PI * 2,
+            speed: Math.random() * 1.0 + 0.45,
+            driftX: (Math.random() - 0.5) * 4.2,
+            driftY: (Math.random() - 0.5) * 3.0
+          };
+        });
       } else if (kind === 'rain') {
-        const count = isLight ? 26 : 48;
-        particles = Array.from({ length: count }, () => ({
-          x: Math.random() * (w + 80) - 40,
-          y: Math.random() * h,
-          len: Math.random() * 18 + 14,
-          speedY: Math.random() * 240 + 260,
-          speedX: -48,
-          alpha: Math.random() * 0.22 + 0.1
-        }));
+        const count = isLight ? 32 : 62;
+        particles = Array.from({ length: count }, (_, idx) => {
+          const isNear = idx % 4 === 0;
+          return {
+            x: Math.random() * (w + 100) - 50,
+            y: Math.random() * h,
+            len: isNear ? (Math.random() * 22 + 24) : (Math.random() * 14 + 12),
+            speedY: isNear ? (Math.random() * 240 + 360) : (Math.random() * 180 + 210),
+            speedX: isNear ? -68 : -44,
+            width: isNear ? 1.55 : 1.05,
+            alpha: isNear ? (Math.random() * 0.18 + 0.28) : (Math.random() * 0.14 + 0.14)
+          };
+        });
       } else {
         particles = [];
       }
@@ -1154,6 +1171,7 @@
 
       const w = canvasEl.clientWidth || root.innerWidth || 1280;
       const h = canvasEl.clientHeight || root.innerHeight || 800;
+      const intensity = getIntensityFactor();
       ctx.clearRect(0, 0, w, h);
 
       if (activeKind === 'stars') {
@@ -1167,27 +1185,35 @@
           if (p.y < 0) p.y += h;
           if (p.y > h) p.y -= h;
           const tw = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(p.phase));
-          ctx.fillStyle = `rgba(218, 224, 255, ${(p.alpha * tw).toFixed(3)})`;
+          const a = Math.min(0.95, p.alpha * tw * intensity);
+          if (p.hasHalo) {
+            ctx.fillStyle = `rgba(${p.tint}, ${(a * 0.22).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r * 3.1, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.fillStyle = `rgba(${p.tint}, ${a.toFixed(3)})`;
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
           ctx.fill();
         }
       } else if (activeKind === 'rain') {
-        ctx.lineWidth = 1.1;
         ctx.lineCap = 'round';
         for (let i = 0; i < particles.length; i++) {
           const r = particles[i];
           r.x += r.speedX * dt;
           r.y += r.speedY * dt;
-          if (r.y > h + 24) {
-            r.y = -24;
-            r.x = Math.random() * (w + 100) - 20;
+          if (r.y > h + 32) {
+            r.y = -32;
+            r.x = Math.random() * (w + 120) - 20;
           }
-          if (r.x < -40) r.x += w + 80;
-          ctx.strokeStyle = `rgba(170, 198, 255, ${r.alpha.toFixed(3)})`;
+          if (r.x < -50) r.x += w + 100;
+          const a = Math.min(0.75, r.alpha * intensity);
+          ctx.lineWidth = r.width || 1.1;
+          ctx.strokeStyle = `rgba(176, 206, 255, ${a.toFixed(3)})`;
           ctx.beginPath();
           ctx.moveTo(r.x, r.y);
-          ctx.lineTo(r.x - 4.5, r.y + r.len);
+          ctx.lineTo(r.x - (r.len * 0.18), r.y + r.len);
           ctx.stroke();
         }
       }
@@ -1230,11 +1256,13 @@
         bgLayer.querySelectorAll('.pomo-ambient-canvas').forEach(el => el.remove());
         canvasEl = null;
         ctx = null;
-        if (!bgLayer.querySelector('.pomo-ambient-aurora')) {
-          const aur = document.createElement('div');
+        let aur = bgLayer.querySelector('.pomo-ambient-aurora');
+        if (!aur) {
+          aur = document.createElement('div');
           aur.className = 'pomo-ambient-aurora';
           bgLayer.appendChild(aur);
         }
+        aur.style.setProperty('--pomo-aurora-intensity', String(getIntensityFactor()));
         return;
       }
 

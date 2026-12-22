@@ -117,6 +117,91 @@ body:not([data-motion="off"]) .modal-backdrop:not(.hidden) .modal-box {
   animation: modalBoxPopIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+@keyframes modalBackdropFadeOut {
+  from { opacity: 1; }
+  to   { opacity: 0; }
+}
+
+@keyframes modalBoxPopOut {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+}
+
+@keyframes drawerSlideOutLeft {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-18px);
+  }
+}
+
+@keyframes popoverScaleOut {
+  from {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.96) translateY(-6px);
+  }
+}
+
+body:not([data-motion="off"]) .modal-backdrop.is-closing {
+  animation: modalBackdropFadeOut 0.16s ease forwards !important;
+  pointer-events: none;
+}
+
+body:not([data-motion="off"]) .modal-backdrop.is-closing .modal-box {
+  animation: modalBoxPopOut 0.16s cubic-bezier(0.4, 0, 1, 1) forwards !important;
+}
+
+body:not([data-motion="off"]) .pomo-drawer-backdrop.is-closing {
+  animation: modalBackdropFadeOut 0.16s ease forwards !important;
+  pointer-events: none;
+}
+
+body:not([data-motion="off"]) .pomo-left-drawer.is-closing {
+  animation: drawerSlideOutLeft 0.16s cubic-bezier(0.4, 0, 1, 1) forwards !important;
+  pointer-events: none;
+}
+
+body:not([data-motion="off"]) .pomo-music-popover.is-closing,
+body:not([data-motion="off"]) .pomo-shortcuts-card.is-closing {
+  animation: popoverScaleOut 0.15s cubic-bezier(0.4, 0, 1, 1) forwards !important;
+  pointer-events: none;
+}
+
+/* Micro-stagger for lists when switching tabs / opening panels */
+@keyframes staggerFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+body:not([data-motion="off"]) .is-stagger-in {
+  animation: staggerFadeUp 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--stagger-i, 0) * 24ms);
+}
+
+/* Tactile press feedback */
+body:not([data-motion="off"]) :is(.btn-primary, .btn-ghost, .btn-danger, .filter-pill, .pomo-primary-btn, .glp-chip, .pomo-preset-chip):active {
+  transform: scale(0.97);
+}
+
 body[data-motion="light"] .modal-backdrop {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;

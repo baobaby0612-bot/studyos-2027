@@ -3599,3 +3599,18 @@ body:not([data-motion="off"]) .hm-cell.is-just-picked {
     grid-template-columns: 1fr 1.25fr;
   }
 }
+
+/* ===================== PHASE 1 — MASTERY FILTER & HEATMAP POLISH ===================== */
+.mastery-filter-bar,
+.mastery-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.mastery-filter-bar .mastery-search-wrap,
+.mastery-toolbar-row .mastery-search-wrap {
+  margin-left: 0;
+  flex: 1 1 200px;
+  max-width: 320px;
+}

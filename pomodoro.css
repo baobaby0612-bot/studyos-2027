@@ -2944,3 +2944,406 @@ body:not([data-motion="off"]) .pomo-parallel-pill[data-state="flow-sync"] .pomo-
     padding: 2px 8px;
   }
 }
+
+/* ============================================================================
+   PHASE 1 — FOCUS AESTHETICS, FLIP CLOCK 3D, EXAM CORAL THEME & DRAWER POLISH
+   ============================================================================ */
+
+/* Scrollable drawers (Settings / Streak / Aesthetics) — no clipping on 800px */
+.pomo-left-drawer.pomo-drawer-scroll {
+  max-height: calc(100vh - 28px);
+  overflow-y: auto;
+  padding-bottom: 24px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+.pomo-left-drawer.pomo-aes-drawer {
+  width: min(316px, calc(100vw - 24px));
+  max-height: calc(100vh - 32px);
+}
+
+/* Preset number input with unit label */
+.pomo-preset-num-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 62px;
+  flex-shrink: 0;
+}
+.pomo-preset-num-wrap input {
+  width: 100%;
+  padding-right: 18px !important;
+}
+.pomo-preset-unit {
+  position: absolute;
+  right: 7px;
+  font-size: 11px;
+  color: var(--text-dim);
+  pointer-events: none;
+}
+
+/* Clock Style Mini-Preview Cards */
+.pomo-clock-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.pomo-clock-preview-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 6px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-muted);
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+.pomo-clock-preview-card:hover {
+  border-color: rgba(159, 133, 247, 0.45);
+  color: var(--text-main);
+}
+.pomo-clock-preview-card.active {
+  border-color: var(--accent);
+  background: rgba(159, 133, 247, 0.14);
+  color: var(--text-main);
+  box-shadow: 0 0 0 1px rgba(159, 133, 247, 0.35);
+}
+.pcp-art {
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+.pcp-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.pcp-art-flip {
+  gap: 2px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+}
+.pcp-flip-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 28px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #eef0f6;
+  background: linear-gradient(180deg, #252734 0%, #252734 49%, #161822 50%, #1c1e2a 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
+}
+.pcp-flip-colon {
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.7;
+}
+.pcp-art-minimal {
+  flex-direction: column;
+  gap: 5px;
+}
+.pcp-min-time {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+.pcp-min-bar {
+  width: 48px;
+  height: 3px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  display: block;
+}
+.pcp-min-bar > span {
+  display: block;
+  width: 68%;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 99px;
+}
+
+/* Ambient Theme Swatches */
+.pomo-theme-swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.pomo-theme-swatch {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text-muted);
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+.pomo-theme-swatch:hover {
+  border-color: rgba(159, 133, 247, 0.45);
+  color: var(--text-main);
+}
+.pomo-theme-swatch.active {
+  border-color: var(--accent);
+  background: rgba(159, 133, 247, 0.14);
+  color: var(--text-main);
+  box-shadow: 0 0 0 1px rgba(159, 133, 247, 0.35);
+}
+.pts-preview {
+  display: block;
+  width: 100%;
+  height: 34px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  position: relative;
+  overflow: hidden;
+}
+.pts-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 0 2px;
+}
+.pomo-theme-swatch.is-default .pts-preview {
+  background: radial-gradient(circle at 50% 45%, #171923 0%, #0a0a0f 100%);
+}
+.pomo-theme-swatch.is-aurora .pts-preview {
+  background:
+    radial-gradient(circle at 22% 28%, rgba(159, 133, 247, 0.65), transparent 58%),
+    radial-gradient(circle at 78% 72%, rgba(129, 201, 149, 0.48), transparent 58%),
+    radial-gradient(circle at 60% 20%, rgba(138, 180, 248, 0.45), transparent 55%),
+    #0b0c14;
+}
+.pomo-theme-swatch.is-stars .pts-preview {
+  background:
+    radial-gradient(1.5px 1.5px at 18% 30%, #fff, transparent),
+    radial-gradient(2px 2px at 46% 62%, #c8c0ff, transparent),
+    radial-gradient(1.5px 1.5px at 74% 25%, #b4d7ff, transparent),
+    radial-gradient(1.2px 1.2px at 85% 70%, #fff, transparent),
+    radial-gradient(1.2px 1.2px at 30% 78%, #dce3ff, transparent),
+    linear-gradient(180deg, #0d1020 0%, #090a12 100%);
+}
+.pomo-theme-swatch.is-rain .pts-preview {
+  background:
+    repeating-linear-gradient(
+      -76deg,
+      transparent 0 10px,
+      rgba(176, 206, 255, 0.34) 10px 11.2px,
+      transparent 11.2px 22px
+    ),
+    linear-gradient(180deg, #0f1626 0%, #090d16 100%);
+}
+
+.pomo-ambient-intensity-row {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.08);
+  transition: opacity 0.16s ease;
+}
+.pomo-ambient-intensity-row.is-dimmed {
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+/* Inactive Wallpaper Options Group */
+.pomo-wallpaper-opts-group {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  transition: opacity 0.18s ease;
+}
+.pomo-wallpaper-opts-group.is-wallpaper-inactive {
+  opacity: 0.48;
+}
+.pomo-wallpaper-opts-group.is-wallpaper-inactive > :not(.pomo-wallpaper-inactive-hint) {
+  pointer-events: none;
+}
+.pomo-wallpaper-inactive-hint {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  padding: 6px 9px;
+}
+
+/* Enhanced Aurora visibility with --pomo-aurora-intensity */
+.pomo-ambient-aurora {
+  opacity: calc(0.88 * var(--pomo-aurora-intensity, 1)) !important;
+  background:
+    radial-gradient(ellipse 64% 52% at 22% 24%, rgba(159, 133, 247, 0.32), transparent 65%),
+    radial-gradient(ellipse 58% 48% at 78% 72%, rgba(129, 201, 149, 0.24), transparent 65%),
+    radial-gradient(ellipse 52% 46% at 62% 22%, rgba(138, 180, 248, 0.24), transparent 62%) !important;
+}
+
+/* Upgraded Flip Clock 3D */
+.pomo-flip-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.pomo-flip-card {
+  position: relative;
+  min-width: 112px;
+  height: 126px;
+  padding: 0 14px;
+  border-radius: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(180deg, #242636 0%, #1e202e 49%, #141621 50.5%, #1a1c28 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 14px 32px rgba(0, 0, 0, 0.55),
+    0 4px 0 rgba(14, 15, 22, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.pomo-flip-card::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 2px;
+  background: rgba(5, 6, 10, 0.78);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06);
+  pointer-events: none;
+  z-index: 2;
+}
+.pomo-flip-card::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  top: calc(50% - 5px);
+  height: 10px;
+  border-left: 3px solid rgba(255, 255, 255, 0.16);
+  border-right: 3px solid rgba(255, 255, 255, 0.16);
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 3;
+}
+.pomo-flip-digits {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 74px;
+  font-weight: 700;
+  line-height: 1;
+  color: #f4f6fc;
+  letter-spacing: -2px;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+.pomo-flip-sep {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 56px;
+  font-weight: 700;
+  color: rgba(238, 240, 246, 0.55);
+  margin-top: -6px;
+}
+.pomo-flip-wrap.is-long {
+  gap: 8px;
+}
+.pomo-flip-wrap.is-long .pomo-flip-card {
+  min-width: 84px;
+  height: 100px;
+  padding: 0 10px;
+  border-radius: 13px;
+}
+.pomo-flip-wrap.is-long .pomo-flip-digits {
+  font-size: 54px;
+}
+.pomo-flip-wrap.is-long .pomo-flip-sep {
+  font-size: 42px;
+}
+
+/* Exam Mode Coral #f28b82 Full Theme Sync */
+#view-pomodoro[data-pomo-appmode="exam"] {
+  --pomo-active-accent: #f28b82;
+}
+#view-pomodoro[data-pomo-appmode="exam"] .pomo-primary-btn {
+  background: #f28b82;
+  color: #161214;
+  box-shadow: 0 6px 22px rgba(242, 139, 130, 0.34);
+}
+#view-pomodoro[data-pomo-appmode="exam"] .pomo-primary-btn:hover {
+  background: #f59d95;
+}
+#view-pomodoro[data-pomo-appmode="exam"] .pomo-minimal-bar-fill {
+  background: linear-gradient(90deg, #f28b82, #f7a8a1);
+}
+#view-pomodoro[data-pomo-appmode="exam"] .pomo-flip-card {
+  border-color: rgba(242, 139, 130, 0.36);
+  box-shadow:
+    0 14px 32px rgba(0, 0, 0, 0.55),
+    0 0 22px rgba(242, 139, 130, 0.14),
+    0 4px 0 rgba(14, 15, 22, 0.9);
+}
+#view-pomodoro[data-pomo-appmode="exam"] input[type="checkbox"] {
+  accent-color: #f28b82;
+}
+#view-pomodoro .pomo-clock-display.long-fmt {
+  font-size: 48px !important;
+  letter-spacing: -1px;
+}
+
+/* Tasks Panel Source Pills — wrap cleanly so HSG Toán & Việc nhanh never clip */
+.pomo-source-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  overflow: visible;
+}
+
+/* Music Popover disabled seek bar */
+.pomo-music-popover input[type="range"]:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+  .pomo-flip-wrap {
+    gap: 6px;
+    padding: 8px 4px;
+  }
+  .pomo-flip-card {
+    min-width: 86px;
+    height: 98px;
+    padding: 0 8px;
+    border-radius: 12px;
+  }
+  .pomo-flip-digits {
+    font-size: 54px;
+  }
+  .pomo-flip-sep {
+    font-size: 38px;
+  }
+  .pomo-flip-wrap.is-long .pomo-flip-card {
+    min-width: 66px;
+    height: 78px;
+    padding: 0 6px;
+  }
+  .pomo-flip-wrap.is-long .pomo-flip-digits {
+    font-size: 38px;
+  }
+  .pomo-flip-wrap.is-long .pomo-flip-sep {
+    font-size: 28px;
+  }
+  #view-pomodoro .pomo-clock-display.long-fmt {
+    font-size: 38px !important;
+  }
+}

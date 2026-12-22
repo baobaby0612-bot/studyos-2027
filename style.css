@@ -3946,3 +3946,32 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   color: var(--accent-hover, #c4b5fd);
   border-color: rgba(159, 133, 247, 0.35);
 }
+
+/* ===================== PHASE 1 — SIDEBAR & ANALYTICS POLISH ===================== */
+.sidebar .sidebar-section-btn,
+.sidebar .footer-label,
+.sidebar .sync-status-text,
+.sidebar #sync-status-text,
+.sidebar #btn-open-resources {
+  white-space: nowrap;
+}
+
+.chart-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 190px;
+  color: var(--text-dim);
+  font-size: 13px;
+  text-align: center;
+  padding: 20px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.015);
+}
+.chart-empty-icon {
+  font-size: 22px;
+  opacity: 0.85;
+}

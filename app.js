@@ -478,10 +478,30 @@ const StudyOSModalStack = (() => {
 
   function bringToFront(modalEl) {
     if (!isOpenModal(modalEl)) return;
+    window.StudyOSMotion?.cancelAnimateClose?.(modalEl);
     openStack = openStack.filter(el => el !== modalEl && isOpenModal(el));
     openStack.push(modalEl);
     applyStackZIndices();
     document.body?.classList?.remove('mobile-menu-open');
+  }
+
+  function hideModalSmooth(modalEl, onDone) {
+    if (!modalEl) {
+      if (typeof onDone === 'function') onDone();
+      return;
+    }
+    if (window.StudyOSMotion && typeof window.StudyOSMotion.animateClose === 'function') {
+      window.StudyOSMotion.animateClose(modalEl, {
+        durationMs: 160,
+        onDone: () => {
+          modalEl.classList.add('hidden');
+          if (typeof onDone === 'function') onDone();
+        }
+      });
+    } else {
+      modalEl.classList.add('hidden');
+      if (typeof onDone === 'function') onDone();
+    }
   }
 
   function syncModalStack() {
@@ -549,8 +569,8 @@ const StudyOSModalStack = (() => {
       const dataCloseBtn = modalEl.querySelector(`[data-close-modal="${id}"]`);
       if (dataCloseBtn) {
         dataCloseBtn.click();
-        if (!modalEl.classList.contains('hidden')) {
-          modalEl.classList.add('hidden');
+        if (!modalEl.classList.contains('hidden') && !modalEl._studyosClosing) {
+          hideModalSmooth(modalEl);
         }
         return true;
       }
@@ -558,19 +578,20 @@ const StudyOSModalStack = (() => {
         const closeBtn = modalEl.querySelector(explicitCloseMap[id]);
         if (closeBtn) {
           closeBtn.click();
-          if (!modalEl.classList.contains('hidden')) {
-            modalEl.classList.add('hidden');
+          if (!modalEl.classList.contains('hidden') && !modalEl._studyosClosing) {
+            hideModalSmooth(modalEl);
           }
           return true;
         }
       }
     }
 
-    modalEl.classList.add('hidden');
-    if (id === 'modal-exam') {
-      activeExamMasteryRef = null;
-      activeExamPresetCategoryId = '';
-    }
+    hideModalSmooth(modalEl, () => {
+      if (id === 'modal-exam') {
+        activeExamMasteryRef = null;
+        activeExamPresetCategoryId = '';
+      }
+    });
     return true;
   }
 
@@ -659,6 +680,7 @@ const StudyOSModalStack = (() => {
     syncModalStack,
     getTopModal,
     closeModalElement,
+    hideModalSmooth,
     getOpenStack: () => [...openStack]
   };
 })();
@@ -1430,17 +1452,20 @@ function askConfirm({ title = 'Xác nhận thao tác', message = 'Bạn có ch�
     const okBtn = document.getElementById('btn-confirm-ok');
     okBtn.textContent = confirmText;
     okBtn.classList.toggle('danger-solid', Boolean(danger));
-    document.getElementById('modal-confirm').classList.remove('hidden');
+    const modal = document.getElementById('modal-confirm');
+    window.StudyOSMotion?.cancelAnimateClose?.(modal);
+    modal.classList.remove('hidden');
   });
 }
 
 function closeConfirm(result) {
-  document.getElementById('modal-confirm').classList.add('hidden');
+  const modal = document.getElementById('modal-confirm');
   if (confirmResolver) {
     const fn = confirmResolver;
     confirmResolver = null;
     fn(result);
   }
+  StudyOSModalStack.hideModalSmooth(modal);
 }
 
 // ================= UTILITIES =================
@@ -4700,7 +4725,7 @@ function renderAnalytics() {
               borderWidth: 1.5,
               borderRadius: { topLeft: 6, topRight: 6 },
               borderSkipped: 'bottom',
-              maxBarThickness: 46,
+              maxBarThickness: 42,
               barPercentage: 0.65,
               categoryPercentage: 0.72
             }]
@@ -4848,37 +4873,56 @@ function renderAnalytics() {
   const reasonBorderColors = reasonLabels.map((_, idx) => ERROR_REASON_CHART_COLORS[idx % ERROR_REASON_CHART_COLORS.length]);
 
   const ctxReasons = document.getElementById('chart-error-reasons');
-  if (ctxReasons?.parentElement) {
-    ctxReasons.parentElement.style.height = reasonLabels.length > 8
-      ? `${Math.max(260, reasonLabels.length * 32)}px`
-      : '';
+  const totalReasons = reasonLabels.reduce((sum, r) => sum + (reasonCounts[r] || 0), 0);
+  if (chartReasons) {
+    chartReasons.destroy();
+    chartReasons = null;
   }
-  if (chartReasons) chartReasons.destroy();
-
-  chartReasons = new Chart(ctxReasons, {
-    type: 'bar',
-    data: {
-      labels: reasonDisplayLabels,
-      datasets: [{
-        label: 'Số lần mắc phải',
-        data: reasonLabels.map(r => reasonCounts[r] || 0),
-        backgroundColor: reasonBgColors,
-        borderColor: reasonBorderColors,
-        borderWidth: 1,
-        borderRadius: 6
-      }]
-    },
-    options: {
-      indexAxis: 'y',
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: { legend: { display: false } },
-      scales: {
-        x: { beginAtZero: true, ticks: { stepSize: 1, color: '#9398a8' }, grid: { color: '#242632' } },
-        y: { ticks: { color: '#eef0f6' }, grid: { display: false } }
+  if (ctxReasons?.parentElement) {
+    const parent = ctxReasons.parentElement;
+    const oldEmpty = parent.querySelector('.chart-empty-state');
+    if (totalReasons === 0) {
+      ctxReasons.style.display = 'none';
+      parent.style.height = '';
+      if (!oldEmpty) {
+        const emptyDiv = document.createElement('div');
+        emptyDiv.className = 'chart-empty-state';
+        emptyDiv.innerHTML = `<span class="chart-empty-icon">✨</span><span>Chưa có lỗi sai nào được ghi nhận</span>`;
+        parent.appendChild(emptyDiv);
       }
+    } else {
+      ctxReasons.style.display = '';
+      if (oldEmpty) oldEmpty.remove();
+      parent.style.height = reasonLabels.length > 8
+        ? `${Math.max(260, reasonLabels.length * 32)}px`
+        : '';
+      chartReasons = new Chart(ctxReasons, {
+        type: 'bar',
+        data: {
+          labels: reasonDisplayLabels,
+          datasets: [{
+            label: 'Số lần mắc phải',
+            data: reasonLabels.map(r => reasonCounts[r] || 0),
+            backgroundColor: reasonBgColors,
+            borderColor: reasonBorderColors,
+            borderWidth: 1,
+            borderRadius: 6,
+            maxBarThickness: 32
+          }]
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { beginAtZero: true, ticks: { stepSize: 1, color: '#9398a8' }, grid: { color: '#242632' } },
+            y: { ticks: { color: '#eef0f6' }, grid: { display: false } }
+          }
+        }
+      });
     }
-  });
+  }
 
   const lvlCounts = { NB: 0, TH: 0, VDT: 0, VDC: 0 };
   errExams.forEach(e => {
@@ -4888,31 +4932,51 @@ function renderAnalytics() {
   });
 
   const ctxLevels = document.getElementById('chart-error-levels');
-  if (chartLevels) chartLevels.destroy();
-
-  chartLevels = new Chart(ctxLevels, {
-    type: 'bar',
-    data: {
-      labels: ['Nhận biết', 'Thông hiểu', 'Vận dụng thấp', 'Vận dụng cao'],
-      datasets: [{
-        label: 'Số câu sai',
-        data: [lvlCounts.NB, lvlCounts.TH, lvlCounts.VDT, lvlCounts.VDC],
-        backgroundColor: ['#81c995aa', '#8ab4f8aa', '#fdd663aa', '#f28b82aa'],
-        borderColor: ['#81c995', '#8ab4f8', '#fdd663', '#f28b82'],
-        borderWidth: 1,
-        borderRadius: 6
-      }]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: { legend: { display: false } },
-      scales: {
-        x: { ticks: { color: '#eef0f6' }, grid: { display: false } },
-        y: { beginAtZero: true, ticks: { stepSize: 1, color: '#9398a8' }, grid: { color: '#242632' } }
+  const totalLevels = lvlCounts.NB + lvlCounts.TH + lvlCounts.VDT + lvlCounts.VDC;
+  if (chartLevels) {
+    chartLevels.destroy();
+    chartLevels = null;
+  }
+  if (ctxLevels?.parentElement) {
+    const parent = ctxLevels.parentElement;
+    const oldEmpty = parent.querySelector('.chart-empty-state');
+    if (totalLevels === 0) {
+      ctxLevels.style.display = 'none';
+      if (!oldEmpty) {
+        const emptyDiv = document.createElement('div');
+        emptyDiv.className = 'chart-empty-state';
+        emptyDiv.innerHTML = `<span class="chart-empty-icon">🎯</span><span>Chưa có lỗi sai nào được ghi nhận</span>`;
+        parent.appendChild(emptyDiv);
       }
+    } else {
+      ctxLevels.style.display = '';
+      if (oldEmpty) oldEmpty.remove();
+      chartLevels = new Chart(ctxLevels, {
+        type: 'bar',
+        data: {
+          labels: ['Nhận biết', 'Thông hiểu', 'Vận dụng thấp', 'Vận dụng cao'],
+          datasets: [{
+            label: 'Số câu sai',
+            data: [lvlCounts.NB, lvlCounts.TH, lvlCounts.VDT, lvlCounts.VDC],
+            backgroundColor: ['#81c995aa', '#8ab4f8aa', '#fdd663aa', '#f28b82aa'],
+            borderColor: ['#81c995', '#8ab4f8', '#fdd663', '#f28b82'],
+            borderWidth: 1,
+            borderRadius: 6,
+            maxBarThickness: 42
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: '#eef0f6' }, grid: { display: false } },
+            y: { beginAtZero: true, ticks: { stepSize: 1, color: '#9398a8' }, grid: { color: '#242632' } }
+          }
+        }
+      });
     }
-  });
+  }
 }
 
 window.openAnalyticsForCategory = function (subjectKey, categoryId) {
@@ -5021,21 +5085,24 @@ function bindEvents() {
 
   document.querySelectorAll('[data-close-modal]').forEach(btn => {
     btn.addEventListener('click', () => {
-      document.getElementById(btn.dataset.closeModal).classList.add('hidden');
-      if (btn.dataset.closeModal === 'modal-exam') {
-        activeExamMasteryRef = null;
-        activeExamPresetCategoryId = '';
-      }
+      const targetEl = document.getElementById(btn.dataset.closeModal);
+      StudyOSModalStack.hideModalSmooth(targetEl, () => {
+        if (btn.dataset.closeModal === 'modal-exam') {
+          activeExamMasteryRef = null;
+          activeExamPresetCategoryId = '';
+        }
+      });
     });
   });
   document.querySelectorAll('.modal-backdrop:not(.confirm-backdrop)').forEach(bg => {
     bg.addEventListener('click', (e) => {
       if (e.target === bg) {
-        bg.classList.add('hidden');
-        if (bg.id === 'modal-exam') {
-          activeExamMasteryRef = null;
-          activeExamPresetCategoryId = '';
-        }
+        StudyOSModalStack.hideModalSmooth(bg, () => {
+          if (bg.id === 'modal-exam') {
+            activeExamMasteryRef = null;
+            activeExamPresetCategoryId = '';
+          }
+        });
       }
     });
   });

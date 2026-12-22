@@ -384,6 +384,8 @@
     initSlidingPills('#mastery-subview-switch', '.ms-subview-btn');
     initSlidingPills('#mh-group-mode-switch', '.mastery-view-btn');
     initSlidingPills('.pomo-appmode-switch', '.pomo-appmode-btn');
+    initSlidingPills('#journal-subview-switch', '.journal-subview-btn');
+    initSlidingPills('.pomo-music-tabs', '.pomo-music-tab-btn');
   }
 
   function scheduleKnownPillScan() {
@@ -391,6 +393,88 @@
     knownPillScanTimer = setTimeout(() => {
       registerKnownSlidingPills();
     }, 30);
+  }
+
+  // ===================== SMOOTH EXIT ANIMATIONS & MICRO-STAGGER =====================
+  function cancelAnimateClose(el, className = 'is-closing') {
+    if (!el) return;
+    if (el._studyosCloseTimer) {
+      clearTimeout(el._studyosCloseTimer);
+      el._studyosCloseTimer = null;
+    }
+    el._studyosClosing = false;
+    el.classList?.remove(className);
+  }
+
+  function animateClose(el, opts) {
+    const options = (opts && typeof opts === 'object') ? opts : {};
+    const durationMs = Math.max(80, Number(options.durationMs) || 160);
+    const className = String(options.className || 'is-closing');
+    const onDone = typeof options.onDone === 'function' ? options.onDone : null;
+
+    if (!el || !el.isConnected) {
+      if (onDone) onDone();
+      return;
+    }
+
+    if (resolveEffectiveMode() === 'off' || prefersReducedMotion()) {
+      cancelAnimateClose(el, className);
+      if (onDone) onDone();
+      return;
+    }
+
+    if (el._studyosClosing) return;
+    el._studyosClosing = true;
+    el.classList.add(className);
+
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      el._studyosClosing = false;
+      el._studyosCloseTimer = null;
+      el.classList.remove(className);
+      if (onDone) onDone();
+    };
+
+    el._studyosCloseTimer = setTimeout(finish, durationMs);
+  }
+
+  function animateRemove(el, opts) {
+    const options = (opts && typeof opts === 'object') ? opts : {};
+    if (!el) {
+      if (typeof options.onDone === 'function') options.onDone();
+      return;
+    }
+    animateClose(el, {
+      durationMs: options.durationMs ?? 160,
+      className: options.className || 'is-closing',
+      onDone: () => {
+        if (el.isConnected) el.remove();
+        if (typeof options.onDone === 'function') options.onDone();
+      }
+    });
+  }
+
+  function markJustOpened(container, itemSelector) {
+    const rootEl = resolveEl(container);
+    if (!rootEl || resolveEffectiveMode() === 'off' || prefersReducedMotion()) return;
+    const items = itemSelector
+      ? Array.from(rootEl.querySelectorAll(itemSelector))
+      : Array.from(rootEl.children);
+    const capped = items.slice(0, 8);
+    capped.forEach((item, idx) => {
+      if (!item || item.nodeType !== 1) return;
+      item.style.setProperty('--stagger-i', String(idx));
+      item.classList.remove('is-stagger-in');
+      void item.offsetWidth;
+      item.classList.add('is-stagger-in');
+      clearTimeout(item._staggerTimer);
+      item._staggerTimer = setTimeout(() => {
+        item.classList.remove('is-stagger-in');
+        item.style.removeProperty('--stagger-i');
+      }, 360 + idx * 25);
+    });
   }
 
   // ===================== COUNT-UP KPI =====================
@@ -623,6 +707,10 @@
     toast,
     initSlidingPills,
     refreshAllSlidingPills,
+    animateClose,
+    cancelAnimateClose,
+    animateRemove,
+    markJustOpened,
     animateCountUp,
     celebrate
   };

@@ -66,3 +66,22 @@
   .fin-item-btns { grid-column: 1 / -1; justify-content: flex-end; }
   .fin-input { font-size: 16px; }
 }
+
+/* ===================== PHASE 1 — FINANCE CARD & BUTTON POLISH ===================== */
+.fin-forms-grid .fin-card form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+.fin-forms-grid .fin-card {
+  display: flex;
+  flex-direction: column;
+}
+.fin-forms-grid .fin-card form button[type="submit"] {
+  margin-top: auto;
+  opacity: 0.94;
+}
+.fin-jar-card.is-empty {
+  border-color: var(--border) !important;
+  box-shadow: none !important;
+}
