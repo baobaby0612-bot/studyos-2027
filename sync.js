@@ -620,6 +620,23 @@ async function nativePullAllDocs(showDoneToast = false) {
       }
     }
 
+    if (window.StudyOSExamPapers && typeof window.StudyOSExamPapers.mergeRemoteExtracts === 'function') {
+      if (docs.exam_extracts) {
+        const extraChunks = [];
+        const cCount = Math.min(Number(docs.exam_extracts.chunkCount) || 1, 200);
+        for (let i = 1; i < cCount; i++) {
+          if (docs[`exam_extracts_c${i}`]) extraChunks.push(docs[`exam_extracts_c${i}`]);
+        }
+        const unpacked = window.StudyOSExamPapers.unpackExtractsChunks(docs.exam_extracts, extraChunks);
+        await applyRemoteExamExtracts(unpacked);
+      }
+      const exSnap = window.StudyOSExamPapers.getExtractsSyncSnapshot?.();
+      const hasLocalEx = Boolean(exSnap && (Object.keys(exSnap.itemsByExamId || {}).length || Object.keys(exSnap.tombstones || {}).length));
+      if (res.ok && hasLocalEx && !docs.exam_extracts) {
+        pushExamExtractsToCloud();
+      }
+    }
+
     if (res?.ok) {
       scheduleWidgetSnapshotPush();
       setSyncStatus('● Đã đồng bộ', 'ok');
@@ -808,6 +825,12 @@ async function startCloudSync() {
       await startJournalSync();
     } catch (err) {
       console.error('Journal sync start error:', err);
+    }
+
+    try {
+      await startExamExtractsSync();
+    } catch (err) {
+      console.error('Exam extracts sync start error:', err);
     }
 
     scheduleWidgetSnapshotPush();
@@ -1301,6 +1324,109 @@ window.addEventListener('studyos:journal-changed', (e) => {
   if (e?.detail?.kind === 'remote') return;
   scheduleJournalPush();
   scheduleWidgetSnapshotPush();
+});
+
+// ================= ĐỒNG BỘ CÂU SAI & LƯU Ý ĐÃ TÁCH (exam_extracts*) =================
+let examExtractsPushTimer = null;
+let examExtractsApplying = false;
+let examExtractsLastStamp = 0;
+
+async function pushExamExtractsToCloud() {
+  const ep = window.StudyOSExamPapers;
+  if (!canSyncToCloud() || !ep || typeof ep.getExtractsSyncSnapshot !== 'function') return;
+  const snap = ep.getExtractsSyncSnapshot();
+  const stamp = Date.now();
+  const chunks = ep.packExtractsIntoChunks({ ...snap, updatedAt: stamp }, ep.MAX_CHUNK_BYTES);
+  examExtractsLastStamp = stamp;
+  try {
+    if (isNativeBridgeMode()) {
+      const ops = chunks.map((ch, idx) => nativePushDoc(
+        idx === 0 ? 'exam_extracts' : `exam_extracts_c${idx}`,
+        sanitizeBridgePayload({ ...ch, updatedAt: stamp, clientId: CLIENT_ID })
+      ));
+      await Promise.all(ops);
+      return;
+    }
+    const ops = chunks.map((ch, idx) => fbSdk.setDoc(
+      getUserDocRef(idx === 0 ? 'exam_extracts' : `exam_extracts_c${idx}`),
+      sanitizeBridgePayload({ ...ch, updatedAt: stamp, clientId: CLIENT_ID })
+    ));
+    await Promise.all(ops);
+  } catch (err) {
+    console.error('Exam extracts push error:', err);
+  }
+}
+
+function scheduleExamExtractsPush() {
+  if (!canSyncToCloud() || examExtractsApplying) return;
+  clearTimeout(examExtractsPushTimer);
+  examExtractsPushTimer = setTimeout(pushExamExtractsToCloud, 900);
+}
+
+async function readExamExtractsDoc(mainData) {
+  const ep = window.StudyOSExamPapers;
+  if (!ep || !mainData) return null;
+  const count = Math.min(Number(mainData?.chunkCount) || 1, 200);
+  const extraDocs = [];
+  if (count > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: count - 1 }, (_, i) => fbSdk.getDoc(getUserDocRef(`exam_extracts_c${i + 1}`)))
+    );
+    rest.forEach((sn) => {
+      if (sn.exists()) extraDocs.push(sn.data());
+    });
+  }
+  return ep.unpackExtractsChunks(mainData, extraDocs);
+}
+
+async function applyRemoteExamExtracts(unpacked) {
+  const ep = window.StudyOSExamPapers;
+  if (!ep || typeof ep.mergeRemoteExtracts !== 'function' || !unpacked) return false;
+  examExtractsApplying = true;
+  try {
+    return ep.mergeRemoteExtracts(unpacked);
+  } finally {
+    examExtractsApplying = false;
+  }
+}
+
+async function startExamExtractsSync() {
+  const ep = window.StudyOSExamPapers;
+  if (!ep || typeof ep.mergeRemoteExtracts !== 'function') return;
+  const mainSnap = await fbSdk.getDoc(getUserDocRef('exam_extracts'));
+  if (mainSnap.exists()) {
+    const d = mainSnap.data();
+    examExtractsLastStamp = Number(d.updatedAt) || 0;
+    const unpacked = await readExamExtractsDoc(d);
+    await applyRemoteExamExtracts(unpacked);
+  }
+
+  const snap = ep.getExtractsSyncSnapshot();
+  if (Object.keys(snap.itemsByExamId || {}).length || Object.keys(snap.tombstones || {}).length) {
+    pushExamExtractsToCloud();
+  }
+
+  const unsub = fbSdk.onSnapshot(getUserDocRef('exam_extracts'), async (sn) => {
+    if (!sn.exists()) return;
+    const d = sn.data();
+    if (!d || d.clientId === CLIENT_ID) return;
+    const stamp = Number(d.updatedAt) || 0;
+    if (stamp > 0 && stamp <= examExtractsLastStamp) return;
+    examExtractsLastStamp = stamp || Date.now();
+    try {
+      const unpacked = await readExamExtractsDoc(d);
+      await applyRemoteExamExtracts(unpacked);
+      setSyncStatus('● Đã đồng bộ', 'ok');
+    } catch (err) {
+      console.error('Exam extracts listen error:', err);
+    }
+  });
+  unsubscribers.push(unsub);
+}
+
+window.addEventListener('studyos:exam-extracts-changed', (e) => {
+  if (e?.detail?.kind === 'remote') return;
+  scheduleExamExtractsPush();
 });
 
 window.addEventListener('studyos:mastery-changed', () => {

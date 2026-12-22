@@ -3481,6 +3481,8 @@ function openSchoolMatrixModal() {
 }
 
 // ================= TAB 2: EXAMS, PENDING GRADING & SMART SCORING =================
+let tnGridPickMode = { p1: 'wrong', p3: 'wrong' };
+
 function createEmptyScoring(subject, scoringTemplate = null) {
   if (subject === 'hsg') {
     const syncApi = window.StudyOSHsgSetsSync;
@@ -3495,7 +3497,9 @@ function createEmptyScoring(subject, scoringTemplate = null) {
           label: q.label || `Câu ${q.num}`,
           max: q.max,
           score: q.max,
-          note: ''
+          note: '',
+          flagged: false,
+          flagNote: ''
         }))
       };
     }
@@ -3504,7 +3508,7 @@ function createEmptyScoring(subject, scoringTemplate = null) {
       mode: 'hsg',
       presetKey: 'hsg_tphcm_6',
       maxScore: 20,
-      questions: defaultMaxes.map((mx, i) => ({ num: i + 1, label: `Câu ${i + 1}`, max: mx, score: mx, note: '' }))
+      questions: defaultMaxes.map((mx, i) => ({ num: i + 1, label: `Câu ${i + 1}`, max: mx, score: mx, note: '', flagged: false, flagNote: '' }))
     };
   }
   const cfg = TN_CONFIG[subject];
@@ -3515,9 +3519,9 @@ function createEmptyScoring(subject, scoringTemplate = null) {
   return {
     mode: 'tn',
     parts: {
-      p1: { score: cfg.p1Max, auto: false, open: false, wrongs: {} },
-      p2: { score: cfg.p2Max, auto: false, open: false, questions: p2Details },
-      p3: { score: cfg.p3Max, auto: false, open: false, wrongs: {} }
+      p1: { score: cfg.p1Max, auto: false, open: false, wrongs: {}, flagged: {} },
+      p2: { score: cfg.p2Max, auto: false, open: false, questions: p2Details, flagged: {} },
+      p3: { score: cfg.p3Max, auto: false, open: false, wrongs: {}, flagged: {} }
     }
   };
 }
@@ -3613,6 +3617,7 @@ function recalcTnPartScore(subject, partKey) {
 function renderScoringEditor() {
   const subject = document.getElementById('exam-subject').value;
   const container = document.getElementById('exam-scoring-container');
+  window.StudyOSExamPapers?.normalizeScoringFlags?.(draftScoring, subject);
 
   if (subject === 'hsg') {
     const presetsObj = window.StudyOSHsgSetsSync?.SCORING_PRESETS || {
@@ -3627,7 +3632,7 @@ function renderScoringEditor() {
         <div class="part-card-header hsg-scoring-header">
           <div>
             <div class="part-title">Điểm chi tiết (${draftScoring.questions.length} câu/phần · Thang ${totalMax}đ)</div>
-            <div class="part-sub">Chọn mẫu thang điểm hoặc tùy chỉnh tên câu, điểm tối đa từng câu.</div>
+            <div class="part-sub">Chọn mẫu thang điểm, tùy chỉnh điểm hoặc bấm ⭐ để đánh dấu câu lưu ý (kể cả câu đạt tối đa).</div>
           </div>
           <div class="hsg-scoring-toolbar">
             <select id="hsg-scoring-preset-select" class="hsg-preset-select" title="Chọn mẫu thang điểm">
@@ -3642,6 +3647,7 @@ function renderScoringEditor() {
           ${draftScoring.questions.map((q, idx) => {
             const qLabel = q.label || `Câu ${q.num}`;
             const lost = Number(q.score) < Number(q.max);
+            const isFlagged = Boolean(q.flagged);
             return `
               <div class="hsg-q-row">
                 <input type="text" class="hsg-label-input" data-hsg-label="${idx}" value="${escapeHtml(qLabel)}" placeholder="Câu ${q.num}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
@@ -3651,9 +3657,12 @@ function renderScoringEditor() {
                   <input type="number" step="0.25" min="0.25" max="100" class="hsg-score-input" data-hsg-max="${idx}" value="${q.max}" title="Điểm tối đa ${escapeHtml(qLabel)}" />
                   <span style="color:var(--text-dim);font-size:12px;">đ</span>
                 </div>
+                <button type="button" class="ep-flag-btn ${isFlagged ? 'is-active' : ''}" data-hsg-flag="${idx}" title="Đánh dấu ⭐ Câu lưu ý">${isFlagged ? '★' : '☆'}</button>
                 ${lost ? `
                   <input type="text" class="wrong-note-input" data-hsg-note="${idx}" value="${escapeHtml(q.note || '')}" placeholder="Ghi lỗi mất điểm ${escapeHtml(qLabel)}..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
-                ` : `<span class="hsg-max-reached">Đạt tối đa</span>`}
+                ` : (isFlagged ? `
+                  <input type="text" class="wrong-note-input" data-hsg-flagnote="${idx}" value="${escapeHtml(q.flagNote || '')}" placeholder="⭐ Ghi chú lưu ý cho ${escapeHtml(qLabel)}..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+                ` : `<span class="hsg-max-reached">Đạt tối đa</span>`)}
                 ${draftScoring.questions.length > 1 ? `<button type="button" class="btn-icon hsg-q-del-btn" data-hsg-del="${idx}" title="Xóa câu">✕</button>` : ''}
               </div>`;
           }).join('')}
@@ -3673,27 +3682,41 @@ function renderScoringEditor() {
 
   container.innerHTML = partsMeta.map(meta => {
     const p = draftScoring.parts[meta.key];
+    if (!p.flagged || typeof p.flagged !== 'object') p.flagged = {};
     let detailHtml = '';
 
     if (p.open) {
       if (meta.key === 'p1' || meta.key === 'p3') {
         const nums = Array.from({ length: meta.count }, (_, i) => i + 1);
         const wrongKeys = Object.keys(p.wrongs).map(Number).sort((a, b) => a - b);
+        const flaggedOnlyKeys = Object.keys(p.flagged)
+          .map(Number)
+          .filter(n => p.flagged[n] && !p.wrongs[n])
+          .sort((a, b) => a - b);
+        const pickMode = tnGridPickMode[meta.key] || 'wrong';
         detailHtml = `
           <div class="part-detail-body">
-            <div style="font-size:12px;color:var(--text-muted);">Nhấn vào số câu bạn làm <strong>SAI / BỎ TRỐNG</strong> (điểm phần sẽ tự tính lại):</div>
+            <div class="ep-grid-toolbar">
+              <div style="font-size:12px;color:var(--text-muted);">${pickMode === 'flag' ? 'Đang ở chế độ <strong>⭐ Câu lưu ý</strong> (chạm số câu để gắn/gỡ sao, kể cả câu đúng):' : 'Nhấn vào số câu bạn làm <strong>SAI / BỎ TRỐNG</strong> (điểm phần sẽ tự tính lại):'}</div>
+              <div class="ep-grid-mode-switch">
+                <button type="button" class="ep-mode-btn ${pickMode === 'wrong' ? 'active' : ''}" data-ep-grid-mode="${meta.key}|wrong">❌ Câu sai</button>
+                <button type="button" class="ep-mode-btn is-flag-mode ${pickMode === 'flag' ? 'active' : ''}" data-ep-grid-mode="${meta.key}|flag">⭐ Câu lưu ý</button>
+              </div>
+            </div>
             <div class="q-grid">
               ${nums.map(n => `
-                <button type="button" class="q-btn ${p.wrongs[n] ? 'wrong' : ''}" data-toggle-wrong="${meta.key}|${n}">${n}</button>
+                <button type="button" class="q-btn ${p.wrongs[n] ? 'wrong' : ''} ${p.flagged[n] ? 'is-flagged' : ''}" data-toggle-wrong="${meta.key}|${n}">${n}${p.flagged[n] ? '<span class="q-btn-star">★</span>' : ''}</button>
               `).join('')}
             </div>
             ${wrongKeys.length ? `
               <div class="wrong-editor-list">
                 ${wrongKeys.map(n => {
                   const w = p.wrongs[n];
+                  const isFl = Boolean(p.flagged[n]);
                   return `
                     <div class="wrong-editor-row">
                       <span class="wrong-q-label">Câu ${n}</span>
+                      <button type="button" class="ep-flag-btn ${isFl ? 'is-active' : ''}" data-tn-flag="${meta.key}|${n}" title="Đánh dấu ⭐ Câu lưu ý">${isFl ? '★' : '☆'}</button>
                       <div class="level-selector">
                         ${LEVELS.map(l => `
                           <button type="button" class="lvl-btn ${w.level === l.key ? 'active ' + l.key : ''}" data-wrong-lvl="${meta.key}|${n}|${l.key}" title="${l.full}">${l.label}</button>
@@ -3704,19 +3727,36 @@ function renderScoringEditor() {
                 }).join('')}
               </div>
             ` : `<div style="font-size:12px;color:var(--sub-hoa);">Chưa đánh dấu câu sai nào ở phần này.</div>`}
+            ${flaggedOnlyKeys.length ? `
+              <div class="ep-flagged-list">
+                ${flaggedOnlyKeys.map(n => {
+                  const f = p.flagged[n];
+                  return `
+                    <div class="ep-flagged-row">
+                      <span class="ep-flagged-label">⭐ Câu ${n} (Đúng)</span>
+                      <input type="text" class="wrong-note-input" data-flag-note="${meta.key}|${n}" value="${escapeHtml((typeof f === 'object' ? f.note : '') || '')}" placeholder="Ghi chú lưu ý câu ${n} (VD: cách làm hay, suýt nhầm)..." />
+                    </div>`;
+                }).join('')}
+              </div>
+            ` : ''}
           </div>`;
       } else {
         const nums = [1, 2, 3, 4];
         detailHtml = `
           <div class="part-detail-body">
-            <div style="font-size:12px;color:var(--text-muted);">Chọn số ý đúng cho từng câu (điểm lũy tiến tự động cộng):</div>
+            <div style="font-size:12px;color:var(--text-muted);">Chọn số ý đúng cho từng câu (điểm lũy tiến tự động cộng) hoặc bấm ⭐ để đánh dấu câu lưu ý:</div>
             ${nums.map(n => {
               const q = p.questions[n] || { correctItems: 4, level: 'VDT', note: '' };
               const missed = q.correctItems < 4;
+              const isFl = Boolean(p.flagged[n]);
+              const flObj = p.flagged[n];
               return `
                 <div class="tf-row">
                   <div class="tf-top">
-                    <strong style="font-size:13px;">Câu ${n}</strong>
+                    <div style="display:flex;align-items:center;gap:6px;">
+                      <strong style="font-size:13px;">Câu ${n}</strong>
+                      <button type="button" class="ep-flag-btn ${isFl ? 'is-active' : ''}" data-p2-flag="${n}" title="Đánh dấu ⭐ Câu lưu ý">${isFl ? '★' : '☆'}</button>
+                    </div>
                     <div class="tf-options">
                       ${[4, 3, 2, 1, 0].map(c => `
                         <button type="button" class="tf-opt-btn ${q.correctItems === c ? (c < 4 ? 'active missed' : 'active') : ''}"
@@ -3734,7 +3774,12 @@ function renderScoringEditor() {
                       </div>
                       <input type="text" class="wrong-note-input" data-tf-note="${n}" value="${escapeHtml(q.note || '')}" placeholder="Sai ý nào (a/b/c/d) & lý do..." />
                     </div>
-                  ` : ''}
+                  ` : (isFl ? `
+                    <div class="ep-flagged-row" style="margin-top:6px;">
+                      <span class="ep-flagged-label">⭐ Lưu ý</span>
+                      <input type="text" class="wrong-note-input" data-flag-note="p2|${n}" value="${escapeHtml((typeof flObj === 'object' ? flObj.note : '') || '')}" placeholder="Ghi chú lưu ý cho Câu ${n} Phần II..." />
+                    </div>
+                  ` : '')}
                 </div>`;
             }).join('')}
           </div>`;
@@ -3760,6 +3805,7 @@ function renderScoringEditor() {
       </div>`;
   }).join('');
 
+  hardenVietnameseTextInputs(container);
   updateExamTotalBanner();
 }
 
@@ -3876,8 +3922,16 @@ function openExamModal(exam = null, preset = null) {
     draftScoring = createEmptyScoring(sub, resolvedScoringTemplate);
   }
 
+  tnGridPickMode = { p1: 'wrong', p3: 'wrong' };
+  window.StudyOSExamPapers?.normalizeScoringFlags?.(draftScoring, sub);
   renderScoringEditor();
   syncExamPendingUI();
+  const attachHost = document.getElementById('exam-paper-attach-host');
+  if (attachHost && window.StudyOSExamPapers) {
+    window.StudyOSExamPapers.loadDraftPaperForExam(exam ? exam.id : '').then(() => {
+      window.StudyOSExamPapers.renderPaperAttachmentSection(attachHost);
+    });
+  }
   modal.classList.remove('hidden');
 }
 
@@ -4431,13 +4485,14 @@ function openExamDetailModal(examOrId, opts = {}) {
     .filter(Boolean);
   const reasons = Array.isArray(exam.reasons) ? exam.reasons.filter(Boolean) : [];
   const wrongs = extractWrongItemsFromExam(exam);
+  const flaggedItems = window.StudyOSExamPapers?.extractFlaggedItems?.(exam) || [];
   const mistakesText = (exam.mistakes || '').trim();
   const commentText = (exam.comment || '').trim();
   const nodeNoteText = (node?.note || '').trim();
   const showDistinctNodeNote = Boolean(nodeNoteText && nodeNoteText !== mistakesText && nodeNoteText !== commentText);
 
   const hasAnyReflection = Boolean(
-    topicChips.length || reasons.length || mistakesText || wrongs.length || commentText || showDistinctNodeNote
+    topicChips.length || reasons.length || mistakesText || wrongs.length || flaggedItems.length || commentText || showDistinctNodeNote
   );
 
   const reflectionHtml = `
@@ -4474,6 +4529,21 @@ function openExamDetailModal(examOrId, opts = {}) {
         </div>
       </div>` : ''}
 
+    ${flaggedItems.length ? `
+      <div class="ed-section">
+        <div class="ed-section-title">⭐ Câu đánh dấu lưu ý (${flaggedItems.length})</div>
+        <div class="ed-flagged-list">
+          ${flaggedItems.map(fl => `
+            <div class="ed-flagged-item">
+              <span class="ed-flagged-status ${fl.isWrong ? 'is-wrong' : 'is-correct'}">${fl.isWrong ? 'Mất điểm' : 'Đúng'}</span>
+              <div class="ed-wrong-content">
+                <strong>${escapeHtml(fl.label)}</strong>
+                ${fl.note ? `<span class="ed-wrong-note">— ${escapeHtml(fl.note)}</span>` : '<span class="ed-wrong-note is-empty">(Đã gắn sao lưu ý)</span>'}
+              </div>
+            </div>`).join('')}
+        </div>
+      </div>` : ''}
+
     ${commentText ? `
       <div class="ed-section">
         <div class="ed-section-title">${isPending ? 'Cảm nhận chung & Nhịp làm bài' : 'Nhận xét chung'}</div>
@@ -4499,6 +4569,7 @@ function openExamDetailModal(examOrId, opts = {}) {
   footerEl.innerHTML = `
     <button type="button" class="btn-danger btn-sm" id="btn-ed-delete">🗑 Xóa đề</button>
     <div class="ed-footer-actions">
+      <button type="button" class="btn-ghost btn-sm hidden" id="btn-ed-view-paper">📄 Xem đề gốc</button>
       ${ref?.nodeId ? `<button type="button" class="btn-ghost btn-sm" id="btn-ed-schedule-node">📅 Xếp lịch</button>` : ''}
       ${ref?.nodeId ? `<button type="button" class="btn-ghost btn-sm" id="btn-ed-goto-mastery">📘 Về Bộ đề</button>` : ''}
       <button type="button" class="btn-ghost btn-sm" id="btn-ed-focus">▶ Focus chữa đề</button>
@@ -4506,6 +4577,14 @@ function openExamDetailModal(examOrId, opts = {}) {
       <button type="button" class="btn-primary btn-sm" id="btn-ed-edit">${isPending ? '✎ Nhập điểm ngay' : '✎ Sửa kết quả'}</button>
     </div>
   `;
+
+  if (window.StudyOSExamPapers && typeof window.StudyOSExamPapers.hasPaperFile === 'function') {
+    const checkExamId = exam.id;
+    window.StudyOSExamPapers.hasPaperFile(checkExamId).then((has) => {
+      if (!has || activeExamDetailContext?.examId !== checkExamId) return;
+      document.getElementById('btn-ed-view-paper')?.classList.remove('hidden');
+    });
+  }
 
   modal.classList.remove('hidden');
 }
@@ -4643,6 +4722,11 @@ function bindExamDetailModalEvents() {
       return;
     }
 
+    if (e.target.closest('#btn-ed-view-paper')) {
+      window.StudyOSExamPapers?.openPaperViewerModal?.(exam.id, exam.name);
+      return;
+    }
+
     if (e.target.closest('#btn-ed-delete')) {
       const deletedExam = { ...exam };
       const ok = await askConfirm({
@@ -4654,6 +4738,8 @@ function bindExamDetailModalEvents() {
       if (!ok) return;
       state.exams = state.exams.filter(x => x.id !== exam.id);
       saveState();
+      window.StudyOSExamPapers?.deletePaperFile?.(exam.id);
+      window.StudyOSExamPapers?.deleteExtract?.(exam.id);
       closeExamDetailModal();
       renderExamsTable();
       renderAnalytics();
@@ -6411,9 +6497,59 @@ function bindEvents() {
       return;
     }
 
+    const gridModeBtn = e.target.closest('[data-ep-grid-mode]');
+    if (gridModeBtn) {
+      const [partKey, mode] = gridModeBtn.dataset.epGridMode.split('|');
+      tnGridPickMode[partKey] = mode === 'flag' ? 'flag' : 'wrong';
+      renderScoringEditor();
+      return;
+    }
+
+    const tnFlagBtn = e.target.closest('[data-tn-flag]');
+    if (tnFlagBtn) {
+      const [partKey, qNum] = tnFlagBtn.dataset.tnFlag.split('|');
+      const part = draftScoring.parts[partKey];
+      if (!part.flagged || typeof part.flagged !== 'object') part.flagged = {};
+      if (part.flagged[qNum]) delete part.flagged[qNum];
+      else part.flagged[qNum] = { note: '' };
+      renderScoringEditor();
+      return;
+    }
+
+    const p2FlagBtn = e.target.closest('[data-p2-flag]');
+    if (p2FlagBtn) {
+      const qNum = p2FlagBtn.dataset.p2Flag;
+      const part = draftScoring.parts.p2;
+      if (!part.flagged || typeof part.flagged !== 'object') part.flagged = {};
+      if (part.flagged[qNum]) delete part.flagged[qNum];
+      else part.flagged[qNum] = { note: '' };
+      renderScoringEditor();
+      return;
+    }
+
+    const hsgFlagBtn = e.target.closest('[data-hsg-flag]');
+    if (hsgFlagBtn) {
+      const idx = Number(hsgFlagBtn.dataset.hsgFlag);
+      const q = draftScoring.questions[idx];
+      if (q) {
+        q.flagged = !q.flagged;
+        if (typeof q.flagNote !== 'string') q.flagNote = '';
+        renderScoringEditor();
+      }
+      return;
+    }
+
     const toggleWrong = e.target.closest('[data-toggle-wrong]');
     if (toggleWrong) {
       const [partKey, qNum] = toggleWrong.dataset.toggleWrong.split('|');
+      if (tnGridPickMode[partKey] === 'flag') {
+        const part = draftScoring.parts[partKey];
+        if (!part.flagged || typeof part.flagged !== 'object') part.flagged = {};
+        if (part.flagged[qNum]) delete part.flagged[qNum];
+        else part.flagged[qNum] = { note: '' };
+        renderScoringEditor();
+        return;
+      }
       const wrongs = draftScoring.parts[partKey].wrongs;
       if (wrongs[qNum]) delete wrongs[qNum];
       else wrongs[qNum] = { level: partKey === 'p3' ? 'VDT' : 'TH', note: '' };
@@ -6604,6 +6740,25 @@ function bindEvents() {
       return;
     }
 
+    const flagNoteInp = e.target.closest('[data-flag-note]');
+    if (flagNoteInp) {
+      const [partKey, qNum] = flagNoteInp.dataset.flagNote.split('|');
+      const part = draftScoring.parts?.[partKey];
+      if (part) {
+        if (!part.flagged || typeof part.flagged !== 'object') part.flagged = {};
+        if (!part.flagged[qNum] || typeof part.flagged[qNum] !== 'object') part.flagged[qNum] = { note: '' };
+        part.flagged[qNum].note = flagNoteInp.value;
+      }
+      return;
+    }
+
+    const hsgFlagNote = e.target.closest('[data-hsg-flagnote]');
+    if (hsgFlagNote) {
+      const idx = Number(hsgFlagNote.dataset.hsgFlagnote);
+      if (draftScoring.questions?.[idx]) draftScoring.questions[idx].flagNote = hsgFlagNote.value;
+      return;
+    }
+
     const hsgNote = e.target.closest('[data-hsg-note]');
     if (hsgNote) draftScoring.questions[Number(hsgNote.dataset.hsgNote)].note = hsgNote.value;
   });
@@ -6748,6 +6903,11 @@ function bindEvents() {
       }
     }
 
+    const draftPaperMeta = window.StudyOSExamPapers?.getDraftPaperMeta?.() || null;
+    if (draftPaperMeta) {
+      payload.paperMeta = draftPaperMeta;
+    }
+
     if (id) {
       const idx = state.exams.findIndex(x => x.id === id);
       if (idx !== -1) state.exams[idx] = payload;
@@ -6756,6 +6916,7 @@ function bindEvents() {
     }
 
     saveState();
+    window.StudyOSExamPapers?.commitDraftPaper?.(payload.id);
     activeExamMasteryRef = null;
     activeExamHsgSyncRef = null;
     activeExamPresetCategoryId = '';
@@ -6797,6 +6958,8 @@ function bindEvents() {
     if (!ok) return;
     state.exams = state.exams.filter(x => x.id !== id);
     saveState();
+    window.StudyOSExamPapers?.deletePaperFile?.(id);
+    window.StudyOSExamPapers?.deleteExtract?.(id);
     activeExamMasteryRef = null;
     activeExamPresetCategoryId = '';
     document.getElementById('modal-exam').classList.add('hidden');
@@ -6844,6 +7007,9 @@ function bindEvents() {
       ...state,
       ...(window.StudyOSJournal && typeof window.StudyOSJournal.exportData === 'function'
         ? { journal: window.StudyOSJournal.exportData() }
+        : {}),
+      ...(window.StudyOSExamPapers && typeof window.StudyOSExamPapers.exportExtractsData === 'function'
+        ? { examExtracts: window.StudyOSExamPapers.exportExtractsData() }
         : {})
     };
     const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
@@ -6877,7 +7043,7 @@ function bindEvents() {
           danger: true
         });
         if (ok) {
-          const { journal: importedJournal, ...importedState } = imported;
+          const { journal: importedJournal, examExtracts: importedExamExtracts, ...importedState } = imported;
           const def = defaultState();
           const cats = (Array.isArray(importedState.examCategories) && importedState.examCategories.length)
             ? importedState.examCategories
@@ -6902,6 +7068,7 @@ function bindEvents() {
             resources: Array.isArray(importedState.resources) ? importedState.resources : state.resources
           };
           delete state.journal;
+          delete state.examExtracts;
           state.exams.forEach(ex => {
             if (!ex.categoryId) ex.categoryId = getDefaultCategoryIdForSubject(ex.subject, cats);
           });
@@ -6912,6 +7079,14 @@ function bindEvents() {
             typeof window.StudyOSJournal.importData === 'function'
           ) {
             window.StudyOSJournal.importData(importedJournal, { bumpTimestamps: true });
+          }
+          if (
+            importedExamExtracts &&
+            typeof importedExamExtracts === 'object' &&
+            window.StudyOSExamPapers &&
+            typeof window.StudyOSExamPapers.importExtractsData === 'function'
+          ) {
+            window.StudyOSExamPapers.importExtractsData(importedExamExtracts, { bumpTimestamps: true });
           }
           saveState();
           refreshCategorySelects();
