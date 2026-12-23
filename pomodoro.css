@@ -3701,22 +3701,22 @@ body:not([data-motion="off"]) .pomo-parallel-corner[data-state="flow-sync"] .pom
   animation: pomoParallelPulse 1.6s ease-in-out infinite;
 }
 
-/* Compact vertical rhythm for Exam mode so everything fits cleanly in 1280x800 (and 1280x720) */
-#view-pomodoro[data-pomo-appmode="exam"] .pomo-stage {
+/* Compact vertical rhythm for Exam mode (staging/reading only) so everything fits cleanly in 1280x800 (and 1280x720) */
+#view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-stage {
   padding: 14px 24px 16px;
 }
-#view-pomodoro[data-pomo-appmode="exam"] .pomo-stage-top {
+#view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-stage-top {
   gap: 8px;
 }
-#view-pomodoro[data-pomo-appmode="exam"] .pomo-center-wrap {
+#view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-center-wrap {
   gap: 12px;
 }
-#view-pomodoro[data-pomo-appmode="exam"] .pomo-ring-box {
+#view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-ring-box {
   width: 316px;
   height: 316px;
 }
-#view-pomodoro[data-pomo-appmode="exam"] .pomo-ring-box[data-clock-style="flip"],
-#view-pomodoro[data-pomo-appmode="exam"] .pomo-ring-box[data-clock-style="minimal"] {
+#view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-ring-box[data-clock-style="flip"],
+#view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-ring-box[data-clock-style="minimal"] {
   height: auto;
   min-height: 220px;
 }
@@ -3728,29 +3728,29 @@ body:not([data-motion="off"]) .pomo-parallel-corner[data-state="flow-sync"] .pom
   padding: 10px 14px;
   gap: 9px;
 }
-#view-pomodoro[data-pomo-appmode="exam"] .pomo-quote {
+#view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-quote {
   margin: 0;
   font-size: 12.5px;
 }
 
 @media (max-height: 760px) {
-  #view-pomodoro[data-pomo-appmode="exam"] .pomo-ring-box {
+  #view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-ring-box {
     width: 280px;
     height: 280px;
   }
-  #view-pomodoro[data-pomo-appmode="exam"] .pomo-center-wrap {
+  #view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-center-wrap {
     gap: 10px;
   }
-  #view-pomodoro[data-pomo-appmode="exam"] .pomo-quote {
+  #view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-quote {
     display: none;
   }
 }
 
 @media (max-width: 960px) {
-  #view-pomodoro[data-pomo-appmode="exam"] .pomo-stage {
+  #view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-stage {
     padding: 92px 12px 14px;
   }
-  #view-pomodoro[data-pomo-appmode="exam"] .pomo-ring-box {
+  #view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-ring-box {
     width: 244px;
     height: 244px;
   }
@@ -3763,21 +3763,21 @@ body:not([data-motion="off"]) .pomo-parallel-corner[data-state="flow-sync"] .pom
 }
 
 @media (max-width: 640px) {
-  #view-pomodoro[data-pomo-appmode="exam"] .pomo-stage {
+  #view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-stage {
     padding: 92px 12px 12px;
   }
-  #view-pomodoro[data-pomo-appmode="exam"] .pomo-stage-top {
+  #view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-stage-top {
     padding-top: 0;
     gap: 6px;
   }
-  #view-pomodoro[data-pomo-appmode="exam"] .pomo-ring-box {
+  #view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-ring-box {
     width: 232px;
     height: 232px;
   }
-  #view-pomodoro[data-pomo-appmode="exam"] .pomo-center-wrap {
+  #view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-center-wrap {
     gap: 10px;
   }
-  #view-pomodoro[data-pomo-appmode="exam"] .pomo-quote {
+  #view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-quote {
     display: none;
   }
   .pomo-parallel-corner {

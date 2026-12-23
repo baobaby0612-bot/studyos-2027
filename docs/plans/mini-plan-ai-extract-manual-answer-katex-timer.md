@@ -1,7 +1,7 @@
 # Kế hoạch nhỏ: Tự động tách AI sau khi nhập điểm, Đáp án thủ công, Chuẩn hóa KaTeX/LaTeX & Kích thước Timer Thi thật
 
 > **Phạm vi**: Chỉ repo `studyos-2027`.
-> **Trạng thái**: Chờ triển khai (AI agent khác thực hiện trọn gói trong 1 phiên).
+> **Trạng thái**: ✅ Đã hoàn tất (đã kiểm thử Syntax, 16/16 unit tests & Browser QA Desktop/Mobile).
 > **Nguyên tắc an toàn**: Tương thích ngược 100% với `studyos_2027_v1`, `studyos_exam_extracts_v1`, Firestore `exam_extracts` (`<= 700 KB/mảnh`) và file sao lưu `.json`; không làm vỡ VNI (`hardenVietnameseTextInputs`); đảm bảo responsive Desktop (`1280×800`) và Mobile (`360px` / `390px`).
 
 ---

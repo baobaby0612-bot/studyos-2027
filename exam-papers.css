@@ -1169,3 +1169,115 @@
     gap: 8px;
   }
 }
+
+/* ================= MANUAL ANSWERS, SOURCE BADGES & KATEX SPACING ================= */
+.ep-manual-ans-input {
+  width: 156px;
+  min-width: 112px;
+  flex: 0 1 170px;
+  padding: 6px 9px !important;
+  font-size: 12.5px !important;
+  font-family: inherit;
+  border-radius: 7px;
+  border: 1px solid rgba(129, 201, 149, 0.36) !important;
+  background: rgba(129, 201, 149, 0.08) !important;
+  color: #d7f5de !important;
+}
+
+.ep-manual-ans-input::placeholder {
+  color: rgba(198, 240, 208, 0.55);
+}
+
+.ep-manual-ans-input:focus {
+  border-color: rgba(129, 201, 149, 0.72) !important;
+  background: rgba(129, 201, 149, 0.13) !important;
+  outline: none;
+}
+
+.ep-manual-ans-input.is-compact {
+  width: 115px;
+  flex: 0 0 115px;
+}
+
+.ep-q-stem {
+  line-height: 1.75;
+}
+
+.ep-q-opt {
+  line-height: 1.75;
+}
+
+.ep-q-ans-box {
+  line-height: 1.75;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  box-sizing: border-box;
+}
+
+.ep-q-ans-box.is-ai {
+  background: rgba(253, 214, 99, 0.1);
+  border-color: rgba(253, 214, 99, 0.34);
+  color: #fde68a;
+}
+
+.ep-ans-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1.3;
+}
+
+.ep-ans-badge.is-manual {
+  background: rgba(129, 201, 149, 0.18);
+  color: #a8e6b8;
+  border: 1px solid rgba(129, 201, 149, 0.4);
+}
+
+.ep-ans-badge.is-ai {
+  background: rgba(253, 214, 99, 0.16);
+  color: #fde68a;
+  border: 1px solid rgba(253, 214, 99, 0.4);
+}
+
+.ep-q-add-ans-btn {
+  border-color: rgba(129, 201, 149, 0.38);
+  color: #a8e6b8;
+  background: rgba(129, 201, 149, 0.08);
+}
+
+.ep-q-add-ans-btn:hover {
+  background: rgba(129, 201, 149, 0.16);
+}
+
+.ep-extracts-section .katex {
+  font-size: 1.04em;
+  line-height: 1.3;
+}
+
+.ep-extracts-section .katex-display {
+  margin: 0.5em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+@media (max-width: 640px) {
+  .ep-flagged-row {
+    flex-wrap: wrap;
+  }
+  .ep-manual-ans-input,
+  .ep-manual-ans-input.is-compact {
+    width: 100%;
+    flex: 1 1 100%;
+    box-sizing: border-box;
+  }
+}
+

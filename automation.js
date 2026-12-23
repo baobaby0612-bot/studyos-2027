@@ -2025,6 +2025,89 @@
     });
   }
 
+  function repairLatexJsonEscapes(rawJson) {
+    const s = String(rawJson || '');
+    let out = '';
+    let inString = false;
+    let i = 0;
+    const len = s.length;
+
+    while (i < len) {
+      const ch = s[i];
+      if (!inString) {
+        if (ch === '"') inString = true;
+        out += ch;
+        i += 1;
+        continue;
+      }
+
+      if (ch === '"') {
+        inString = false;
+        out += ch;
+        i += 1;
+        continue;
+      }
+
+      if (ch === '\\') {
+        const next = s[i + 1];
+        if (next === undefined) {
+          out += '\\\\';
+          i += 1;
+          continue;
+        }
+        // Keep already-escaped backslash, quote, slash
+        if (next === '\\' || next === '"' || next === '/') {
+          out += '\\' + next;
+          i += 2;
+          continue;
+        }
+        // Keep valid \uXXXX unicode escapes
+        if (next === 'u' && /^[0-9a-fA-F]{4}$/.test(s.slice(i + 2, i + 6))) {
+          out += s.slice(i, i + 6);
+          i += 6;
+          continue;
+        }
+        // Escape single-backslash LaTeX commands that collide with JSON escapes (\f, \t, \r, \b, \n)
+        const fromNext = s.slice(i + 1);
+        const isLatexCollide = (
+          (next === 'f' && /^(?:frac|forall)/.test(fromNext)) ||
+          (next === 't' && /^(?:times|text|theta|tan|tanh|tau|tfrac|triangle|tilde|to(?![a-zA-Z\u00C0-\u024F\u1EA0-\u1EF9]))/.test(fromNext)) ||
+          (next === 'r' && /^(?:right|rho|rangle|rarrow|rightarrow|Rightarrow)/.test(fromNext)) ||
+          (next === 'b' && /^(?:beta|begin|bar|binom|big|bigg|Big|Bigg|boldsymbol|bot|bullet)/.test(fromNext)) ||
+          (next === 'n' && /^(?:neq|nabla|notin|nu(?![a-zA-Z\u00C0-\u024F\u1EA0-\u1EF9]))/.test(fromNext))
+        );
+        if (isLatexCollide) {
+          out += '\\\\' + next;
+          i += 2;
+          continue;
+        }
+        // Keep normal valid JSON escapes (\b, \f, \n, \r, \t)
+        if (next === 'b' || next === 'f' || next === 'n' || next === 'r' || next === 't') {
+          out += '\\' + next;
+          i += 2;
+          continue;
+        }
+        // Any other escape (\sqrt, \dfrac, \alpha, \pi, \le, \ge, \int, \(, \), \[, \], \{, \}, ...)
+        out += '\\\\' + next;
+        i += 2;
+        continue;
+      }
+
+      out += ch;
+      i += 1;
+    }
+
+    return out;
+  }
+
+  function parseJsonPreferLatexRepair(jsonStr) {
+    try {
+      return JSON.parse(repairLatexJsonEscapes(jsonStr));
+    } catch (_) {
+      return JSON.parse(jsonStr);
+    }
+  }
+
   function extractJsonFromText(rawText) {
     const raw = String(rawText || '').trim();
     if (!raw) {
@@ -2035,15 +2118,15 @@
     const fencedMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
     if (fencedMatch && fencedMatch[1]) {
       try {
-        return JSON.parse(fencedMatch[1].trim());
+        return parseJsonPreferLatexRepair(fencedMatch[1].trim());
       } catch (_) {
         // tiếp tục thử các bước dưới
       }
     }
 
-    // 2. Thử parse trực tiếp
+    // 2. Thử parse trực tiếp (ưu tiên repair LaTeX escape để tránh JSON.parse ăn \frac thành \u000crac)
     try {
-      return JSON.parse(raw);
+      return parseJsonPreferLatexRepair(raw);
     } catch (_) {
       // tiếp tục tìm khối {...} hoặc [...]
     }
@@ -2067,7 +2150,7 @@
       if (endIdx > startIdx) {
         const slice = raw.slice(startIdx, endIdx + 1);
         try {
-          return JSON.parse(slice);
+          return parseJsonPreferLatexRepair(slice);
         } catch (err) {
           throw new Error('JSON sai cú pháp: ' + err.message);
         }
@@ -4291,6 +4374,7 @@
     getGeminiConfig,
     saveGeminiConfig,
     extractJsonFromText,
+    repairLatexJsonEscapes,
     callGeminiJson,
     openGeminiSettingsModal,
     openAiSyllabusModal,

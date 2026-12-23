@@ -345,11 +345,168 @@
     };
   }
 
-  function normalizeQuestionItem(q) {
+  // ================= LATEX REPAIR & AUTO-WRAP (LEGACY + NEW DATA) =================
+  const BARE_ARG_COMMANDS = {
+    frac: { optionalBracket: false, braces: 2 },
+    dfrac: { optionalBracket: false, braces: 2 },
+    tfrac: { optionalBracket: false, braces: 2 },
+    sqrt: { optionalBracket: true, braces: 1 },
+    vec: { optionalBracket: false, braces: 1 },
+    overline: { optionalBracket: false, braces: 1 },
+    widehat: { optionalBracket: false, braces: 1 }
+  };
+
+  const BARE_LATEX_RE = /\\(frac|dfrac|tfrac|sqrt|vec|overline|widehat|int|sum|lim|infty|pi|alpha|beta|gamma|delta|theta|lambda|mu|sigma|omega|phi|varphi|le|leq|ge|geq|neq|approx|pm|mp|times|cdot|div|in|notin|subset|subseteq|cup|cap|forall|exists|rightarrow|Rightarrow|Leftrightarrow|leftrightarrow)(?![a-zA-Z])/g;
+
+  const MATH_SEGMENT_RE = /(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$(?:\\.|[^$\\])+\$)/g;
+
+  function readBalancedGroup(str, startIdx, openCh = '{', closeCh = '}') {
+    let pos = startIdx;
+    while (pos < str.length && str[pos] === ' ') pos += 1;
+    if (pos >= str.length || str[pos] !== openCh) return -1;
+    let depth = 0;
+    for (let i = pos; i < str.length; i += 1) {
+      const ch = str[i];
+      if (ch === '\\') {
+        i += 1; // skip escaped char
+        continue;
+      }
+      if (ch === openCh) depth += 1;
+      else if (ch === closeCh) {
+        depth -= 1;
+        if (depth === 0) return i + 1;
+      }
+    }
+    return -1;
+  }
+
+  function wrapBareLatexInPlainText(text) {
+    let out = '';
+    let cursor = 0;
+    BARE_LATEX_RE.lastIndex = 0;
+    let m;
+    while ((m = BARE_LATEX_RE.exec(text)) !== null) {
+      const cmdStart = m.index;
+      if (cmdStart < cursor) continue;
+      // Avoid touching already-escaped double backslash before command
+      if (cmdStart > 0 && text[cmdStart - 1] === '\\') continue;
+
+      const cmdName = m[1];
+      let endIdx = cmdStart + m[0].length;
+      const spec = BARE_ARG_COMMANDS[cmdName];
+
+      if (spec) {
+        let pos = endIdx;
+        if (spec.optionalBracket) {
+          let probe = pos;
+          while (probe < text.length && text[probe] === ' ') probe += 1;
+          if (text[probe] === '[') {
+            const bracketEnd = readBalancedGroup(text, probe, '[', ']');
+            if (bracketEnd > 0) pos = bracketEnd;
+          }
+        }
+        let allFound = true;
+        for (let b = 0; b < spec.braces; b += 1) {
+          const gEnd = readBalancedGroup(text, pos, '{', '}');
+          if (gEnd < 0) {
+            allFound = false;
+            break;
+          }
+          pos = gEnd;
+        }
+        if (allFound) {
+          endIdx = pos;
+        } else {
+          // Leave incomplete command untouched
+          continue;
+        }
+      }
+
+      out += text.slice(cursor, cmdStart);
+      out += '$' + text.slice(cmdStart, endIdx) + '$';
+      cursor = endIdx;
+      BARE_LATEX_RE.lastIndex = endIdx;
+    }
+    out += text.slice(cursor);
+    return out;
+  }
+
+  function autoWrapBareLatex(str) {
+    const s = String(str == null ? '' : str);
+    if (!s || s.indexOf('\\') === -1) return s;
+    const parts = s.split(MATH_SEGMENT_RE);
+    for (let i = 0; i < parts.length; i += 1) {
+      // Even indices are plain text outside math delimiters; odd indices are matched math segments
+      if (i % 2 === 0 && parts[i]) {
+        parts[i] = wrapBareLatexInPlainText(parts[i]);
+      }
+    }
+    return parts.join('');
+  }
+
+  function repairLatexText(text) {
+    if (text == null) return '';
+    let s = String(text);
+    if (!s) return '';
+
+    // 1. Restore control chars eaten by JSON.parse (e.g. \frac -> \u000crac, \times -> \t+imes, \beta -> \u0008+eta)
+    s = s.replace(/\u000c(rac|orall)/g, '\\f$1');
+    s = s.replace(/\u0008(egin|eta|ar|inom|ig|oldsymbol|ot|ullet)/g, '\\b$1');
+    s = s.replace(/\r(ight|ho|angle|arrow)/g, '\\r$1');
+    s = s.replace(/\t(imes|ext|heta|anh|an|au|frac|riangle|ilde|op|herefore)/g, '\\t$1');
+    s = s.replace(/\t(o)(?=[\s$\\(\[{0-9]|$)/g, '\\t$1');
+    s = s.replace(/\n(eq|abla|otin)(?![a-zA-Z\u00C0-\u024F\u1EA0-\u1EF9])/g, '\\n$1');
+
+    // 2. Strip leftover garbage control characters that cause missing-glyph boxes
+    s = s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+
+    // 3. Normalize non-standard LaTeX commands to KaTeX standard
+    s = s.replace(/\\sen(?![a-zA-Z])/g, '\\sin');
+    s = s.replace(/\\arctg(?![a-zA-Z])/g, '\\arctan');
+    s = s.replace(/\\cotg(?![a-zA-Z])/g, '\\cot');
+    s = s.replace(/\\tg(?![a-zA-Z])/g, '\\tan');
+
+    // 4. Auto-wrap bare LaTeX commands outside math delimiters
+    s = autoWrapBareLatex(s);
+    return s;
+  }
+
+  function normalizeQuestionItem(q, recordSourceKind = '') {
     if (!q || typeof q !== 'object') return null;
-    const part = ['p1', 'p2', 'p3', 'hsg'].includes(q.part) ? q.part : 'p1';
+    const part = ['p1', 'p2', 'p3', 'hsg', 'custom'].includes(q.part) ? q.part : 'p1';
     const num = Number(q.num) || 1;
     const uid = String(q.uid || `${part}_${num}`);
+    const stemLatex = repairLatexText(String(q.stemLatex || ''));
+    const options = Array.isArray(q.options) ? q.options.map(o => repairLatexText(String(o || ''))) : [];
+
+    const rawAnswerShort = repairLatexText(String(q.answerShort || ''));
+    let manualAnswer = repairLatexText(String(q.manualAnswer || ''));
+    let aiAnswer = repairLatexText(String(q.aiAnswer || ''));
+    let answerSource = (q.answerSource === 'manual' || q.answerSource === 'ai') ? q.answerSource : '';
+    let answerShort = '';
+
+    if (manualAnswer) {
+      answerShort = manualAnswer;
+      answerSource = 'manual';
+    } else if (aiAnswer) {
+      answerShort = aiAnswer;
+      answerSource = 'ai';
+    } else if (rawAnswerShort) {
+      answerShort = rawAnswerShort;
+      if (answerSource === 'manual') {
+        manualAnswer = rawAnswerShort;
+      } else if (answerSource === 'ai') {
+        aiAnswer = rawAnswerShort;
+      } else if (recordSourceKind === 'gemini' || recordSourceKind === 'manual_json') {
+        aiAnswer = rawAnswerShort;
+        answerSource = 'ai';
+      } else {
+        answerSource = '';
+      }
+    } else {
+      answerSource = '';
+    }
+
     return {
       uid,
       part,
@@ -358,9 +515,12 @@
       isWrong: Boolean(q.isWrong),
       isFlagged: Boolean(q.isFlagged),
       userNote: String(q.userNote || ''),
-      stemLatex: String(q.stemLatex || ''),
-      options: Array.isArray(q.options) ? q.options.map(o => String(o || '')) : [],
-      answerShort: String(q.answerShort || '')
+      stemLatex,
+      options,
+      answerShort,
+      manualAnswer,
+      aiAnswer,
+      answerSource
     };
   }
 
@@ -368,13 +528,14 @@
     if (!rec || typeof rec !== 'object') return null;
     const id = String(examId || rec.examId || '').trim();
     if (!id) return null;
+    const sourceKind = ['gemini', 'manual_json', 'manual_edit'].includes(rec.sourceKind) ? rec.sourceKind : 'manual_edit';
     const questions = Array.isArray(rec.questions)
-      ? rec.questions.map(normalizeQuestionItem).filter(Boolean)
+      ? rec.questions.map(q => normalizeQuestionItem(q, sourceKind)).filter(Boolean)
       : [];
     return {
       examId: id,
       updatedAt: Number(rec.updatedAt) || Date.now(),
-      sourceKind: ['gemini', 'manual_json', 'manual_edit'].includes(rec.sourceKind) ? rec.sourceKind : 'manual_edit',
+      sourceKind,
       model: String(rec.model || ''),
       questions
     };
@@ -721,7 +882,7 @@
     const map = new Map();
     if (!exam || !exam.scoring) return [];
 
-    // 1. Collect wrong items
+    // 1. Collect wrong & flagged items
     if (exam.subject === 'hsg' || exam.scoring.mode === 'hsg') {
       const qs = Array.isArray(exam.scoring.questions) ? exam.scoring.questions : [];
       qs.forEach((q, idx) => {
@@ -733,6 +894,7 @@
         const uid = `hsg_${num}`;
         const note = [q.note, q.flagNote].map(s => String(s || '').trim()).filter(Boolean);
         const dedupNote = [...new Set(note)].join(' · ');
+        const manualAnswer = String(q.manualAnswer || '').trim();
         map.set(uid, {
           uid,
           part: 'hsg',
@@ -740,7 +902,8 @@
           label: String(q.label || `Câu ${num}`),
           isWrong,
           isFlagged,
-          userNote: dedupNote
+          userNote: dedupNote,
+          manualAnswer
         });
       });
     } else {
@@ -764,6 +927,7 @@
           const notes = [w?.note, typeof f === 'object' ? f.note : '']
             .map(s => String(s || '').trim())
             .filter(Boolean);
+          const manualAnswer = String(w?.manualAnswer || (typeof f === 'object' ? f.manualAnswer : '') || '').trim();
           map.set(uid, {
             uid,
             part: pk,
@@ -771,7 +935,8 @@
             label: `${partLabels[pk]} · Câu ${n}`,
             isWrong: Boolean(w),
             isFlagged: Boolean(f),
-            userNote: [...new Set(notes)].join(' · ')
+            userNote: [...new Set(notes)].join(' · '),
+            manualAnswer
           });
         });
       });
@@ -794,6 +959,7 @@
           const notes = [isWrong ? q?.note : '', typeof f === 'object' ? f.note : '']
             .map(s => String(s || '').trim())
             .filter(Boolean);
+          const manualAnswer = String((isWrong ? q?.manualAnswer : '') || (typeof f === 'object' ? f.manualAnswer : '') || '').trim();
           map.set(uid, {
             uid,
             part: 'p2',
@@ -801,7 +967,8 @@
             label: `${partLabels.p2} · Câu ${n}`,
             isWrong,
             isFlagged,
-            userNote: [...new Set(notes)].join(' · ')
+            userNote: [...new Set(notes)].join(' · '),
+            manualAnswer
           });
         });
       }
@@ -814,6 +981,153 @@
       if (pa !== pb) return pa - pb;
       return a.num - b.num;
     });
+  }
+
+  function hasExplicitManualAnswerField(exam, part, num) {
+    if (!exam || !exam.scoring) return false;
+    if (part === 'hsg' || exam.subject === 'hsg' || exam.scoring.mode === 'hsg') {
+      const qs = Array.isArray(exam.scoring.questions) ? exam.scoring.questions : [];
+      const q = qs.find((item, idx) => item && (Number(item.num) || (idx + 1)) === Number(num));
+      return Boolean(q && typeof q.manualAnswer === 'string');
+    }
+    const pObj = exam.scoring.parts?.[part];
+    if (!pObj) return false;
+    const fObj = pObj.flagged?.[num];
+    if (fObj && typeof fObj === 'object' && typeof fObj.manualAnswer === 'string') return true;
+    if (part === 'p2') {
+      const qObj = pObj.questions?.[num];
+      if (qObj && Number(qObj.correctItems) < 4 && typeof qObj.manualAnswer === 'string') return true;
+      return false;
+    }
+    const wObj = pObj.wrongs?.[num];
+    return Boolean(wObj && typeof wObj.manualAnswer === 'string');
+  }
+
+  function syncManualAnswersFromExam(exam) {
+    if (!exam || !exam.id) return null;
+    const rec = getExtract(exam.id);
+    if (!rec || !Array.isArray(rec.questions) || !rec.questions.length) return null;
+
+    const targets = extractTargetQuestions(exam);
+    const targetByUid = new Map(targets.map(t => [String(t.uid).toLowerCase(), t]));
+    let changed = false;
+
+    const nextQuestions = rec.questions.map((rawQ) => {
+      const q = { ...rawQ };
+      const t = targetByUid.get(String(q.uid || '').toLowerCase());
+      if (!t) return q;
+
+      const nextIsWrong = Boolean(t.isWrong);
+      const nextIsFlagged = Boolean(t.isFlagged);
+      if (q.isWrong !== nextIsWrong) {
+        q.isWrong = nextIsWrong;
+        changed = true;
+      }
+      if (q.isFlagged !== nextIsFlagged) {
+        q.isFlagged = nextIsFlagged;
+        changed = true;
+      }
+      if (t.userNote && q.userNote !== t.userNote) {
+        q.userNote = t.userNote;
+        changed = true;
+      }
+
+      const targetAns = repairLatexText(String(t.manualAnswer || '').trim());
+      if (targetAns) {
+        if (q.manualAnswer !== targetAns || q.answerSource !== 'manual' || q.answerShort !== targetAns) {
+          q.manualAnswer = targetAns;
+          q.answerSource = 'manual';
+          q.answerShort = targetAns;
+          changed = true;
+        }
+      } else if (q.answerSource === 'manual' && hasExplicitManualAnswerField(exam, q.part, q.num)) {
+        const fallbackAi = repairLatexText(String(q.aiAnswer || ''));
+        q.manualAnswer = '';
+        q.answerSource = fallbackAi ? 'ai' : '';
+        q.answerShort = fallbackAi;
+        changed = true;
+      }
+      return q;
+    });
+
+    if (!changed) return null;
+    return upsertExtract(exam.id, {
+      sourceKind: rec.sourceKind,
+      model: rec.model || '',
+      questions: nextQuestions
+    });
+  }
+
+  function getMissingExtractTargets(exam) {
+    const targets = extractTargetQuestions(exam);
+    if (!targets.length) return [];
+    const rec = exam?.id ? getExtract(exam.id) : null;
+    if (!rec || !Array.isArray(rec.questions) || !rec.questions.length) {
+      return targets;
+    }
+    const existingUids = new Set(
+      rec.questions
+        .map(q => String(q?.uid || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+    return targets.filter(t => !existingUids.has(String(t.uid || '').trim().toLowerCase()));
+  }
+
+  function getAppState() {
+    if (typeof state !== 'undefined' && state) return state;
+    if (root && root.state) return root.state;
+    return null;
+  }
+
+  function applyManualAnswerBackToStateExam(examId, uid, manualAnswer) {
+    const appState = getAppState();
+    if (!examId || !uid || !appState || !Array.isArray(appState.exams)) return false;
+    const exam = appState.exams.find(ex => ex && ex.id === examId);
+    if (!exam || !exam.scoring) return false;
+
+    const m = String(uid).match(/^(p1|p2|p3|hsg)_(\d+)$/i);
+    if (!m) return false;
+    const partKey = m[1].toLowerCase();
+    const num = Number(m[2]);
+    let updated = false;
+
+    if (partKey === 'hsg' || exam.subject === 'hsg' || exam.scoring.mode === 'hsg') {
+      const qs = Array.isArray(exam.scoring.questions) ? exam.scoring.questions : [];
+      const q = qs.find((item, idx) => item && (Number(item.num) || (idx + 1)) === num);
+      if (q) {
+        q.manualAnswer = manualAnswer;
+        updated = true;
+      }
+    } else {
+      const part = exam.scoring.parts?.[partKey];
+      if (part) {
+        if (partKey === 'p2') {
+          const q = part.questions?.[num];
+          if (q && Number(q.correctItems) < 4) {
+            q.manualAnswer = manualAnswer;
+            updated = true;
+          }
+        } else if (part.wrongs?.[num]) {
+          part.wrongs[num].manualAnswer = manualAnswer;
+          updated = true;
+        }
+        if (part.flagged?.[num]) {
+          if (typeof part.flagged[num] !== 'object') {
+            part.flagged[num] = { note: '', manualAnswer };
+          } else {
+            part.flagged[num].manualAnswer = manualAnswer;
+          }
+          updated = true;
+        }
+      }
+    }
+
+    if (updated) {
+      exam.updatedAt = Date.now();
+      if (typeof saveState === 'function') saveState();
+      else if (typeof root.saveState === 'function') root.saveState();
+    }
+    return updated;
   }
 
   // ================= DRAFT PAPER STATE & MODAL UI =================
@@ -1534,7 +1848,7 @@
   async function renderMathInScope(el) {
     if (!isBrowser || !el) return false;
     const text = el.textContent || '';
-    if (!/\$|\\\(|\\\[/.test(text)) return false;
+    if (!/\$|\\\(|\\\[|\\(?:frac|dfrac|tfrac|sqrt|vec|overline|widehat|int|sum|lim|alpha|beta|pi|le|ge|neq|times|cdot)/.test(text)) return false;
     const loaded = await ensureKatexLoaded();
     if (!loaded || typeof window.renderMathInElement !== 'function') return false;
     try {
@@ -1588,12 +1902,13 @@
       listLines || '(Không có câu cụ thể — hãy trích xuất các câu quan trọng nhất)',
       '',
       'QUY TẮC BẮT BUỘC:',
-      '1. Giữ nguyên văn đề bài tiếng Việt. Mọi công thức toán/lý/hóa phải viết bằng LaTeX chuẩn KaTeX bọc trong $...$ (inline) hoặc $$...$$ (display).',
-      '2. Với Phần I trắc nghiệm (uid bắt đầu bằng p1_): mảng "options" gồm ["A. ...", "B. ...", "C. ...", "D. ..."], "answerShort" chỉ ghi chữ cái đáp án đúng (VD: "B").',
-      '3. Với Phần II đúng/sai (uid bắt đầu bằng p2_): mảng "options" gồm ["a) ...", "b) ...", "c) ...", "d) ..."], "answerShort" ghi ngắn gọn dạng "a) Đúng, b) Sai, c) Đúng, d) Đúng".',
-      '4. Với Phần III trả lời ngắn (p3_) hoặc Tự luận HSG (hsg_): "options" là mảng rỗng [], "answerShort" chỉ ghi đáp số / kết quả ngắn gọn (tối đa 1–2 dòng).',
-      '5. TUYỆT ĐỐI KHÔNG viết lời giải dài, không giải thích dài dòng — chỉ trả về nguyên văn đề bài + phương án + đáp án đúng ngắn gọn để tiết kiệm token.',
-      '6. Trả về DUY NHẤT 1 JSON hợp lệ (không thêm markdown hay chữ thừa) theo đúng cấu trúc:',
+      '1. Giữ nguyên văn đề bài tiếng Việt. Bắt buộc bọc MỌI công thức toán/lý/hóa vào $...$ (inline) hoặc $$...$$ (display), viết bằng LaTeX chuẩn KaTeX (không dùng \\sen, \\tg, \\cotg, \\arctg).',
+      '2. Trong JSON phải **escape kép \\\\** cho MỌI lệnh LaTeX (ví dụ: "\\\\frac{1}{2}", "\\\\sqrt{3}", "\\\\times", "\\\\text{...}", "\\\\right)", "\\\\beta", "\\\\neq") để JSON.parse không làm hỏng ký tự.',
+      '3. Với Phần I trắc nghiệm (uid bắt đầu bằng p1_): mảng "options" gồm ["A. ...", "B. ...", "C. ...", "D. ..."], "answerShort" chỉ ghi chữ cái đáp án đúng (VD: "B").',
+      '4. Với Phần II đúng/sai (uid bắt đầu bằng p2_): mảng "options" gồm ["a) ...", "b) ...", "c) ...", "d) ..."], "answerShort" ghi ngắn gọn dạng "a) Đúng, b) Sai, c) Đúng, d) Đúng".',
+      '5. Với Phần III trả lời ngắn (p3_) hoặc Tự luận HSG (hsg_): "options" là mảng rỗng [], "answerShort" chỉ ghi đáp số / kết quả ngắn gọn (tối đa 1–2 dòng).',
+      '6. TUYỆT ĐỐI KHÔNG viết lời giải dài, không giải thích dài dòng — chỉ trả về nguyên văn đề bài + phương án + đáp án đúng ngắn gọn để tiết kiệm token.',
+      '7. Trả về DUY NHẤT 1 JSON hợp lệ (không thêm markdown hay chữ thừa) theo đúng cấu trúc:',
       '{',
       '  "questions": [',
       '    {',
@@ -1612,8 +1927,9 @@
     return s.length > maxLen ? s.slice(0, maxLen) : s;
   }
 
-  function normalizeExtractedQuestionsResponse(parsedJson, targetQuestions) {
+  function normalizeExtractedQuestionsResponse(parsedJson, targetQuestions, opts = {}) {
     const targets = Array.isArray(targetQuestions) ? targetQuestions : [];
+    const existingList = Array.isArray(opts.existingQuestions) ? opts.existingQuestions : [];
     const rawList = Array.isArray(parsedJson)
       ? parsedJson
       : (Array.isArray(parsedJson?.questions) ? parsedJson.questions : []);
@@ -1626,6 +1942,12 @@
       if (t.part && t.num != null) {
         targetByPartNum.set(`${String(t.part).toLowerCase()}_${Number(t.num)}`, t);
       }
+    });
+
+    const existingByUid = new Map();
+    existingList.forEach((q) => {
+      if (!q || !q.uid) return;
+      existingByUid.set(String(q.uid).trim().toLowerCase(), q);
     });
 
     const usedUids = new Set();
@@ -1646,6 +1968,7 @@
       if (usedUids.has(uid)) return;
       usedUids.add(uid);
 
+      const existingQ = existingByUid.get(String(uid).toLowerCase()) || null;
       const part = matched ? matched.part : String(raw.part || (uid.split('_')[0] || 'p1'));
       const num = matched ? matched.num : (Number(raw.num) || (idx + 1));
       const label = matched ? matched.label : clampStr(raw.label || `Câu ${num}`, 80);
@@ -1653,11 +1976,25 @@
       const isFlagged = matched ? Boolean(matched.isFlagged) : Boolean(raw.isFlagged);
       const userNote = matched ? clampStr(matched.userNote || '', 400) : clampStr(raw.userNote || '', 400);
 
-      const stemLatex = clampStr(raw.stemLatex || raw.stem || raw.question || '', 4000);
+      const stemLatex = clampStr(repairLatexText(raw.stemLatex || raw.stem || raw.question || ''), 4000);
       const options = Array.isArray(raw.options)
-        ? raw.options.map((o) => clampStr(o, 600)).filter(Boolean).slice(0, 8)
+        ? raw.options.map((o) => clampStr(repairLatexText(o), 600)).filter(Boolean).slice(0, 8)
         : [];
-      const answerShort = clampStr(raw.answerShort || raw.answer || '', 600);
+      const aiRawAnswer = clampStr(repairLatexText(raw.answerShort || raw.answer || ''), 600);
+      const targetManual = clampStr(repairLatexText(matched?.manualAnswer || ''), 600);
+      const existingManual = clampStr(repairLatexText(existingQ?.manualAnswer || ''), 600);
+      const manualAnswer = targetManual || existingManual;
+      const aiAnswer = aiRawAnswer || clampStr(repairLatexText(existingQ?.aiAnswer || ''), 600);
+
+      let answerSource = '';
+      let answerShort = '';
+      if (manualAnswer) {
+        answerSource = 'manual';
+        answerShort = manualAnswer;
+      } else if (aiAnswer) {
+        answerSource = 'ai';
+        answerShort = aiAnswer;
+      }
 
       if (!stemLatex && !options.length && !answerShort) return;
 
@@ -1671,7 +2008,10 @@
         userNote,
         stemLatex,
         options,
-        answerShort
+        answerShort,
+        manualAnswer,
+        aiAnswer,
+        answerSource
       });
     });
 
@@ -2191,8 +2531,56 @@
     throw new Error('File đề thi rỗng hoặc không hợp lệ.');
   }
 
+  const activeAiExtractJobs = new Map(); // examId -> { promise, startedAt, targetCount }
+
+  function emitExtractStatus(examId, status, detail = {}) {
+    if (!isBrowser) return;
+    window.dispatchEvent(new CustomEvent('studyos:extract-status', {
+      detail: { examId: String(examId || ''), status, ...detail }
+    }));
+  }
+
+  function isAiExtracting(examId) {
+    if (!examId) return false;
+    return activeAiExtractJobs.has(String(examId));
+  }
+
+  function getAiExtractJob(examId) {
+    if (!examId) return null;
+    const job = activeAiExtractJobs.get(String(examId));
+    if (!job) return null;
+    return {
+      startedAt: job.startedAt,
+      targetCount: job.targetCount
+    };
+  }
+
+  function mergeCustomQuestions(normalizedList, existingList) {
+    const out = Array.isArray(normalizedList) ? [...normalizedList] : [];
+    const seen = new Set(out.map(q => String(q?.uid || '').trim().toLowerCase()).filter(Boolean));
+    (Array.isArray(existingList) ? existingList : []).forEach((q) => {
+      if (!q || q.part !== 'custom') return;
+      const uidKey = String(q.uid || '').trim().toLowerCase();
+      if (uidKey && seen.has(uidKey)) return;
+      if (uidKey) seen.add(uidKey);
+      out.push(normalizeQuestionItem(q, 'manual_edit'));
+    });
+    return out;
+  }
+
   async function runAiExtractForExam(exam, opts = {}) {
     if (!isBrowser || !exam || !exam.id) return null;
+    const examId = String(exam.id);
+    if (activeAiExtractJobs.has(examId)) {
+      const existingJob = activeAiExtractJobs.get(examId);
+      if (typeof opts.onDone === 'function') {
+        existingJob.promise.then((saved) => {
+          if (saved) opts.onDone(saved);
+        }).catch(() => {});
+      }
+      return existingJob.promise;
+    }
+
     const silentIfNoSource = Boolean(opts.silentIfNoSource);
     const silentIfNoKey = Boolean(opts.silentIfNoKey);
     const targets = extractTargetQuestions(exam);
@@ -2219,27 +2607,49 @@
       throw new Error('Không tìm thấy file đề thi (file riêng hoặc PDF Bộ đề cha) trên máy này.');
     }
 
-    const attachments = await prepareAttachmentsForGemini(exam, {
-      pageRange: opts.pageRange || source.pageRange || undefined
-    });
-    const prompt = buildExtractQuestionsPrompt(exam, targets);
-    const parsed = await window.StudyOSAuto.callGeminiJson({
-      prompt,
-      attachments
-    });
-    const questions = normalizeExtractedQuestionsResponse(parsed, targets);
-    if (!questions.length) {
-      throw new Error('AI không trả về câu hỏi hợp lệ nào. Hãy thử lại hoặc dùng chế độ Copy Prompt → Dán JSON (0đ).');
-    }
+    const startedAt = Date.now();
+    const jobPromise = (async () => {
+      try {
+        const attachments = await prepareAttachmentsForGemini(exam, {
+          pageRange: opts.pageRange || source.pageRange || undefined
+        });
+        const prompt = buildExtractQuestionsPrompt(exam, targets);
+        const parsed = await window.StudyOSAuto.callGeminiJson({
+          prompt,
+          attachments
+        });
+        const existingRec = getExtract(examId);
+        const existingQuestions = Array.isArray(existingRec?.questions) ? existingRec.questions : [];
+        const normalized = normalizeExtractedQuestionsResponse(parsed, targets, { existingQuestions });
+        if (!normalized.length) {
+          throw new Error('AI không trả về câu hỏi hợp lệ nào. Hãy thử lại hoặc dùng chế độ Copy Prompt → Dán JSON (0đ).');
+        }
+        const questions = mergeCustomQuestions(normalized, existingQuestions);
 
-    const saved = upsertExtract(exam.id, {
-      sourceKind: 'gemini',
-      model: cfg.model || '',
-      questions
+        const saved = upsertExtract(examId, {
+          sourceKind: 'gemini',
+          model: cfg.model || '',
+          questions
+        });
+        activeAiExtractJobs.delete(examId);
+        emitExtractStatus(examId, 'done', { saved, count: questions.length });
+        root.showToast?.(`✨ Đã tách xong ${questions.length} câu sai / lưu ý!`, { type: 'success' });
+        if (typeof opts.onDone === 'function') opts.onDone(saved);
+        return saved;
+      } catch (err) {
+        activeAiExtractJobs.delete(examId);
+        emitExtractStatus(examId, 'error', { message: err?.message || 'Lỗi tách AI' });
+        throw err;
+      }
+    })();
+
+    activeAiExtractJobs.set(examId, {
+      promise: jobPromise,
+      startedAt,
+      targetCount: targets.length
     });
-    root.showToast?.(`✨ Đã tách xong ${questions.length} câu sai / lưu ý!`, { type: 'success' });
-    if (typeof opts.onDone === 'function') opts.onDone(saved);
-    return saved;
+    emitExtractStatus(examId, 'running', { targetCount: targets.length });
+    return jobPromise;
   }
 
   // ================= PHASE 5: MANUAL JSON & EDIT QUESTION MODALS =================
@@ -2321,10 +2731,13 @@
         const parsed = (window.StudyOSAuto && typeof window.StudyOSAuto.extractJsonFromText === 'function')
           ? window.StudyOSAuto.extractJsonFromText(raw)
           : JSON.parse(raw);
-        const questions = normalizeExtractedQuestionsResponse(parsed, manualJsonContext.targets);
-        if (!questions.length) {
+        const existingRec = getExtract(manualJsonContext.exam.id);
+        const existingQuestions = Array.isArray(existingRec?.questions) ? existingRec.questions : [];
+        const normalized = normalizeExtractedQuestionsResponse(parsed, manualJsonContext.targets, { existingQuestions });
+        if (!normalized.length) {
           throw new Error('Không tìm thấy câu hỏi nào trong JSON (cần mảng "questions").');
         }
+        const questions = mergeCustomQuestions(normalized, existingQuestions);
         const saved = upsertExtract(manualJsonContext.exam.id, {
           sourceKind: 'manual_json',
           model: '',
@@ -2434,13 +2847,13 @@
       if (!editQContext) return;
       const { examId, questionIndex, existingRec, onSaved } = editQContext;
       const label = clampStr(modal.querySelector('#ep-eq-label').value || 'Câu hỏi', 80);
-      const stemLatex = clampStr(modal.querySelector('#ep-eq-stem').value, 4000);
+      const stemLatex = clampStr(repairLatexText(modal.querySelector('#ep-eq-stem').value), 4000);
       const options = modal.querySelector('#ep-eq-options').value
         .split('\n')
-        .map(s => clampStr(s, 600))
+        .map(s => clampStr(repairLatexText(s), 600))
         .filter(Boolean)
         .slice(0, 8);
-      const answerShort = clampStr(modal.querySelector('#ep-eq-answer').value, 600);
+      const manualAnswer = clampStr(repairLatexText(modal.querySelector('#ep-eq-answer').value), 600);
       const userNote = clampStr(modal.querySelector('#ep-eq-note').value, 400);
 
       if (!stemLatex) {
@@ -2449,18 +2862,28 @@
       }
 
       const list = Array.isArray(existingRec?.questions) ? clonePlain(existingRec.questions) : [];
+      let savedUid = '';
       if (questionIndex >= 0 && list[questionIndex]) {
+        const prevQ = list[questionIndex];
+        const aiAnswer = repairLatexText(String(prevQ.aiAnswer || ''));
+        const answerSource = manualAnswer ? 'manual' : (aiAnswer ? 'ai' : '');
+        const answerShort = manualAnswer || aiAnswer || '';
+        savedUid = prevQ.uid || '';
         list[questionIndex] = {
-          ...list[questionIndex],
+          ...prevQ,
           label,
           stemLatex,
           options,
           answerShort,
+          manualAnswer,
+          aiAnswer,
+          answerSource,
           userNote
         };
       } else {
+        savedUid = `custom_${Date.now().toString(36)}`;
         list.push({
-          uid: `custom_${Date.now().toString(36)}`,
+          uid: savedUid,
           part: 'custom',
           num: list.length + 1,
           label,
@@ -2469,15 +2892,21 @@
           userNote,
           stemLatex,
           options,
-          answerShort
+          answerShort: manualAnswer,
+          manualAnswer,
+          aiAnswer: '',
+          answerSource: manualAnswer ? 'manual' : ''
         });
       }
 
       const saved = upsertExtract(examId, {
-        sourceKind: 'manual_edit',
+        sourceKind: existingRec?.sourceKind || 'manual_edit',
         model: existingRec?.model || '',
         questions: list
       });
+      if (savedUid) {
+        applyManualAnswerBackToStateExam(examId, savedUid, manualAnswer);
+      }
       closeModal();
       root.showToast?.('Đã lưu chỉnh sửa câu hỏi!', { type: 'success' });
       onSaved?.(saved);
@@ -2489,7 +2918,7 @@
     return modal;
   }
 
-  function openEditQuestionModal(examId, questionIndex, onSaved) {
+  function openEditQuestionModal(examId, questionIndex, onSaved, opts = {}) {
     if (!isBrowser || !examId) return;
     const existingRec = getExtract(examId);
     const q = (questionIndex >= 0 && existingRec?.questions?.[questionIndex]) ? existingRec.questions[questionIndex] : null;
@@ -2499,11 +2928,20 @@
     modal.querySelector('#ep-eq-label').value = q ? (q.label || '') : '';
     modal.querySelector('#ep-eq-stem').value = q ? (q.stemLatex || '') : '';
     modal.querySelector('#ep-eq-options').value = q && Array.isArray(q.options) ? q.options.join('\n') : '';
-    modal.querySelector('#ep-eq-answer').value = q ? (q.answerShort || '') : '';
+    modal.querySelector('#ep-eq-answer').value = q ? (q.manualAnswer || q.answerShort || '') : '';
     modal.querySelector('#ep-eq-note').value = q ? (q.userNote || '') : '';
     modal.querySelector('#ep-eq-preview-box').innerHTML = '';
     modal.classList.remove('hidden');
     if (window.StudyOSModalStack?.bringToFront) window.StudyOSModalStack.bringToFront(modal);
+    if (opts && opts.focusAnswer) {
+      setTimeout(() => {
+        const ansEl = modal.querySelector('#ep-eq-answer');
+        if (ansEl) {
+          ansEl.focus();
+          try { ansEl.select(); } catch { /* ignore */ }
+        }
+      }, 40);
+    }
   }
 
   // ================= PHASE 5: EXAM DETAIL EXTRACTS SECTION =================
@@ -2512,10 +2950,12 @@
     const targets = extractTargetQuestions(exam);
     const rec = getExtract(exam.id);
     const questions = Array.isArray(rec?.questions) ? rec.questions : [];
+    const activeJobNow = getAiExtractJob(exam.id);
 
-    if (!questions.length && !targets.length) {
+    if (!questions.length && !targets.length && !activeJobNow) {
       hostEl.innerHTML = '';
       hostEl.classList.add('hidden');
+      hostEl._epExtractCtx = null;
       return;
     }
 
@@ -2523,7 +2963,29 @@
     let filterMode = opts.filterMode || 'all'; // 'all' | 'wrong' | 'flagged'
     let revealAll = Boolean(opts.revealAll);
 
+    const applyJobRunningUi = (targetCount) => {
+      const statusEl = hostEl.querySelector('#ep-ai-status');
+      const runBtn = hostEl.querySelector('#btn-ep-run-ai');
+      if (statusEl) {
+        statusEl.textContent = `⏳ AI đang tự động tách ${targetCount || targets.length || ''} câu sai / lưu ý từ tài liệu...`;
+        statusEl.classList.remove('hidden', 'is-error');
+      }
+      if (runBtn) runBtn.disabled = true;
+    };
+
+    const applyJobErrorUi = (message) => {
+      const statusEl = hostEl.querySelector('#ep-ai-status');
+      const runBtn = hostEl.querySelector('#btn-ep-run-ai');
+      if (statusEl) {
+        statusEl.textContent = `⚠ ${message || 'Không thể chạy AI tách đề.'}`;
+        statusEl.classList.remove('hidden');
+        statusEl.classList.add('is-error');
+      }
+      if (runBtn) runBtn.disabled = false;
+    };
+
     const paint = () => {
+      const curTargets = extractTargetQuestions(exam);
       const curRec = getExtract(exam.id);
       const curList = Array.isArray(curRec?.questions) ? curRec.questions : [];
       const wrongCount = curList.filter(q => q.isWrong).length;
@@ -2541,7 +3003,7 @@
               <span>📑 Câu sai & Câu lưu ý đã tách (${curList.length})</span>
             </div>
             <div class="ep-extracts-head-actions">
-              ${targets.length ? `<button type="button" class="btn-ghost btn-xs ep-btn-ai-run" id="btn-ep-run-ai">${curList.length ? '✨ AI tách lại' : `✨ AI tách ${targets.length} câu`}</button>` : ''}
+              ${curTargets.length ? `<button type="button" class="btn-ghost btn-xs ep-btn-ai-run" id="btn-ep-run-ai">${curList.length ? '✨ AI tách lại' : `✨ AI tách ${curTargets.length} câu`}</button>` : ''}
               <button type="button" class="btn-ghost btn-xs" id="btn-ep-open-mj">📋 Dán JSON (0đ)</button>
               <button type="button" class="btn-ghost btn-xs" id="btn-ep-add-manual">+ Thêm câu</button>
             </div>
@@ -2563,6 +3025,11 @@
                 const optsHtml = Array.isArray(q.options) && q.options.length
                   ? `<div class="ep-q-options">${q.options.map(o => `<div class="ep-q-opt">${escHtml(o)}</div>`).join('')}</div>`
                   : '';
+                const hasAns = Boolean(q.answerShort);
+                const isManualAns = q.answerSource === 'manual';
+                const ansBadgeHtml = isManualAns
+                  ? '<span class="ep-ans-badge is-manual">✓ Đáp án của bạn</span>'
+                  : '<span class="ep-ans-badge is-ai">🤖 Gợi ý AI (nên đối chiếu)</span>';
                 return `
                   <article class="ep-q-card" data-ep-q-idx="${origIdx}">
                     <div class="ep-q-card-head">
@@ -2579,41 +3046,34 @@
                     ${q.userNote ? `<div class="ep-q-note">💡 ${escHtml(q.userNote)}</div>` : ''}
                     <div class="ep-q-stem">${escHtml(q.stemLatex || '').replace(/\n/g, '<br>')}</div>
                     ${optsHtml}
-                    ${q.answerShort ? `
+                    ${hasAns ? `
                       <div class="ep-q-ans-wrap">
                         <button type="button" class="btn-ghost btn-xs ep-q-ans-toggle" data-ep-toggle-ans="${origIdx}">${revealAll ? '🙈 Ẩn đáp án' : '👁 Xem đáp án'}</button>
-                        <div class="ep-q-ans-box ${revealAll ? '' : 'hidden'}" data-ep-ans-box="${origIdx}">
-                          <strong>Đáp án:</strong> ${escHtml(q.answerShort)}
+                        <div class="ep-q-ans-box ${isManualAns ? 'is-manual' : 'is-ai'} ${revealAll ? '' : 'hidden'}" data-ep-ans-box="${origIdx}">
+                          <span><strong>Đáp án:</strong> ${escHtml(q.answerShort)}</span>
+                          ${ansBadgeHtml}
                         </div>
-                      </div>` : ''}
+                      </div>` : `
+                      <div class="ep-q-ans-wrap">
+                        <button type="button" class="btn-ghost btn-xs ep-q-add-ans-btn" data-ep-add-ans="${origIdx}">+ Nhập đáp án</button>
+                      </div>`}
                   </article>`;
               }).join('') : '<div class="ep-extracts-empty">Không có câu nào khớp bộ lọc này.</div>'}
             </div>
           ` : `
             <div class="ep-extracts-empty">
-              Đề này có <strong>${targets.length} câu sai / lưu ý</strong> chưa tách đề bài. Nhấn <strong>✨ AI tách ${targets.length} câu</strong> (nếu đã đính kèm file đề) hoặc <strong>📋 Dán JSON (0đ)</strong> để lưu nguyên văn đề bài KaTeX + đáp án ngắn gọn.
+              Đề này có <strong>${curTargets.length} câu sai / lưu ý</strong> chưa tách đề bài. Nhấn <strong>✨ AI tách ${curTargets.length} câu</strong> (nếu đã đính kèm file đề) hoặc <strong>📋 Dán JSON (0đ)</strong> để lưu nguyên văn đề bài KaTeX + đáp án ngắn gọn.
             </div>
           `}
         </div>`;
 
       // Bind events
-      hostEl.querySelector('#btn-ep-run-ai')?.addEventListener('click', async (e) => {
-        const btn = e.currentTarget;
-        const statusEl = hostEl.querySelector('#ep-ai-status');
-        btn.disabled = true;
-        if (statusEl) {
-          statusEl.textContent = `⏳ Đang đọc file đề & tách ${targets.length} câu sai / lưu ý...`;
-          statusEl.classList.remove('hidden', 'is-error');
-        }
+      hostEl.querySelector('#btn-ep-run-ai')?.addEventListener('click', async () => {
+        applyJobRunningUi(curTargets.length);
         try {
-          await runAiExtractForExam(exam, { onDone: () => paint() });
+          await runAiExtractForExam(exam);
         } catch (err) {
-          if (statusEl) {
-            statusEl.textContent = `⚠ ${err?.message || 'Không thể chạy AI tách đề.'}`;
-            statusEl.classList.remove('hidden');
-            statusEl.classList.add('is-error');
-          }
-          btn.disabled = false;
+          applyJobErrorUi(err?.message || 'Không thể chạy AI tách đề.');
         }
       });
 
@@ -2655,6 +3115,13 @@
         });
       });
 
+      hostEl.querySelectorAll('[data-ep-add-ans]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.dataset.epAddAns);
+          openEditQuestionModal(exam.id, idx, () => paint(), { focusAnswer: true });
+        });
+      });
+
       hostEl.querySelectorAll('[data-ep-del-q]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const idx = Number(btn.dataset.epDelQ);
@@ -2673,6 +3140,12 @@
           paint();
         });
       });
+
+      // If an AI extraction job is currently running for this exam, display progress immediately
+      const job = getAiExtractJob(exam.id);
+      if (job) {
+        applyJobRunningUi(job.targetCount);
+      }
 
       // Lazy render KaTeX strictly after escapeHtml DOM injection
       if (curList.length) {
@@ -2701,6 +3174,35 @@
         }).catch(() => {});
       }
     };
+
+    hostEl._epExtractCtx = {
+      examId: String(exam.id),
+      paint,
+      applyJobRunningUi,
+      applyJobErrorUi
+    };
+
+    if (!hostEl._epStatusBound) {
+      hostEl._epStatusBound = true;
+      const onExtractStatus = (e) => {
+        if (!hostEl.isConnected) {
+          window.removeEventListener('studyos:extract-status', onExtractStatus);
+          hostEl._epStatusBound = false;
+          return;
+        }
+        const ctx = hostEl._epExtractCtx;
+        if (!ctx || !e.detail || String(e.detail.examId) !== ctx.examId) return;
+        const st = e.detail.status;
+        if (st === 'running') {
+          ctx.applyJobRunningUi(e.detail.targetCount);
+        } else if (st === 'done') {
+          ctx.paint();
+        } else if (st === 'error') {
+          ctx.applyJobErrorUi(e.detail.message);
+        }
+      };
+      window.addEventListener('studyos:extract-status', onExtractStatus);
+    }
 
     paint();
   }
@@ -3322,6 +3824,14 @@
     normalizeScoringFlags,
     extractFlaggedItems,
     extractTargetQuestions,
+    syncManualAnswersFromExam,
+    getMissingExtractTargets,
+    // AI Job Tracking
+    isAiExtracting,
+    getAiExtractJob,
+    // LaTeX Repair & Auto-wrap
+    repairLatexText,
+    autoWrapBareLatex,
     // Phase 4 (USM): Bundle PDF scanner & range mapping
     extractExamNumberFromLabel,
     buildEvenRanges,

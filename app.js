@@ -3664,8 +3664,10 @@ function renderScoringEditor() {
                 <button type="button" class="ep-flag-btn ${isFlagged ? 'is-active' : ''}" data-hsg-flag="${idx}" title="Đánh dấu ⭐ Câu lưu ý">${isFlagged ? '★' : '☆'}</button>
                 ${lost ? `
                   <input type="text" class="wrong-note-input" data-hsg-note="${idx}" value="${escapeHtml(q.note || '')}" placeholder="Ghi lỗi mất điểm ${escapeHtml(qLabel)}..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+                  <input type="text" class="ep-manual-ans-input" data-hsg-ans="${idx}" value="${escapeHtml(q.manualAnswer || '')}" placeholder="Đáp số đúng..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
                 ` : (isFlagged ? `
                   <input type="text" class="wrong-note-input" data-hsg-flagnote="${idx}" value="${escapeHtml(q.flagNote || '')}" placeholder="⭐ Ghi chú lưu ý cho ${escapeHtml(qLabel)}..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+                  <input type="text" class="ep-manual-ans-input" data-hsg-ans="${idx}" value="${escapeHtml(q.manualAnswer || '')}" placeholder="Đáp số đúng..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
                 ` : `<span class="hsg-max-reached">Đạt tối đa</span>`)}
                 ${draftScoring.questions.length > 1 ? `<button type="button" class="btn-icon hsg-q-del-btn" data-hsg-del="${idx}" title="Xóa câu">✕</button>` : ''}
               </div>`;
@@ -3727,6 +3729,7 @@ function renderScoringEditor() {
                         `).join('')}
                       </div>
                       <input type="text" class="wrong-note-input" data-wrong-note="${meta.key}|${n}" value="${escapeHtml(w.note || '')}" placeholder="Ghi chú ngắn cho câu ${n}..." />
+                      <input type="text" class="ep-manual-ans-input ${meta.key === 'p1' ? 'is-compact' : ''}" data-wrong-ans="${meta.key}|${n}" value="${escapeHtml(w.manualAnswer || '')}" placeholder="${meta.key === 'p1' ? 'Đáp án (VD: B)' : 'Đáp án đúng...'}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
                     </div>`;
                 }).join('')}
               </div>
@@ -3739,6 +3742,7 @@ function renderScoringEditor() {
                     <div class="ep-flagged-row">
                       <span class="ep-flagged-label">⭐ Câu ${n} (Đúng)</span>
                       <input type="text" class="wrong-note-input" data-flag-note="${meta.key}|${n}" value="${escapeHtml((typeof f === 'object' ? f.note : '') || '')}" placeholder="Ghi chú lưu ý câu ${n} (VD: cách làm hay, suýt nhầm)..." />
+                      <input type="text" class="ep-manual-ans-input ${meta.key === 'p1' ? 'is-compact' : ''}" data-flag-ans="${meta.key}|${n}" value="${escapeHtml((typeof f === 'object' ? f.manualAnswer : '') || '')}" placeholder="${meta.key === 'p1' ? 'Đáp án (VD: B)' : 'Đáp án đúng...'}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
                     </div>`;
                 }).join('')}
               </div>
@@ -3777,11 +3781,13 @@ function renderScoringEditor() {
                         `).join('')}
                       </div>
                       <input type="text" class="wrong-note-input" data-tf-note="${n}" value="${escapeHtml(q.note || '')}" placeholder="Sai ý nào (a/b/c/d) & lý do..." />
+                      <input type="text" class="ep-manual-ans-input" data-tf-ans="${n}" value="${escapeHtml(q.manualAnswer || '')}" placeholder="Đáp án (VD: Đ-S-Đ-Đ)" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
                     </div>
                   ` : (isFl ? `
                     <div class="ep-flagged-row" style="margin-top:6px;">
                       <span class="ep-flagged-label">⭐ Lưu ý</span>
                       <input type="text" class="wrong-note-input" data-flag-note="p2|${n}" value="${escapeHtml((typeof flObj === 'object' ? flObj.note : '') || '')}" placeholder="Ghi chú lưu ý cho Câu ${n} Phần II..." />
+                      <input type="text" class="ep-manual-ans-input" data-flag-ans="p2|${n}" value="${escapeHtml((typeof flObj === 'object' ? flObj.manualAnswer : '') || '')}" placeholder="Đáp án (VD: Đ-S-Đ-Đ)" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
                     </div>
                   ` : '')}
                 </div>`;
@@ -6724,9 +6730,23 @@ function bindEvents() {
       return;
     }
 
+    const wrongAns = e.target.closest('[data-wrong-ans]');
+    if (wrongAns) {
+      const [partKey, qNum] = wrongAns.dataset.wrongAns.split('|');
+      if (draftScoring.parts[partKey]?.wrongs?.[qNum]) draftScoring.parts[partKey].wrongs[qNum].manualAnswer = wrongAns.value;
+      return;
+    }
+
     const tfNote = e.target.closest('[data-tf-note]');
     if (tfNote) {
       draftScoring.parts.p2.questions[tfNote.dataset.tfNote].note = tfNote.value;
+      return;
+    }
+
+    const tfAns = e.target.closest('[data-tf-ans]');
+    if (tfAns) {
+      const qNum = tfAns.dataset.tfAns;
+      if (draftScoring.parts?.p2?.questions?.[qNum]) draftScoring.parts.p2.questions[qNum].manualAnswer = tfAns.value;
       return;
     }
 
@@ -6776,8 +6796,20 @@ function bindEvents() {
       const part = draftScoring.parts?.[partKey];
       if (part) {
         if (!part.flagged || typeof part.flagged !== 'object') part.flagged = {};
-        if (!part.flagged[qNum] || typeof part.flagged[qNum] !== 'object') part.flagged[qNum] = { note: '' };
+        if (!part.flagged[qNum] || typeof part.flagged[qNum] !== 'object') part.flagged[qNum] = { note: '', manualAnswer: '' };
         part.flagged[qNum].note = flagNoteInp.value;
+      }
+      return;
+    }
+
+    const flagAnsInp = e.target.closest('[data-flag-ans]');
+    if (flagAnsInp) {
+      const [partKey, qNum] = flagAnsInp.dataset.flagAns.split('|');
+      const part = draftScoring.parts?.[partKey];
+      if (part) {
+        if (!part.flagged || typeof part.flagged !== 'object') part.flagged = {};
+        if (!part.flagged[qNum] || typeof part.flagged[qNum] !== 'object') part.flagged[qNum] = { note: '', manualAnswer: '' };
+        part.flagged[qNum].manualAnswer = flagAnsInp.value;
       }
       return;
     }
@@ -6786,6 +6818,13 @@ function bindEvents() {
     if (hsgFlagNote) {
       const idx = Number(hsgFlagNote.dataset.hsgFlagnote);
       if (draftScoring.questions?.[idx]) draftScoring.questions[idx].flagNote = hsgFlagNote.value;
+      return;
+    }
+
+    const hsgAns = e.target.closest('[data-hsg-ans]');
+    if (hsgAns) {
+      const idx = Number(hsgAns.dataset.hsgAns);
+      if (draftScoring.questions?.[idx]) draftScoring.questions[idx].manualAnswer = hsgAns.value;
       return;
     }
 
@@ -6951,6 +6990,7 @@ function bindEvents() {
     );
 
     saveState();
+    window.StudyOSExamPapers?.syncManualAnswersFromExam?.(payload);
     const commitPromise = Promise.resolve(window.StudyOSExamPapers?.commitDraftPaper?.(payload.id));
     activeExamMasteryRef = null;
     activeExamHsgSyncRef = null;
@@ -6984,6 +7024,10 @@ function bindEvents() {
         try {
           const targets = window.StudyOSExamPapers.extractTargetQuestions?.(savedExamSnapshot) || [];
           if (!targets.length) return;
+          const missing = typeof window.StudyOSExamPapers.getMissingExtractTargets === 'function'
+            ? window.StudyOSExamPapers.getMissingExtractTargets(savedExamSnapshot)
+            : targets;
+          if (!missing.length) return;
           const geminiCfg = window.StudyOSAuto?.getGeminiConfig?.() || {};
           if (!geminiCfg.apiKey) return;
           const src = await window.StudyOSExamPapers.resolveExamPaperSource?.(savedExamSnapshot);
@@ -6995,15 +7039,7 @@ function bindEvents() {
           });
           await window.StudyOSExamPapers.runAiExtractForExam(savedExamSnapshot, {
             silentIfNoSource: true,
-            silentIfNoKey: true,
-            onDone: () => {
-              if (activeExamDetailContext?.examId === savedExamSnapshot.id) {
-                const host = document.getElementById('ed-extracts-host');
-                if (host) {
-                  window.StudyOSExamPapers.renderExamDetailExtractsSection(host, savedExamSnapshot);
-                }
-              }
-            }
+            silentIfNoKey: true
           });
         } catch (err) {
           console.warn('[StudyOS] Auto AI extract skipped/failed:', err);

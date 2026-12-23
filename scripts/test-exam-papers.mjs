@@ -378,4 +378,196 @@ test('12. Phase 4 (USM): mastery-store paperBundleMeta normalize, set, findBundl
   assert.equal(M.findBundleMetaForExam(globalThis.state.exams[0]), null);
 });
 
+test('13. Mini-plan: repairLatexText & autoWrapBareLatex handle corrupted JSON escapes and bare commands without double-wrapping', () => {
+  assert.equal(EP.repairLatexText('\u000crac{1}{2}'), '$\\frac{1}{2}$');
+  assert.equal(EP.repairLatexText('\times'), '$\\times$');
+  assert.equal(EP.repairLatexText('\right)'), '\\right)');
+  assert.equal(EP.repairLatexText('\u0008eta'), '$\\beta$');
+  assert.equal(EP.repairLatexText('\neq'), '$\\neq$');
+
+  // Preserve Vietnamese words starting with o/u after tab/newline
+  assert.equal(EP.repairLatexText('\toi'), '\toi');
+  assert.equal(EP.repairLatexText('dòng 1\nở dòng 2'), 'dòng 1\nở dòng 2');
+
+  // Strip stray control chars & normalize non-standard trig commands
+  assert.equal(EP.repairLatexText('A\u0007B $\\sen x + \\tg x + \\cotg x + \\arctg x$'), 'AB $\\sin x + \\tan x + \\cot x + \\arctan x$');
+
+  // Nested bare fraction + sqrt wrapped without double-wrapping existing $...$ or $$...$$
+  const wrapped = EP.autoWrapBareLatex('Tính \\frac{\\sqrt{x+1}}{2} biết $\\frac{1}{3}$ và $$\\sqrt{2}$$ khi x \\neq 0.');
+  assert.equal(wrapped, 'Tính $\\frac{\\sqrt{x+1}}{2}$ biết $\\frac{1}{3}$ và $$\\sqrt{2}$$ khi x $\\neq$ 0.');
+
+  // Legacy data inside $...$ with \r+ight) stays single-wrapped
+  assert.equal(EP.repairLatexText('$\\left(\\frac{1}{2}\right)$'), '$\\left(\\frac{1}{2}\\right)$');
+});
+
+test('14. Mini-plan: extractTargetQuestions reads manualAnswer from P1, P2, P3, and HSG (wrong & flagged-only)', () => {
+  const tnExam = {
+    id: 'ex_manual_tn',
+    subject: 'toan',
+    scoring: {
+      mode: 'tn',
+      parts: {
+        p1: {
+          score: 4.25,
+          wrongs: { 2: { level: 'TH', note: 'Sai dấu', manualAnswer: 'C' } },
+          flagged: { 5: { note: 'Suýt nhầm', manualAnswer: 'A' } }
+        },
+        p2: {
+          score: 3.1,
+          questions: {
+            1: { correctItems: 3, level: 'VDT', note: 'Sai ý d', manualAnswer: 'Đ-S-Đ-Đ' },
+            2: { correctItems: 4, level: 'VDT', note: '' }
+          },
+          flagged: { 2: { note: 'Câu hay', manualAnswer: 'S-Đ-Đ-S' } }
+        },
+        p3: {
+          score: 2.5,
+          wrongs: { 3: { level: 'VD', note: '', manualAnswer: '12,5' } },
+          flagged: { 4: { note: 'Cách bấm nhanh', manualAnswer: '3/4' } }
+        }
+      }
+    }
+  };
+  const targets = EP.extractTargetQuestions(tnExam);
+  const byUid = Object.fromEntries(targets.map(t => [t.uid, t]));
+  assert.equal(byUid.p1_2.manualAnswer, 'C');
+  assert.equal(byUid.p1_5.manualAnswer, 'A');
+  assert.equal(byUid.p2_1.manualAnswer, 'Đ-S-Đ-Đ');
+  assert.equal(byUid.p2_2.manualAnswer, 'S-Đ-Đ-S');
+  assert.equal(byUid.p3_3.manualAnswer, '12,5');
+  assert.equal(byUid.p3_4.manualAnswer, '3/4');
+
+  const hsgExam = {
+    id: 'ex_manual_hsg',
+    subject: 'hsg',
+    scoring: {
+      mode: 'hsg',
+      maxScore: 20,
+      questions: [
+        { num: 1, label: 'Câu 1', max: 4, score: 4, flagged: true, flagNote: 'Hay', manualAnswer: 'x=2' },
+        { num: 2, label: 'Câu 2', max: 4, score: 2, note: 'Thiếu TH', manualAnswer: 'm>1' }
+      ]
+    }
+  };
+  const hsgTargets = EP.extractTargetQuestions(hsgExam);
+  assert.equal(hsgTargets.find(t => t.uid === 'hsg_1').manualAnswer, 'x=2');
+  assert.equal(hsgTargets.find(t => t.uid === 'hsg_2').manualAnswer, 'm>1');
+});
+
+test('15. Mini-plan: manualAnswer has absolute priority over AI in normalize & syncManualAnswersFromExam', () => {
+  EP.importExtractsData({ itemsByExamId: {}, tombstones: {}, updatedAt: 1000 });
+
+  const targets = [
+    { uid: 'p1_1', part: 'p1', num: 1, label: 'Phần I · Câu 1', isWrong: true, isFlagged: false, userNote: '', manualAnswer: 'B' },
+    { uid: 'p1_2', part: 'p1', num: 2, label: 'Phần I · Câu 2', isWrong: true, isFlagged: false, userNote: '', manualAnswer: '' },
+    { uid: 'p1_3', part: 'p1', num: 3, label: 'Phần I · Câu 3', isWrong: true, isFlagged: false, userNote: '', manualAnswer: '' }
+  ];
+  const existingQuestions = [
+    { uid: 'p1_2', part: 'p1', num: 2, label: 'Phần I · Câu 2', isWrong: true, isFlagged: false, stemLatex: 'Q2', options: [], answerShort: 'D', manualAnswer: 'D', aiAnswer: 'A', answerSource: 'manual' }
+  ];
+  const parsed = {
+    questions: [
+      { uid: 'p1_1', stemLatex: 'Q1 \u000crac{1}{2}', options: ['A. 1', 'B. 2'], answerShort: 'A' },
+      { uid: 'p1_2', stemLatex: 'Q2 updated', options: ['A. 1', 'D. 4'], answerShort: 'C' },
+      { uid: 'p1_3', stemLatex: 'Q3', options: ['A. 1', 'B. 2'], answerShort: 'C' }
+    ]
+  };
+
+  const out = EP.normalizeExtractedQuestionsResponse(parsed, targets, { existingQuestions });
+  // p1_1: target manualAnswer 'B' beats AI 'A', while keeping aiAnswer 'A'
+  assert.equal(out[0].manualAnswer, 'B');
+  assert.equal(out[0].aiAnswer, 'A');
+  assert.equal(out[0].answerShort, 'B');
+  assert.equal(out[0].answerSource, 'manual');
+  assert.equal(out[0].stemLatex, 'Q1 $\\frac{1}{2}$');
+
+  // p1_2: existing manualAnswer 'D' beats new AI 'C', updates aiAnswer to 'C'
+  assert.equal(out[1].manualAnswer, 'D');
+  assert.equal(out[1].aiAnswer, 'C');
+  assert.equal(out[1].answerShort, 'D');
+  assert.equal(out[1].answerSource, 'manual');
+
+  // p1_3: no manual answer -> uses AI 'C'
+  assert.equal(out[2].manualAnswer, '');
+  assert.equal(out[2].aiAnswer, 'C');
+  assert.equal(out[2].answerShort, 'C');
+  assert.equal(out[2].answerSource, 'ai');
+
+  // Save and test syncManualAnswersFromExam (override AI, then explicitly clear to restore AI)
+  EP.upsertExtract('ex_sync_ans', { sourceKind: 'gemini', model: 'gemini-2.5-flash', questions: out }, { updatedAt: 2000 });
+  const examOverride = {
+    id: 'ex_sync_ans',
+    subject: 'toan',
+    scoring: {
+      mode: 'tn',
+      parts: {
+        p1: {
+          score: 3,
+          wrongs: {
+            1: { level: 'TH', note: '', manualAnswer: 'B' },
+            2: { level: 'TH', note: '', manualAnswer: '' }, // explicitly cleared -> restore aiAnswer 'C'
+            3: { level: 'TH', note: '', manualAnswer: 'A' }  // newly entered -> override aiAnswer 'C'
+          },
+          flagged: {}
+        }
+      }
+    }
+  };
+  const synced = EP.syncManualAnswersFromExam(examOverride);
+  assert.ok(synced);
+  const q2 = synced.questions.find(q => q.uid === 'p1_2');
+  const q3 = synced.questions.find(q => q.uid === 'p1_3');
+  assert.equal(q2.answerSource, 'ai');
+  assert.equal(q2.answerShort, 'C');
+  assert.equal(q3.answerSource, 'manual');
+  assert.equal(q3.answerShort, 'A');
+  assert.equal(q3.aiAnswer, 'C');
+  // Calling again with no changes returns null
+  assert.equal(EP.syncManualAnswersFromExam(examOverride), null);
+});
+
+test('16. Mini-plan: getMissingExtractTargets detects missing vs complete extracted questions', () => {
+  EP.importExtractsData({ itemsByExamId: {}, tombstones: {}, updatedAt: 1000 });
+  const exam = {
+    id: 'ex_missing_1',
+    subject: 'toan',
+    scoring: {
+      mode: 'tn',
+      parts: {
+        p1: {
+          score: 4,
+          wrongs: {
+            1: { level: 'NB', note: '' },
+            4: { level: 'TH', note: '' }
+          },
+          flagged: { 7: { note: 'Hay' } }
+        }
+      }
+    }
+  };
+  // Nothing extracted yet -> all 3 missing
+  assert.deepEqual(EP.getMissingExtractTargets(exam).map(t => t.uid), ['p1_1', 'p1_4', 'p1_7']);
+
+  // Partial extract -> only missing remaining ones
+  EP.upsertExtract('ex_missing_1', {
+    sourceKind: 'gemini',
+    questions: [
+      { uid: 'p1_1', part: 'p1', num: 1, stemLatex: 'Q1', options: [], answerShort: 'A' },
+      { uid: 'p1_7', part: 'p1', num: 7, stemLatex: 'Q7', options: [], answerShort: 'D' }
+    ]
+  });
+  assert.deepEqual(EP.getMissingExtractTargets(exam).map(t => t.uid), ['p1_4']);
+
+  // Complete extract -> empty
+  EP.upsertExtract('ex_missing_1', {
+    sourceKind: 'gemini',
+    questions: [
+      { uid: 'p1_1', part: 'p1', num: 1, stemLatex: 'Q1', options: [], answerShort: 'A' },
+      { uid: 'p1_4', part: 'p1', num: 4, stemLatex: 'Q4', options: [], answerShort: 'B' },
+      { uid: 'p1_7', part: 'p1', num: 7, stemLatex: 'Q7', options: [], answerShort: 'D' }
+    ]
+  });
+  assert.deepEqual(EP.getMissingExtractTargets(exam), []);
+});
+
 console.log(`All ${passed} exam-papers tests passed!`);
