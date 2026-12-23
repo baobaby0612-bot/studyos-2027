@@ -3624,3 +3624,169 @@ body:not([data-motion="off"]) .pomo-parallel-pill[data-state="flow-sync"] .pomo-
   }
 }
 
+/* ============================================================================
+   PHASE 1 — COMPACT EXAM ROOM & TOP-RIGHT PARALLEL FOCUS CORNER BUTTON
+   ============================================================================ */
+#pomo-parallel-pill {
+  display: none !important;
+}
+
+.pomo-parallel-corner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(159, 133, 247, 0.42);
+  background: rgba(18, 19, 27, 0.78);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #e6e3ff;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+.pomo-parallel-corner.hidden {
+  display: none !important;
+}
+.pomo-parallel-corner:hover {
+  background: rgba(159, 133, 247, 0.24);
+  border-color: rgba(159, 133, 247, 0.72);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+.pomo-parallel-corner[data-state="flow-sync"],
+.pomo-parallel-corner[data-state="flow-wait"] {
+  border-color: rgba(138, 180, 248, 0.48);
+  color: #d6e6ff;
+}
+.pomo-parallel-corner[data-state="flow-sync"]:hover,
+.pomo-parallel-corner[data-state="flow-wait"]:hover {
+  background: rgba(138, 180, 248, 0.24);
+  border-color: rgba(138, 180, 248, 0.78);
+}
+.pomo-parallel-corner[data-state="done"] {
+  border-color: rgba(129, 201, 149, 0.54);
+  background: rgba(20, 34, 26, 0.84);
+  color: #bbf0ca;
+}
+.pomo-parallel-corner[data-state="done"]:hover {
+  background: rgba(129, 201, 149, 0.26);
+  border-color: rgba(129, 201, 149, 0.82);
+}
+
+.pomo-corner-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #a084f8;
+  flex-shrink: 0;
+}
+.pomo-parallel-corner[data-state="flow-sync"] .pomo-corner-dot,
+.pomo-parallel-corner[data-state="flow-wait"] .pomo-corner-dot {
+  background: #8ab4f8;
+}
+.pomo-parallel-corner[data-state="done"] .pomo-corner-dot {
+  background: #81c995;
+}
+body:not([data-motion="off"]) .pomo-parallel-corner[data-state="focus-sync"] .pomo-corner-dot,
+body:not([data-motion="off"]) .pomo-parallel-corner[data-state="flow-sync"] .pomo-corner-dot {
+  animation: pomoParallelPulse 1.6s ease-in-out infinite;
+}
+
+/* Compact vertical rhythm for Exam mode so everything fits cleanly in 1280x800 (and 1280x720) */
+#view-pomodoro[data-pomo-appmode="exam"] .pomo-stage {
+  padding: 14px 24px 16px;
+}
+#view-pomodoro[data-pomo-appmode="exam"] .pomo-stage-top {
+  gap: 8px;
+}
+#view-pomodoro[data-pomo-appmode="exam"] .pomo-center-wrap {
+  gap: 12px;
+}
+#view-pomodoro[data-pomo-appmode="exam"] .pomo-ring-box {
+  width: 316px;
+  height: 316px;
+}
+#view-pomodoro[data-pomo-appmode="exam"] .pomo-ring-box[data-clock-style="flip"],
+#view-pomodoro[data-pomo-appmode="exam"] .pomo-ring-box[data-clock-style="minimal"] {
+  height: auto;
+  min-height: 220px;
+}
+#view-pomodoro[data-pomo-appmode="exam"] .pomo-exam-prep-host {
+  max-width: 500px;
+  margin-top: 0;
+}
+#view-pomodoro[data-pomo-appmode="exam"] .pomo-exam-prep-card {
+  padding: 10px 14px;
+  gap: 9px;
+}
+#view-pomodoro[data-pomo-appmode="exam"] .pomo-quote {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+@media (max-height: 760px) {
+  #view-pomodoro[data-pomo-appmode="exam"] .pomo-ring-box {
+    width: 280px;
+    height: 280px;
+  }
+  #view-pomodoro[data-pomo-appmode="exam"] .pomo-center-wrap {
+    gap: 10px;
+  }
+  #view-pomodoro[data-pomo-appmode="exam"] .pomo-quote {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  #view-pomodoro[data-pomo-appmode="exam"] .pomo-stage {
+    padding: 92px 12px 14px;
+  }
+  #view-pomodoro[data-pomo-appmode="exam"] .pomo-ring-box {
+    width: 244px;
+    height: 244px;
+  }
+  .pomo-parallel-corner {
+    height: 28px;
+    padding: 0 8px;
+    font-size: 10.5px;
+    gap: 5px;
+  }
+}
+
+@media (max-width: 640px) {
+  #view-pomodoro[data-pomo-appmode="exam"] .pomo-stage {
+    padding: 92px 12px 12px;
+  }
+  #view-pomodoro[data-pomo-appmode="exam"] .pomo-stage-top {
+    padding-top: 0;
+    gap: 6px;
+  }
+  #view-pomodoro[data-pomo-appmode="exam"] .pomo-ring-box {
+    width: 232px;
+    height: 232px;
+  }
+  #view-pomodoro[data-pomo-appmode="exam"] .pomo-center-wrap {
+    gap: 10px;
+  }
+  #view-pomodoro[data-pomo-appmode="exam"] .pomo-quote {
+    display: none;
+  }
+  .pomo-parallel-corner {
+    max-width: 112px;
+    overflow: hidden;
+  }
+  .pomo-parallel-corner-time {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+

@@ -20,6 +20,11 @@
   let activeVideoId = '';
   let hasPlayedCurrent = false;
   let activeTab = 'youtube'; // 'youtube' | 'ambient'
+  let needsModeResync = false;
+  let modeResyncTimer = null;
+  let lastLibRenderSig = '';
+  let lastConfirmSig = '';
+  let panelSkeletonReady = false;
 
   // ---------- state ----------
   function music() {
@@ -165,6 +170,31 @@
     return apiPromise;
   }
 
+  function syncPlayerModes() {
+    const m = music();
+    const it = currentItem();
+    if (!m || !it || it.type !== 'playlist' || !player) {
+      return false;
+    }
+    try {
+      if (typeof player.setShuffle === 'function') player.setShuffle(Boolean(m.shuffle));
+      if (typeof player.setLoop === 'function') player.setLoop(m.loop === 'all');
+      needsModeResync = false;
+      return true;
+    } catch (e) {
+      needsModeResync = true;
+      return false;
+    }
+  }
+
+  function scheduleModeResync(delayMs) {
+    clearTimeout(modeResyncTimer);
+    modeResyncTimer = setTimeout(() => {
+      modeResyncTimer = null;
+      syncPlayerModes();
+    }, delayMs || 150);
+  }
+
   function cueSavedTrack() {
     const m = music();
     const it = currentItem();
@@ -180,14 +210,17 @@
           if (found >= 0) idx = found;
         }
         activePlaylistIndex = idx;
+        needsModeResync = true;
         player.cuePlaylist({ list: it.ytId, listType: 'playlist', index: idx, startSeconds: startSec });
-        player.setShuffle(!!m.shuffle);
-        player.setLoop(m.loop === 'all');
+        syncPlayerModes();
+        scheduleModeResync(150);
       } else {
         player.cueVideoById({ videoId: it.ytId, startSeconds: startSec });
       }
       applyVolume();
-    } catch (e) { /* ignore */ }
+    } catch (e) {
+      needsModeResync = true;
+    }
   }
 
   function ensurePlayer() {
@@ -204,7 +237,7 @@
         height: '1', width: '1',
         playerVars: { playsinline: 1, controls: 0, disablekb: 1, rel: 0 },
         events: {
-          onReady: () => { applyVolume(); cueSavedTrack(); resolve(player); },
+          onReady: () => { applyVolume(); cueSavedTrack(); syncPlayerModes(); resolve(player); },
           onStateChange: onPlayerState,
           onError: onPlayerError
         }
@@ -219,7 +252,13 @@
     const m = music();
     const it = currentItem();
     isPlaying = e.data === S.PLAYING || e.data === S.BUFFERING;
-    if (e.data === S.PLAYING) {
+    if (e.data === S.CUED) {
+      if (it && it.type === 'playlist') {
+        syncPlayerModes();
+        scheduleModeResync(150);
+      }
+    } else if (e.data === S.PLAYING) {
+      const wasFirstPlay = !hasPlayedCurrent;
       hasPlayedCurrent = true;
       try {
         const data = player.getVideoData ? player.getVideoData() : null;
@@ -242,6 +281,10 @@
           }
         }
       } catch (err) { /* ignore */ }
+      if (it && it.type === 'playlist' && (wasFirstPlay || needsModeResync)) {
+        syncPlayerModes();
+        scheduleModeResync(150);
+      }
       fillTracksFromPlayer();
       savePlaybackProgress(false);
     } else if (e.data === S.PAUSED) {
@@ -265,17 +308,28 @@
   function onEnded() {
     const it = currentItem();
     const m = music();
-    if (!it || !m) return;
+    if (!it || !m || !player) return;
     if (m.loop === 'one') {
       if (it.type === 'playlist') {
         try {
-          if (activePlaylistIndex >= 0 && typeof player.playVideoAt === 'function') {
+          if (typeof player.setLoop === 'function') player.setLoop(false);
+          const curVid = currentVideoId();
+          const shifted = Boolean(activeVideoId && curVid && curVid !== activeVideoId);
+          if (shifted && activePlaylistIndex >= 0 && typeof player.playVideoAt === 'function') {
             player.playVideoAt(activePlaylistIndex);
-          } else {
+          } else if (typeof player.seekTo === 'function' && typeof player.playVideo === 'function') {
             player.seekTo(0, true);
             player.playVideo();
+          } else if (activePlaylistIndex >= 0 && typeof player.playVideoAt === 'function') {
+            player.playVideoAt(activePlaylistIndex);
           }
-        } catch (e) { /* ignore */ }
+        } catch (e) {
+          try {
+            if (activePlaylistIndex >= 0 && typeof player.playVideoAt === 'function') {
+              player.playVideoAt(activePlaylistIndex);
+            }
+          } catch (e2) { /* ignore */ }
+        }
       } else {
         try {
           player.seekTo(0, true);
@@ -364,9 +418,10 @@
     }
     playerLoadedLibId = id;
     if (it.type === 'playlist') {
+      needsModeResync = true;
       player.loadPlaylist({ list: it.ytId, listType: 'playlist', index: idx, startSeconds: startSec });
-      player.setShuffle(!!m.shuffle);
-      player.setLoop(m.loop === 'all');
+      syncPlayerModes();
+      scheduleModeResync(150);
     } else {
       player.loadVideoById({ videoId: it.ytId, startSeconds: startSec });
     }
@@ -534,132 +589,221 @@
     positionPanel();
   }
 
-  function renderPanel() {
-    if (!panelEl) return;
-    const ytPane = panelEl.querySelector('#music-tab-youtube');
+  function computeLibRenderSig(m, curVid) {
+    const itemsSig = m.library.map(x => {
+      const isExp = expanded.has(x.id) ? 1 : 0;
+      const trackSig = isExp && x.items
+        ? x.items.map(t => `${t.vid}:${t.title || ''}`).join(',')
+        : (x.items ? x.items.length : 0);
+      return `${x.id}|${x.type}|${x.title}|${x.id === m.currentLibId ? 1 : 0}|${isExp}|${trackSig}`;
+    }).join(';;');
+    return `${curVid || ''}||${m.currentLibId || ''}||${itemsSig}`;
+  }
+
+  function ensurePanelSkeleton(ytPane) {
+    if (panelSkeletonReady && ytPane.querySelector('.music-bar')) return;
+    ytPane.innerHTML = `
+      <div class="music-add">
+        <input id="music-url" type="text" placeholder="Dán link video / playlist YouTube..." value="" />
+        <button id="music-add-btn" type="button">Thêm</button>
+      </div>
+      <div class="music-msg"></div>
+      <div class="music-now"><span class="music-now-title">Chưa chọn bài nào</span><small class="music-now-sub"></small></div>
+      <div class="music-bar">
+        <button id="music-shuffle" type="button" title="Ngẫu nhiên: Tắt" aria-label="Ngẫu nhiên: Tắt" aria-pressed="false">${IC.shuffle}</button>
+        <button id="music-prev" type="button" title="Bài trước" aria-label="Bài trước">${IC.prev}</button>
+        <button id="music-play" type="button" class="main" title="Phát / Tạm dừng" aria-label="Phát">${IC.play}</button>
+        <button id="music-next" type="button" title="Bài sau" aria-label="Bài sau">${IC.next}</button>
+        <button id="music-loop" type="button" title="Lặp tất cả" aria-label="Lặp tất cả" data-loop-mode="all">${IC.loop}</button>
+      </div>
+      <div class="music-seek"><span id="music-cur">0:00</span><input id="music-seek" type="range" min="0" max="0" value="0" step="1" disabled /><span id="music-dur">--:--</span></div>
+      <div class="music-vol"><button id="music-mute" type="button" title="Tắt / bật tiếng" aria-label="Tắt tiếng">${IC.vol}</button><input id="music-volume" type="range" min="0" max="100" value="60" /><span id="music-vol-label">60%</span></div>
+      <div class="music-lib"></div>
+    `;
+
+    const input = ytPane.querySelector('#music-url');
+    const doAdd = () => { const v = input.value; input.value = ''; addLink(v); };
+    ytPane.querySelector('#music-add-btn').onclick = doAdd;
+    input.onkeydown = (e) => { if (e.key === 'Enter') doAdd(); e.stopPropagation(); };
+
+    ytPane.querySelector('#music-play').onclick = togglePlay;
+    ytPane.querySelector('#music-next').onclick = () => step(1, false);
+    ytPane.querySelector('#music-prev').onclick = () => step(-1, false);
+
+    ytPane.querySelector('#music-shuffle').onclick = () => {
+      const m = music();
+      if (!m) return;
+      m.shuffle = !m.shuffle;
+      needsModeResync = true;
+      updateControlsInPlace(ytPane);
+      persist();
+      syncPlayerModes();
+    };
+
+    ytPane.querySelector('#music-loop').onclick = () => {
+      const m = music();
+      if (!m) return;
+      m.loop = m.loop === 'all' ? 'one' : m.loop === 'one' ? 'off' : 'all';
+      needsModeResync = true;
+      updateControlsInPlace(ytPane);
+      persist();
+      syncPlayerModes();
+    };
+
+    const seek = ytPane.querySelector('#music-seek');
+    seek.oninput = () => {
+      seeking = true;
+      const curEl = ytPane.querySelector('#music-cur');
+      if (curEl) curEl.textContent = fmtTime(Number(seek.value));
+    };
+    seek.onchange = () => {
+      const m = music();
+      const targetSec = Number(seek.value);
+      try { if (player && player.seekTo) player.seekTo(targetSec, true); } catch (e) { /* ignore */ }
+      if (m) m.currentTime = Math.max(0, Math.floor(targetSec || 0));
+      persist();
+      seeking = false;
+    };
+
+    ytPane.querySelector('#music-mute').onclick = () => {
+      const m = music();
+      if (!m) return;
+      m.muted = !m.muted;
+      applyVolume();
+      updateControlsInPlace(ytPane);
+      persist();
+    };
+
+    ytPane.querySelector('#music-volume').oninput = (e) => {
+      const m = music();
+      if (!m) return;
+      m.volume = Number(e.target.value);
+      if (m.muted) {
+        m.muted = false;
+      }
+      applyVolume();
+      updateControlsInPlace(ytPane);
+      persist();
+    };
+
+    panelSkeletonReady = true;
+    lastLibRenderSig = '';
+    lastConfirmSig = '';
+  }
+
+  function updateControlsInPlace(ytPane) {
     if (!ytPane) return;
     const m = music();
+    if (!m) return;
     const it = currentItem();
-    const typedValue = ytPane.querySelector('#music-url')?.value || '';
-    const libScroll = ytPane.querySelector('.music-lib')?.scrollTop || 0;
     const curVid = currentVideoId() || m.currentVid || '';
 
-    const lib = m.library.length
-      ? m.library.map(x => `
-          <div class="music-group">
-            <div class="music-item ${x.id === m.currentLibId ? 'active' : ''}" data-play="${x.id}">
-              <span class="t" title="${esc(x.title)}">${esc(x.title)}</span>
-              <span class="k">${x.type === 'playlist' ? (x.items && x.items.length ? x.items.length + ' bài' : 'Playlist') : 'Video'}</span>
-              ${x.type === 'playlist' ? `<button class="x chev ${expanded.has(x.id) ? 'open' : ''}" data-expand="${x.id}" title="Xem danh sách bài">${IC.chevron}</button>` : ''}
-              <button class="x" data-del="${x.id}" title="Xóa">✕</button>
-            </div>
-            ${x.type === 'playlist' ? trackListHtml(x, curVid) : ''}
-          </div>`).join('')
-      : '<div class="music-empty">Chưa có nhạc. Dán link YouTube ở trên để thêm.</div>';
+    const msgEl = ytPane.querySelector('.music-msg');
+    if (msgEl) {
+      msgEl.className = 'music-msg' + (msg.ok ? ' ok' : '');
+      if (msgEl.textContent !== msg.text) msgEl.textContent = msg.text;
+    }
 
     let pos = '';
     if (it && it.type === 'playlist' && it.items && it.items.length) {
       const i = it.items.findIndex(t => t.vid === curVid);
       if (i >= 0) pos = ` · ${i + 1}/${it.items.length}`;
     }
+    const nowTitleEl = ytPane.querySelector('.music-now-title');
+    const nowSubEl = ytPane.querySelector('.music-now-sub');
+    const desiredTitle = it ? (nowTitle || it.title) : 'Chưa chọn bài nào';
+    const desiredSub = it ? ((isPlaying ? 'Đang phát' : 'Tạm dừng') + pos) : '';
+    if (nowTitleEl && nowTitleEl.textContent !== desiredTitle) nowTitleEl.textContent = desiredTitle;
+    if (nowSubEl && nowSubEl.textContent !== desiredSub) nowSubEl.textContent = desiredSub;
 
-    ytPane.innerHTML = `
-      <div class="music-add">
-        <input id="music-url" type="text" placeholder="Dán link video / playlist YouTube..." value="${esc(typedValue)}" />
-        <button id="music-add-btn">Thêm</button>
-      </div>
-      <div class="music-msg ${msg.ok ? 'ok' : ''}">${esc(msg.text)}</div>
-      <div class="music-now">${it ? esc(nowTitle || it.title) : 'Chưa chọn bài nào'}
-        <small>${it ? (isPlaying ? 'Đang phát' : 'Tạm dừng') + esc(pos) : ''}</small></div>
-      <div class="music-bar">
-        <button id="music-shuffle" class="${m.shuffle ? 'on' : ''}" title="Phát ngẫu nhiên">${IC.shuffle}</button>
-        <button id="music-prev" title="Bài trước">${IC.prev}</button>
-        <button id="music-play" class="main" title="Phát / Tạm dừng">${isPlaying ? IC.pause : IC.play}</button>
-        <button id="music-next" title="Bài sau">${IC.next}</button>
-        <button id="music-loop" class="${m.loop !== 'off' ? 'on' : ''}" title="Lặp lại">${m.loop === 'one' ? IC.loopOne : IC.loop}</button>
-      </div>
-      <div class="music-seek"><span id="music-cur">0:00</span><input id="music-seek" type="range" min="0" max="0" value="0" step="1" disabled /><span id="music-dur">--:--</span></div>
-      <div class="music-vol"><button id="music-mute" class="${m.muted ? 'muted' : ''}" title="Tắt / bật tiếng">${m.muted ? IC.mute : IC.vol}</button><input id="music-volume" type="range" min="0" max="100" value="${m.volume}" /><span id="music-vol-label">${m.volume}%</span></div>
-      <div class="music-lib">${lib}</div>
-    `;
-    const confirmHost = panelEl.querySelector('#music-confirm-host');
-    if (confirmHost) confirmHost.innerHTML = pendingDelete ? confirmHtml() : '';
+    const playBtn = ytPane.querySelector('#music-play');
+    if (playBtn) {
+      const playKey = isPlaying ? 'pause' : 'play';
+      if (playBtn.dataset.icon !== playKey) {
+        playBtn.innerHTML = isPlaying ? IC.pause : IC.play;
+        playBtn.dataset.icon = playKey;
+      }
+      const playLbl = isPlaying ? 'Tạm dừng' : 'Phát';
+      playBtn.setAttribute('aria-label', playLbl);
+      playBtn.title = 'Phát / Tạm dừng';
+    }
 
-    const libEl = ytPane.querySelector('.music-lib');
-    if (libEl) libEl.scrollTop = libScroll;
-    bindPanel();
-    updateTimeline();
+    const shuffleBtn = ytPane.querySelector('#music-shuffle');
+    if (shuffleBtn) {
+      const shufOn = Boolean(m.shuffle);
+      const shufLabel = shufOn ? 'Ngẫu nhiên: Bật' : 'Ngẫu nhiên: Tắt';
+      shuffleBtn.classList.toggle('on', shufOn);
+      shuffleBtn.title = shufLabel;
+      shuffleBtn.setAttribute('aria-label', shufLabel);
+      shuffleBtn.setAttribute('aria-pressed', shufOn ? 'true' : 'false');
+    }
+
+    const loopBtn = ytPane.querySelector('#music-loop');
+    if (loopBtn) {
+      const loopMode = m.loop === 'one' ? 'one' : m.loop === 'off' ? 'off' : 'all';
+      const loopLabel = loopMode === 'all' ? 'Lặp tất cả' : loopMode === 'one' ? 'Lặp 1 bài' : 'Tắt lặp';
+      const loopIconKey = loopMode === 'one' ? 'loopOne' : 'loop';
+      loopBtn.classList.toggle('on', loopMode !== 'off');
+      if (loopBtn.dataset.icon !== loopIconKey) {
+        loopBtn.innerHTML = loopMode === 'one' ? IC.loopOne : IC.loop;
+        loopBtn.dataset.icon = loopIconKey;
+      }
+      loopBtn.dataset.loopMode = loopMode;
+      loopBtn.title = loopLabel;
+      loopBtn.setAttribute('aria-label', loopLabel);
+      loopBtn.setAttribute('aria-pressed', loopMode !== 'off' ? 'true' : 'false');
+    }
+
+    const muteBtn = ytPane.querySelector('#music-mute');
+    if (muteBtn) {
+      const muted = Boolean(m.muted);
+      const muteKey = muted ? 'mute' : 'vol';
+      muteBtn.classList.toggle('muted', muted);
+      if (muteBtn.dataset.icon !== muteKey) {
+        muteBtn.innerHTML = muted ? IC.mute : IC.vol;
+        muteBtn.dataset.icon = muteKey;
+      }
+      muteBtn.setAttribute('aria-label', muted ? 'Bật tiếng' : 'Tắt tiếng');
+    }
+
+    const volInput = ytPane.querySelector('#music-volume');
+    if (volInput && document.activeElement !== volInput && String(volInput.value) !== String(m.volume)) {
+      volInput.value = String(m.volume);
+    }
+    const volLabel = ytPane.querySelector('#music-vol-label');
+    const volText = m.volume + '%';
+    if (volLabel && volLabel.textContent !== volText) volLabel.textContent = volText;
   }
 
-  function bindPanel() {
-    const m = music();
-    const ytPane = panelEl.querySelector('#music-tab-youtube');
-    if (!ytPane) return;
-    const q = (s) => panelEl.querySelector(s);
-    const input = ytPane.querySelector('#music-url');
-    const doAdd = () => { const v = input.value; input.value = ''; addLink(v); };
-    ytPane.querySelector('#music-add-btn').onclick = doAdd;
-    input.onkeydown = (e) => { if (e.key === 'Enter') doAdd(); e.stopPropagation(); };
-    if (q('#music-cf-ok')) {
-      q('#music-cf-cancel').onclick = () => { pendingDelete = null; renderPanel(); };
-      q('[data-cf-bg]').onclick = (e) => { if (e.target.hasAttribute('data-cf-bg')) { pendingDelete = null; renderPanel(); } };
-      q('#music-cf-ok').onclick = () => { const id = pendingDelete; pendingDelete = null; removeItem(id); };
-    }
-    ytPane.querySelector('#music-play').onclick = togglePlay;
-    ytPane.querySelector('#music-next').onclick = () => step(1, false);
-    ytPane.querySelector('#music-prev').onclick = () => step(-1, false);
-    ytPane.querySelector('#music-shuffle').onclick = () => {
-      m.shuffle = !m.shuffle; persist();
-      try { const it = currentItem(); if (player && it && it.type === 'playlist') player.setShuffle(m.shuffle); } catch (e) { /* ignore */ }
-      renderPanel();
-    };
-    ytPane.querySelector('#music-loop').onclick = () => {
-      m.loop = m.loop === 'all' ? 'one' : m.loop === 'one' ? 'off' : 'all';
-      persist();
-      try { const it = currentItem(); if (player && it && it.type === 'playlist') player.setLoop(m.loop === 'all'); } catch (e) { /* ignore */ }
-      renderPanel();
-    };
-    const seek = ytPane.querySelector('#music-seek');
-    seek.oninput = () => { seeking = true; ytPane.querySelector('#music-cur').textContent = fmtTime(Number(seek.value)); };
-    seek.onchange = () => {
-      const targetSec = Number(seek.value);
-      try { if (player && player.seekTo) player.seekTo(targetSec, true); } catch (e) { /* ignore */ }
-      m.currentTime = Math.max(0, Math.floor(targetSec || 0));
-      persist();
-      seeking = false;
-    };
-    ytPane.querySelector('#music-mute').onclick = () => { m.muted = !m.muted; applyVolume(); persist(); renderPanel(); };
-    ytPane.querySelector('#music-volume').oninput = (e) => {
-      m.volume = Number(e.target.value);
-      if (m.muted) { m.muted = false; const mb = ytPane.querySelector('#music-mute'); mb.classList.remove('muted'); mb.innerHTML = IC.vol; }
-      applyVolume();
-      const vl = ytPane.querySelector('#music-vol-label'); if (vl) vl.textContent = m.volume + '%';
-      persist();
-    };
-    ytPane.querySelectorAll('[data-play]').forEach(el => {
+  function bindLibraryItems(libEl) {
+    if (!libEl) return;
+    libEl.querySelectorAll('[data-play]').forEach(el => {
       el.onclick = (e) => {
         if (e.target.closest('[data-del]') || e.target.closest('[data-expand]')) return;
         playItem(el.dataset.play, 0, 0);
       };
     });
-    ytPane.querySelectorAll('[data-del]').forEach(el => {
+    libEl.querySelectorAll('[data-del]').forEach(el => {
       el.onclick = (e) => { e.stopPropagation(); pendingDelete = el.dataset.del; renderPanel(); };
     });
-    ytPane.querySelectorAll('[data-expand]').forEach(el => {
+    libEl.querySelectorAll('[data-expand]').forEach(el => {
       el.onclick = (e) => {
         e.stopPropagation();
+        const m = music();
         const id = el.dataset.expand;
         if (expanded.has(id)) expanded.delete(id);
         else {
           expanded.add(id);
-          const it = m.library.find(x => x.id === id);
+          const it = m && m.library.find(x => x.id === id);
           if (it) ensureTracks(it);
         }
         renderPanel();
       };
     });
-    ytPane.querySelectorAll('[data-track]').forEach(el => {
+    libEl.querySelectorAll('[data-track]').forEach(el => {
       el.onclick = () => {
+        const m = music();
+        if (!m) return;
         const id = el.dataset.track;
         const idx = Number(el.dataset.idx);
         const it = m.library.find(x => x.id === id);
@@ -679,6 +823,60 @@
         playItem(id, idx, 0);
       };
     });
+  }
+
+  function updateConfirmHost() {
+    if (!panelEl) return;
+    const confirmHost = panelEl.querySelector('#music-confirm-host');
+    if (!confirmHost) return;
+    const sig = pendingDelete || '';
+    if (sig === lastConfirmSig) return;
+    lastConfirmSig = sig;
+    confirmHost.innerHTML = pendingDelete ? confirmHtml() : '';
+    const okBtn = confirmHost.querySelector('#music-cf-ok');
+    if (okBtn) {
+      confirmHost.querySelector('#music-cf-cancel').onclick = () => { pendingDelete = null; renderPanel(); };
+      confirmHost.querySelector('[data-cf-bg]').onclick = (e) => { if (e.target.hasAttribute('data-cf-bg')) { pendingDelete = null; renderPanel(); } };
+      okBtn.onclick = () => { const id = pendingDelete; pendingDelete = null; removeItem(id); };
+    }
+  }
+
+  function renderPanel() {
+    if (!panelEl) return;
+    const ytPane = panelEl.querySelector('#music-tab-youtube');
+    if (!ytPane) return;
+    const m = music();
+    if (!m) return;
+    const curVid = currentVideoId() || m.currentVid || '';
+
+    ensurePanelSkeleton(ytPane);
+    updateControlsInPlace(ytPane);
+    updateConfirmHost();
+
+    const libEl = ytPane.querySelector('.music-lib');
+    if (libEl) {
+      const libSig = computeLibRenderSig(m, curVid);
+      if (libSig !== lastLibRenderSig) {
+        const libScroll = libEl.scrollTop || 0;
+        lastLibRenderSig = libSig;
+        libEl.innerHTML = m.library.length
+          ? m.library.map(x => `
+              <div class="music-group">
+                <div class="music-item ${x.id === m.currentLibId ? 'active' : ''}" data-play="${x.id}">
+                  <span class="t" title="${esc(x.title)}">${esc(x.title)}</span>
+                  <span class="k">${x.type === 'playlist' ? (x.items && x.items.length ? x.items.length + ' bài' : 'Playlist') : 'Video'}</span>
+                  ${x.type === 'playlist' ? `<button type="button" class="x chev ${expanded.has(x.id) ? 'open' : ''}" data-expand="${x.id}" title="Xem danh sách bài">${IC.chevron}</button>` : ''}
+                  <button type="button" class="x" data-del="${x.id}" title="Xóa">✕</button>
+                </div>
+                ${x.type === 'playlist' ? trackListHtml(x, curVid) : ''}
+              </div>`).join('')
+          : '<div class="music-empty">Chưa có nhạc. Dán link YouTube ở trên để thêm.</div>';
+        libEl.scrollTop = libScroll;
+        bindLibraryItems(libEl);
+      }
+    }
+
+    updateTimeline();
   }
 
   function positionPanel() {
@@ -701,6 +899,9 @@
   function openPanel(btn) {
     anchorBtn = btn;
     if (!panelEl) {
+      panelSkeletonReady = false;
+      lastLibRenderSig = '';
+      lastConfirmSig = '';
       panelEl = document.createElement('div');
       panelEl.className = 'music-panel pomo-music-popover';
       panelEl.innerHTML = `
@@ -741,6 +942,9 @@
     if (!panelEl) return;
     const closingEl = panelEl;
     panelEl = null;
+    panelSkeletonReady = false;
+    lastLibRenderSig = '';
+    lastConfirmSig = '';
     document.removeEventListener('click', onDocClick);
     window.removeEventListener('resize', positionPanel);
     if (window.StudyOSMotion?.animateRemove) {

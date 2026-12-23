@@ -555,6 +555,54 @@ await test('10. Phase 3: staging → active (bỏ qua đọc đề) & F5 recover
   assert.equal(rt2.examPhase, 'active');
 });
 
+await test('11. USM Phase 1: keepFocusDuringExam mặc định true (kể cả JSON cũ thiếu field)', () => {
+  const pNew = P.ensurePomoState();
+  assert.equal(pNew.settings.keepFocusDuringExam, true);
+
+  globalThis.state = {
+    pomodoro: { settings: { focusMinutes: 45, breakMinutes: 10 } }
+  };
+  const pOld = P.ensurePomoState();
+  assert.equal(pOld.settings.keepFocusDuringExam, true);
+
+  globalThis.state = {
+    pomodoro: { settings: { focusMinutes: 45, breakMinutes: 10, keepFocusDuringExam: false } }
+  };
+  const pOff = P.ensurePomoState();
+  assert.equal(pOff.settings.keepFocusDuringExam, false);
+});
+
+await test('12. USM Phase 1: canCarryNormalSessionToExam() & switchAppMode tôn trọng keepFocusDuringExam=false', async () => {
+  const p = P.ensurePomoState();
+  const rt = P.getRuntimeState();
+
+  rt.appMode = 'normal';
+  rt.mode = 'focus';
+  rt.totalSeconds = 60 * 60;
+  rt.remainingSeconds = 40 * 60;
+  assert.equal(P.canCarryNormalSessionToExam(), true);
+
+  // Tắt giữ Focus song song
+  p.settings.keepFocusDuringExam = false;
+  assert.equal(P.canCarryNormalSessionToExam(), false);
+
+  let confirmCalled = 0;
+  globalThis.askConfirm = async () => {
+    confirmCalled++;
+    return false; // người dùng hủy chuyển chế độ
+  };
+  await P.switchAppMode('exam');
+  assert.equal(confirmCalled, 1);
+  assert.equal(rt.appMode, 'normal');
+  assert.equal(rt.bgNormalSession, null);
+
+  // Xác nhận chuyển chế độ -> không stash bgNormalSession
+  globalThis.askConfirm = async () => true;
+  await P.switchAppMode('exam');
+  assert.equal(rt.appMode, 'exam');
+  assert.equal(rt.bgNormalSession, null);
+});
+
 console.log(`\nKết quả: ${pass} passed, ${fail} failed.`);
 if (fail > 0) process.exit(1);
 

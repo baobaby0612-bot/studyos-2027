@@ -287,6 +287,7 @@
           ambientIntensity: 100,
           ambientSound: { autoStopOnEnd: true, channels: { ...DEFAULT_AMBIENT_CHANNELS } },
           examReadMinutes: 5,
+          keepFocusDuringExam: true,
           candidateProfile: { fullName: '', sbd: '', room: '', rememberName: true }
         },
         focusCount: 0,
@@ -354,6 +355,7 @@
     }
     const readMinsNum = Number(p.settings.examReadMinutes);
     p.settings.examReadMinutes = [3, 5, 10].includes(readMinsNum) ? readMinsNum : 5;
+    p.settings.keepFocusDuringExam = p.settings.keepFocusDuringExam !== false;
     if (!p.settings.candidateProfile || typeof p.settings.candidateProfile !== 'object') {
       p.settings.candidateProfile = { fullName: '', sbd: '', room: '', rememberName: true };
     } else {
@@ -1155,6 +1157,7 @@
   }
 
   function canCarryNormalSessionToExam() {
+    if (ensurePomoState().settings.keepFocusDuringExam === false) return false;
     return pomoRuntime.appMode === 'normal'
       && (pomoRuntime.mode === 'focus' || pomoRuntime.mode === 'flow')
       && hasTimerProgress();
@@ -1842,7 +1845,8 @@
     const host = document.getElementById('pomo-exam-prep-host');
     if (!host) return;
     const isExam = pomoRuntime.appMode === 'exam';
-    if (!isExam) {
+    const phase = isExam ? (pomoRuntime.examPhase || 'staging') : 'idle';
+    if (!isExam || phase === 'active') {
       if (lastExamPrepRenderSig !== 'hidden') {
         host.innerHTML = '';
         host.classList.add('hidden');
@@ -1852,47 +1856,12 @@
     }
 
     const p = ensurePomoState();
-    const phase = pomoRuntime.examPhase || 'staging';
     const readMins = [3, 5, 10].includes(Number(p.settings.examReadMinutes)) ? Number(p.settings.examReadMinutes) : 5;
-    const draft = pomoRuntime.candidateDraft || { fullName: '', sbd: '', room: '' };
-    const rememberName = p.settings.candidateProfile?.rememberName !== false;
-    const hasCandInfo = Boolean((draft.fullName || '').trim() || (draft.sbd || '').trim() || (draft.room || '').trim());
-    const editOpen = Boolean(pomoRuntime.candidateEditOpen);
-
-    // Active phase without editOpen: show compact candidate chip if info exists
-    const sig = phase === 'active'
-      ? `active|${editOpen ? 1 : 0}|${draft.fullName}|${draft.sbd}|${draft.room}|${rememberName ? 1 : 0}`
-      : `${phase}|${readMins}|${pomoRuntime.running ? 1 : 0}|${rememberName ? 1 : 0}`;
+    const sig = `${phase}|${readMins}|${pomoRuntime.running ? 1 : 0}`;
 
     if (sig === lastExamPrepRenderSig) return;
     lastExamPrepRenderSig = sig;
     host.classList.remove('hidden');
-
-    const formHtml = `
-      <div class="pomo-cand-form">
-        <div class="pomo-cand-grid">
-          <label class="pomo-cand-field">
-            <span>Họ và tên</span>
-            <input type="text" id="pomo-cand-fullname" class="pomo-cand-input" placeholder="VD: Nguyễn Minh Anh" value="${safeEscapeHtml(draft.fullName || '')}" autocomplete="off" />
-          </label>
-          <label class="pomo-cand-field">
-            <span>Số báo danh</span>
-            <input type="text" id="pomo-cand-sbd" class="pomo-cand-input" placeholder="VD: 012345" value="${safeEscapeHtml(draft.sbd || '')}" autocomplete="off" />
-          </label>
-          <label class="pomo-cand-field">
-            <span>Phòng / Lớp</span>
-            <input type="text" id="pomo-cand-room" class="pomo-cand-input" placeholder="VD: P.12 · 12A2" value="${safeEscapeHtml(draft.room || '')}" autocomplete="off" />
-          </label>
-        </div>
-        <div class="pomo-cand-footer">
-          <label class="pomo-cand-remember">
-            <input type="checkbox" id="pomo-cand-remember" ${rememberName ? 'checked' : ''} />
-            <span>Nhớ Họ tên & Phòng cho lần thi sau</span>
-          </label>
-          <span class="pomo-cand-saved-badge ${hasCandInfo ? '' : 'hidden'}" id="pomo-cand-saved-badge">✓ Đã ghi thông tin</span>
-        </div>
-      </div>
-    `;
 
     if (phase === 'staging') {
       const readOptionsHtml = [3, 5, 10].map(m => `
@@ -1911,10 +1880,9 @@
             <button type="button" class="pomo-prep-btn is-reading" id="btn-pomo-start-reading">📖 Đọc đề &amp; điền SBD (${readMins}p)</button>
             <button type="button" class="pomo-prep-btn is-active-now" id="btn-pomo-start-exam-now">▶ Vào làm bài ngay</button>
           </div>
-          ${formHtml}
         </div>
       `;
-    } else if (phase === 'reading') {
+    } else {
       host.innerHTML = `
         <div class="pomo-exam-prep-card is-reading">
           <div class="pomo-exam-prep-head">
@@ -1924,43 +1892,8 @@
               <button type="button" class="pomo-prep-btn is-active-now" id="btn-pomo-skip-reading">⏭ Xong đọc đề · Làm bài ngay</button>
             </div>
           </div>
-          ${formHtml}
         </div>
       `;
-    } else {
-      // active phase
-      if (editOpen) {
-        host.innerHTML = `
-          <div class="pomo-exam-prep-card is-active-edit">
-            <div class="pomo-exam-prep-head">
-              <span class="pomo-exam-prep-title">🪪 Phiếu thí sinh</span>
-              <button type="button" class="pomo-prep-btn is-ghost" id="btn-pomo-cand-done">✓ Xong</button>
-            </div>
-            ${formHtml}
-          </div>
-        `;
-      } else if (hasCandInfo) {
-        const parts = [];
-        if ((draft.fullName || '').trim()) parts.push(draft.fullName.trim());
-        if ((draft.sbd || '').trim()) parts.push(`SBD: ${draft.sbd.trim()}`);
-        if ((draft.room || '').trim()) parts.push(draft.room.trim());
-        host.innerHTML = `
-          <button type="button" class="pomo-candidate-badge" id="btn-pomo-cand-edit" title="Nhấn để xem hoặc sửa phiếu thí sinh">
-            <span class="pomo-cand-badge-icon">🪪</span>
-            <span class="pomo-cand-badge-text">${safeEscapeHtml(parts.join(' · '))}</span>
-            <span class="pomo-cand-badge-edit">✎</span>
-          </button>
-        `;
-      } else {
-        host.innerHTML = '';
-        host.classList.add('hidden');
-        return;
-      }
-    }
-
-    // Bind events inside prep host
-    if (typeof root?.hardenVietnameseTextInputs === 'function') {
-      root.hardenVietnameseTextInputs(host);
     }
 
     host.querySelectorAll('.pomo-read-opt').forEach(btn => {
@@ -1989,46 +1922,6 @@
     });
     host.querySelector('#btn-pomo-reading-pause')?.addEventListener('click', () => {
       togglePomoTimer();
-    });
-    host.querySelector('#btn-pomo-cand-edit')?.addEventListener('click', () => {
-      pomoRuntime.candidateEditOpen = true;
-      lastExamPrepRenderSig = '';
-      renderExamPrepHost();
-    });
-    host.querySelector('#btn-pomo-cand-done')?.addEventListener('click', () => {
-      pomoRuntime.candidateEditOpen = false;
-      lastExamPrepRenderSig = '';
-      renderExamPrepHost();
-    });
-
-    const syncSavedBadge = () => {
-      const b = host.querySelector('#pomo-cand-saved-badge');
-      if (!b) return;
-      const d = pomoRuntime.candidateDraft || {};
-      const ok = Boolean((d.fullName || '').trim() || (d.sbd || '').trim() || (d.room || '').trim());
-      b.classList.toggle('hidden', !ok);
-    };
-
-    const bindCandInput = (id, field) => {
-      const el = host.querySelector(id);
-      if (!el) return;
-      const handler = (e) => {
-        updateCandidateDraftField(field, e.target.value);
-        syncSavedBadge();
-      };
-      if (typeof root?.bindImeSafeInput === 'function') {
-        root.bindImeSafeInput(el, handler, 0);
-      } else {
-        el.addEventListener('input', handler);
-      }
-      el.addEventListener('change', handler);
-    };
-    bindCandInput('#pomo-cand-fullname', 'fullName');
-    bindCandInput('#pomo-cand-sbd', 'sbd');
-    bindCandInput('#pomo-cand-room', 'room');
-
-    host.querySelector('#pomo-cand-remember')?.addEventListener('change', (e) => {
-      setCandidateRememberName(e.target.checked);
     });
   }
 
@@ -2170,48 +2063,45 @@
     const stopBtn = document.getElementById('btn-pomo-stop');
     if (stopBtn) stopBtn.classList.toggle('can-stop', inProgress);
 
-    // Parallel normal Focus/Flow badge while in Exam mode
+    // Compact corner button for parallel normal Focus/Flow session while in Exam mode
     const parallelPill = document.getElementById('pomo-parallel-pill');
-    const parallelText = document.getElementById('pomo-parallel-text');
-    const parallelReturnBtn = document.getElementById('btn-pomo-parallel-return');
+    if (parallelPill) parallelPill.classList.add('hidden');
+    const cornerBtn = document.getElementById('btn-pomo-parallel-corner');
+    const cornerTime = document.getElementById('pomo-parallel-corner-time');
     const liveBg = isExam ? getLiveBgNormalSession() : null;
-    if (parallelPill && parallelText) {
+    if (cornerBtn) {
       if (!liveBg) {
-        parallelPill.classList.add('hidden');
-        parallelText.textContent = '';
+        cornerBtn.classList.add('hidden');
+        if (cornerTime) cornerTime.textContent = '';
       } else {
-        parallelPill.classList.remove('hidden');
+        cornerBtn.classList.remove('hidden');
         const isBgFlow = liveBg.mode === 'flow';
         const isBgDone = !isBgFlow && Boolean(liveBg.completedDuringExam);
         const stateKey = isBgDone
           ? 'done'
           : (pomoRuntime.running ? (isBgFlow ? 'flow-sync' : 'focus-sync') : (isBgFlow ? 'flow-wait' : 'focus-wait'));
-        parallelPill.dataset.state = stateKey;
+        cornerBtn.dataset.state = stateKey;
+        let shortText = '';
+        let tooltip = '';
         if (isBgDone) {
-          parallelText.textContent = 'Focus đã hoàn thành trong lúc thi ✓';
-          if (parallelReturnBtn) {
-            parallelReturnBtn.textContent = '↩ Về Break/Focus';
-            parallelReturnBtn.title = 'Quay lại Học bình thường';
-          }
+          shortText = '✓ Focus';
+          tooltip = 'Focus đã hoàn thành trong lúc thi — Nhấn để quay lại Break/Focus';
         } else if (isBgFlow) {
           const clk = formatPomoClock(liveBg.flowElapsedSec, true);
-          parallelText.textContent = pomoRuntime.running
-            ? `Flow ∞ song song: ${clk} (đang cộng)`
-            : `Đang giữ Flow ∞: ${clk} (chờ Start thi)`;
-          if (parallelReturnBtn) {
-            parallelReturnBtn.textContent = '↩ Chạy tiếp Flow';
-            parallelReturnBtn.title = 'Quay lại Học bình thường và chạy tiếp phiên Flow ∞';
-          }
+          shortText = clk;
+          tooltip = pomoRuntime.running
+            ? `Flow ∞ song song: ${clk} (đang cộng) — Nhấn để quay lại`
+            : `Đang giữ Flow ∞: ${clk} (chờ Start thi) — Nhấn để quay lại`;
         } else {
           const clk = formatPomoClock(liveBg.remainingSeconds, false);
-          parallelText.textContent = pomoRuntime.running
-            ? `Focus song song: còn ${clk} (đang trừ)`
-            : `Đang giữ Focus: còn ${clk} (chờ Start thi)`;
-          if (parallelReturnBtn) {
-            parallelReturnBtn.textContent = '↩ Chạy tiếp Focus';
-            parallelReturnBtn.title = 'Quay lại Học bình thường và chạy tiếp phiên Focus';
-          }
+          shortText = clk;
+          tooltip = pomoRuntime.running
+            ? `Focus song song: còn ${clk} (đang trừ) — Nhấn để quay lại`
+            : `Đang giữ Focus: còn ${clk} (chờ Start thi) — Nhấn để quay lại`;
         }
+        if (cornerTime && cornerTime.textContent !== shortText) cornerTime.textContent = shortText;
+        cornerBtn.title = tooltip;
+        cornerBtn.setAttribute('aria-label', tooltip);
       }
     }
 
@@ -2291,12 +2181,19 @@
     if (targetAppMode === 'exam') {
       const carryNormal = canCarryNormalSessionToExam();
       if (!carryNormal && hasTimerProgress()) {
+        const curLbl = pomoRuntime.mode === 'break' ? 'Break' : (pomoRuntime.mode === 'flow' ? 'Flow ∞' : 'Focus');
+        const msg = pomoRuntime.mode === 'break'
+          ? 'Phiên Break hiện tại đang chạy dở. Chuyển chế độ sẽ dừng giờ nghỉ và đặt lại đồng hồ.'
+          : `Phiên ${curLbl} hiện tại đang chạy dở. Chuyển chế độ sẽ lưu/dừng phiên này và đặt lại đồng hồ (do đang tắt Giữ Focus song song).`;
         const ok = await askConfirm({
           title: 'Chuyển sang Thi thật?',
-          message: 'Phiên Break hiện tại đang chạy dở. Chuyển chế độ sẽ dừng giờ nghỉ và đặt lại đồng hồ.',
+          message: msg,
           confirmText: 'Chuyển chế độ'
         });
         if (!ok) return;
+        if (pomoRuntime.mode !== 'break') {
+          flushUnsavedSeconds();
+        }
       }
       if (carryNormal) {
         stashNormalSessionForExam();
@@ -3575,11 +3472,18 @@
           ↺ Đặt lại bộ đếm phiên
         </button>
 
-        <div style="border-top:1px solid var(--border);padding-top:14px;">
+        <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:12px;">
           <div class="pomo-toggle-row">
             <span>⏭ Tự chuyển & bắt đầu phiên kế tiếp</span>
             <label class="pomo-switch">
               <input type="checkbox" id="set-autostart-cb" ${p.settings.autoStart ? 'checked' : ''} />
+              <span class="pomo-slider"></span>
+            </label>
+          </div>
+          <div class="pomo-toggle-row">
+            <span>🛡 Giữ Focus song song khi Thi thật</span>
+            <label class="pomo-switch">
+              <input type="checkbox" id="pomo-set-keep-focus" ${p.settings.keepFocusDuringExam !== false ? 'checked' : ''} />
               <span class="pomo-slider"></span>
             </label>
           </div>
@@ -3723,6 +3627,14 @@
       drawer.querySelector('#set-autostart-cb').addEventListener('change', (e) => {
         p.settings.autoStart = e.target.checked;
         safeSaveState();
+      });
+
+      drawer.querySelector('#pomo-set-keep-focus').addEventListener('change', (e) => {
+        p.settings.keepFocusDuringExam = Boolean(e.target.checked);
+        safeSaveState();
+        safeShowToast(p.settings.keepFocusDuringExam
+          ? 'Đã bật: Giữ Focus song song khi Thi thật.'
+          : 'Đã tắt: Sẽ hỏi xác nhận dừng Focus khi vào Thi thật.');
       });
 
       drawer.querySelector('#set-alarm-cb').addEventListener('change', (e) => {
@@ -4517,6 +4429,10 @@
         <!-- CENTER TIMER STAGE -->
         <div class="pomo-stage">
           <div class="pomo-topright-tools" id="pomo-topright-tools">
+            <button type="button" class="pomo-parallel-corner hidden" id="btn-pomo-parallel-corner" data-state="focus-wait" title="Đang giữ Focus song song — Nhấn để quay lại">
+              <span class="pomo-corner-dot" aria-hidden="true"></span>
+              <span class="pomo-parallel-corner-time" id="pomo-parallel-corner-time"></span>
+            </button>
             <button type="button" class="pomo-tool-btn" id="btn-pomo-shortcuts" title="Phím tắt (?)">?</button>
             <button type="button" class="pomo-tool-btn" id="btn-pomo-fullscreen" title="Toàn màn hình (F)">⛶</button>
           </div>
@@ -4592,15 +4508,6 @@
                   <span class="pomo-session-text" id="pomo-session-text">Focus session</span>
                   <button type="button" class="pomo-clear-focus hidden" id="btn-pomo-clear-focus" title="Bỏ chọn task">✕</button>
                 </div>
-              </div>
-            </div>
-
-            <div class="pomo-parallel-pill hidden" id="pomo-parallel-pill" data-state="focus-wait">
-              <span class="pomo-parallel-dot" id="pomo-parallel-dot" aria-hidden="true"></span>
-              <span class="pomo-parallel-text" id="pomo-parallel-text"></span>
-              <div class="pomo-parallel-actions">
-                <button type="button" class="pomo-parallel-return-btn" id="btn-pomo-parallel-return" title="Quay lại Học bình thường và chạy tiếp phiên này">↩ Chạy tiếp</button>
-                <button type="button" class="pomo-parallel-clear-btn" id="btn-pomo-parallel-clear" title="Bỏ giữ phiên học bình thường">✕</button>
               </div>
             </div>
 
@@ -5511,6 +5418,9 @@
     document.getElementById('btn-pomo-stop').addEventListener('click', stopPomoSession);
     document.getElementById('btn-pomo-exam-submit').addEventListener('click', submitExamAndOpenModal);
 
+    document.getElementById('btn-pomo-parallel-corner')?.addEventListener('click', () => {
+      switchAppMode('normal');
+    });
     document.getElementById('btn-pomo-parallel-return')?.addEventListener('click', () => {
       switchAppMode('normal');
     });
