@@ -1141,11 +1141,22 @@
   border-color: rgba(159, 133, 247, 0.3);
 }
 
+.ep-modal-card > .modal-footer,
+.ep-bm-footer {
+  padding: 12px 20px 14px;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
 @media (max-width: 640px) {
   .ep-bm-box {
     width: 96vw;
   }
+  .ep-modal-card > .modal-footer,
   .ep-bm-footer {
+    padding: 10px 14px 12px;
     flex-wrap: wrap;
     justify-content: flex-end;
   }
