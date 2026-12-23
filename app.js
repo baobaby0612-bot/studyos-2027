@@ -3930,6 +3930,10 @@ function openExamModal(exam = null, preset = null) {
   window.StudyOSExamPapers?.normalizeScoringFlags?.(draftScoring, sub);
   renderScoringEditor();
   syncExamPendingUI();
+  const autoAiChk = document.getElementById('exam-auto-ai-extract');
+  if (autoAiChk) {
+    autoAiChk.checked = state.settings?.autoAiExtractOnExamSave !== false;
+  }
   const attachHost = document.getElementById('exam-paper-attach-host');
   if (attachHost && window.StudyOSExamPapers) {
     window.StudyOSExamPapers.loadDraftPaperForExam(exam ? exam.id : '').then(() => {
@@ -4591,12 +4595,25 @@ function openExamDetailModal(examOrId, opts = {}) {
     </div>
   `;
 
-  if (window.StudyOSExamPapers && typeof window.StudyOSExamPapers.hasPaperFile === 'function') {
+  if (window.StudyOSExamPapers) {
+    const checkExam = exam;
     const checkExamId = exam.id;
-    window.StudyOSExamPapers.hasPaperFile(checkExamId).then((has) => {
-      if (!has || activeExamDetailContext?.examId !== checkExamId) return;
-      document.getElementById('btn-ed-view-paper')?.classList.remove('hidden');
-    });
+    const resolver = typeof window.StudyOSExamPapers.resolveExamPaperSource === 'function'
+      ? window.StudyOSExamPapers.resolveExamPaperSource(checkExam)
+      : window.StudyOSExamPapers.hasPaperFile?.(checkExamId).then(has => ({ kind: has ? 'exam' : 'none' }));
+    Promise.resolve(resolver).then((src) => {
+      if (!src || src.kind === 'none' || activeExamDetailContext?.examId !== checkExamId) return;
+      const btn = document.getElementById('btn-ed-view-paper');
+      if (!btn) return;
+      btn.classList.remove('hidden');
+      if (src.kind === 'bundle' && src.pageRange) {
+        btn.textContent = `📄 Xem đề (tr. ${src.pageRange.startPage}–${src.pageRange.endPage})`;
+        btn.title = `Lấy từ PDF ${src.bundleNode?.name || 'Bộ đề cha'} (trang ${src.pageRange.startPage}–${src.pageRange.endPage})`;
+      } else {
+        btn.textContent = '📄 Xem đề gốc';
+        btn.title = 'Mở tài liệu đề gốc đính kèm';
+      }
+    }).catch(() => {});
   }
 
   modal.classList.remove('hidden');
@@ -4736,7 +4753,7 @@ function bindExamDetailModalEvents() {
     }
 
     if (e.target.closest('#btn-ed-view-paper')) {
-      window.StudyOSExamPapers?.openPaperViewerModal?.(exam.id, exam.name);
+      window.StudyOSExamPapers?.openPaperViewerModal?.(exam, exam.name);
       return;
     }
 
@@ -6928,8 +6945,13 @@ function bindEvents() {
       state.exams.push(payload);
     }
 
+    const shouldAutoAiExtract = Boolean(
+      document.getElementById('exam-auto-ai-extract')?.checked &&
+      !isPending
+    );
+
     saveState();
-    window.StudyOSExamPapers?.commitDraftPaper?.(payload.id);
+    const commitPromise = Promise.resolve(window.StudyOSExamPapers?.commitDraftPaper?.(payload.id));
     activeExamMasteryRef = null;
     activeExamHsgSyncRef = null;
     activeExamPresetCategoryId = '';
@@ -6954,6 +6976,43 @@ function bindEvents() {
           : `Đã lưu kết quả: ${payload.totalScore}/${payload.maxScore} điểm!`,
         { type: isPending ? 'info' : 'success' }
       );
+    }
+
+    if (shouldAutoAiExtract && window.StudyOSExamPapers?.runAiExtractForExam) {
+      const savedExamSnapshot = payload;
+      commitPromise.catch(() => {}).then(async () => {
+        try {
+          const targets = window.StudyOSExamPapers.extractTargetQuestions?.(savedExamSnapshot) || [];
+          if (!targets.length) return;
+          const geminiCfg = window.StudyOSAuto?.getGeminiConfig?.() || {};
+          if (!geminiCfg.apiKey) return;
+          const src = await window.StudyOSExamPapers.resolveExamPaperSource?.(savedExamSnapshot);
+          if (!src || src.kind === 'none') return;
+
+          showToast(`⏳ Đang tự động trích ${targets.length} câu sai/lưu ý từ tài liệu...`, {
+            type: 'info',
+            durationMs: 3500
+          });
+          await window.StudyOSExamPapers.runAiExtractForExam(savedExamSnapshot, {
+            silentIfNoSource: true,
+            silentIfNoKey: true,
+            onDone: () => {
+              if (activeExamDetailContext?.examId === savedExamSnapshot.id) {
+                const host = document.getElementById('ed-extracts-host');
+                if (host) {
+                  window.StudyOSExamPapers.renderExamDetailExtractsSection(host, savedExamSnapshot);
+                }
+              }
+            }
+          });
+        } catch (err) {
+          console.warn('[StudyOS] Auto AI extract skipped/failed:', err);
+          showToast(`⚠ Tự động trích AI thất bại: ${err?.message || 'Thử lại trong Chi tiết đề.'}`, {
+            type: 'warn',
+            durationMs: 4500
+          });
+        }
+      });
     }
   });
 

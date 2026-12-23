@@ -11,6 +11,8 @@
   const EXTRACTS_STORAGE_KEY = 'studyos_exam_extracts_v1';
   const MAX_CHUNK_BYTES = 700 * 1024;
   const MAX_PDF_WARN_BYTES = 25 * 1024 * 1024;
+  const MAX_PDF_BUNDLE_WARN_BYTES = 120 * 1024 * 1024;
+  const BUNDLE_KEY_PREFIX = 'node:';
   const MAX_IMG_DIM = 1800;
   const IMG_QUALITY = 0.85;
 
@@ -274,6 +276,62 @@
         resolve({});
       }
     });
+  }
+
+  // ================= BUNDLE PDF (node:<nodeId>) INDEXEDDB HELPERS =================
+  function getBundleKey(nodeId) {
+    const id = String(nodeId || '').trim();
+    if (!id) return '';
+    return id.startsWith(BUNDLE_KEY_PREFIX) ? id : `${BUNDLE_KEY_PREFIX}${id}`;
+  }
+
+  async function saveBundlePaperFile(nodeId, fileOrBlobOrRecord, extraMeta = {}) {
+    const key = getBundleKey(nodeId);
+    if (!key || !fileOrBlobOrRecord) return false;
+    let pdfBlob = null;
+    let fileName = 'bo-de.pdf';
+    let mimeType = 'application/pdf';
+    let pageCount = Number(extraMeta.pageCount) || 1;
+    let updatedAt = Number(extraMeta.updatedAt) || Date.now();
+
+    if (typeof Blob !== 'undefined' && fileOrBlobOrRecord instanceof Blob) {
+      pdfBlob = fileOrBlobOrRecord;
+      fileName = fileOrBlobOrRecord.name || extraMeta.fileName || 'bo-de.pdf';
+      mimeType = fileOrBlobOrRecord.type || 'application/pdf';
+    } else if (typeof fileOrBlobOrRecord === 'object') {
+      pdfBlob = fileOrBlobOrRecord.pdfBlob || fileOrBlobOrRecord.blob || null;
+      fileName = fileOrBlobOrRecord.fileName || fileOrBlobOrRecord.name || extraMeta.fileName || 'bo-de.pdf';
+      mimeType = fileOrBlobOrRecord.mimeType || (pdfBlob && pdfBlob.type) || 'application/pdf';
+      pageCount = Number(fileOrBlobOrRecord.pageCount || fileOrBlobOrRecord.numPages) || pageCount;
+      updatedAt = Number(fileOrBlobOrRecord.updatedAt) || updatedAt;
+    }
+    if (!pdfBlob) return false;
+    return await savePaperFile(key, {
+      kind: 'pdf',
+      fileName,
+      mimeType,
+      pdfBlob,
+      pageCount,
+      updatedAt
+    });
+  }
+
+  async function getBundlePaperFile(nodeId) {
+    const key = getBundleKey(nodeId);
+    if (!key) return null;
+    return await getPaperFile(key);
+  }
+
+  async function hasBundlePaperFile(nodeId) {
+    const key = getBundleKey(nodeId);
+    if (!key) return false;
+    return await hasPaperFile(key);
+  }
+
+  async function deleteBundlePaperFile(nodeId) {
+    const key = getBundleKey(nodeId);
+    if (!key) return false;
+    return await deletePaperFile(key);
   }
 
   // ================= EXTRACTS STORE (localStorage + Firestore sync) =================
@@ -1088,8 +1146,9 @@
     }
   }
 
-  // ================= PAPER VIEWER MODAL (PDF / IMAGE GALLERY) =================
+  // ================= PAPER VIEWER MODAL (PDF / IMAGE GALLERY / PAGE RANGE) =================
   let viewerBlobUrls = [];
+  let viewerRenderSeq = 0;
 
   function revokeViewerUrls() {
     viewerBlobUrls.forEach((u) => {
@@ -1098,13 +1157,32 @@
     viewerBlobUrls = [];
   }
 
+  function clearViewerCanvases(modal) {
+    if (!modal) return;
+    modal.querySelectorAll('canvas').forEach((c) => {
+      try {
+        c.width = 0;
+        c.height = 0;
+      } catch { /* ignore */ }
+    });
+  }
+
   function closePaperViewerModal() {
     const modal = document.getElementById('modal-exam-paper-viewer');
     if (!modal) return;
+    viewerRenderSeq += 1;
     const cleanup = () => {
+      clearViewerCanvases(modal);
       revokeViewerUrls();
       const body = modal.querySelector('#ep-viewer-body');
       if (body) body.innerHTML = '';
+      const toggleBtn = modal.querySelector('#ep-viewer-range-toggle');
+      if (toggleBtn) toggleBtn.classList.add('hidden');
+      const srcPill = modal.querySelector('#ep-viewer-source-pill');
+      if (srcPill) {
+        srcPill.textContent = '';
+        srcPill.classList.add('hidden');
+      }
     };
     if (window.StudyOSModalStack && typeof window.StudyOSModalStack.hideModalSmooth === 'function') {
       window.StudyOSModalStack.hideModalSmooth(modal, cleanup);
@@ -1123,8 +1201,12 @@
     modal.innerHTML = `
       <div class="modal-box modal-xl ep-viewer-box">
         <div class="modal-header">
-          <h2 id="ep-viewer-title">📄 Xem đề thi gốc</h2>
+          <div class="ep-viewer-title-wrap">
+            <h2 id="ep-viewer-title">📄 Xem đề thi gốc</h2>
+            <span id="ep-viewer-source-pill" class="ep-viewer-source-pill hidden"></span>
+          </div>
           <div class="ep-viewer-head-actions">
+            <button type="button" id="ep-viewer-range-toggle" class="btn-ghost btn-sm hidden">Xem toàn bộ PDF</button>
             <a id="ep-viewer-download" class="btn-ghost btn-sm hidden" download>⬇ Tải xuống</a>
             <button type="button" class="btn-icon" id="btn-ep-viewer-close">✕</button>
           </div>
@@ -1140,11 +1222,119 @@
     return modal;
   }
 
-  async function openPaperViewerModal(examIdOrRecord, examName = 'Đề thi gốc', startIndex = 0) {
+  async function renderPdfRangeInViewer(bodyEl, pdfBlob, pageRange, seq) {
+    bodyEl.innerHTML = `<div class="ep-viewer-loading">⏳ Đang kết xuất trang ${pageRange.startPage}–${pageRange.endPage}...</div>`;
+    const ok = await ensurePdfJsLoaded();
+    if (seq !== viewerRenderSeq) return;
+    if (!ok || !window.pdfjsLib) {
+      const pdfUrl = URL.createObjectURL(pdfBlob);
+      viewerBlobUrls.push(pdfUrl);
+      bodyEl.innerHTML = `
+        <div class="ep-viewer-range-note">⚠ Không tải được PDF.js để tách trang. Đang hiển thị toàn bộ PDF ở trang ${pageRange.startPage}.</div>
+        <div class="ep-pdf-viewer-wrap">
+          <iframe src="${pdfUrl}#page=${pageRange.startPage}" title="Đề thi PDF" class="ep-pdf-iframe"></iframe>
+        </div>`;
+      return;
+    }
+
+    let pdfDoc = null;
+    try {
+      const buf = await pdfBlob.arrayBuffer();
+      if (seq !== viewerRenderSeq) return;
+      pdfDoc = await window.pdfjsLib.getDocument({ data: buf }).promise;
+      if (seq !== viewerRenderSeq) return;
+
+      const totalPages = pdfDoc.numPages || 1;
+      const startP = Math.max(1, Math.min(totalPages, Math.round(Number(pageRange.startPage) || 1)));
+      const endP = Math.max(startP, Math.min(totalPages, Math.round(Number(pageRange.endPage) || startP)));
+      const count = endP - startP + 1;
+
+      bodyEl.innerHTML = `
+        <div class="ep-viewer-range-note">
+          Hiển thị <strong>${count} trang</strong> (tr. ${startP}–${endP} / ${totalPages})
+        </div>
+        <div class="ep-gallery-list ep-pdf-canvas-list" id="ep-viewer-canvas-list"></div>`;
+      const listEl = bodyEl.querySelector('#ep-viewer-canvas-list');
+      const targetWidth = Math.min(Math.max(bodyEl.clientWidth - 28, 300), 880);
+
+      for (let p = startP; p <= endP; p += 1) {
+        if (seq !== viewerRenderSeq) return;
+        const page = await pdfDoc.getPage(p);
+        const baseVp = page.getViewport({ scale: 1 });
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cssScale = Math.max(0.75, Math.min(2.2, targetWidth / Math.max(1, baseVp.width)));
+        const renderVp = page.getViewport({ scale: cssScale * dpr });
+
+        const fig = document.createElement('figure');
+        fig.className = 'ep-gallery-item ep-pdf-canvas-item';
+        fig.dataset.epPage = String(p);
+        const cap = document.createElement('figcaption');
+        cap.textContent = `Trang ${p} / ${totalPages}`;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(renderVp.width);
+        canvas.height = Math.round(renderVp.height);
+        canvas.style.width = `${Math.round(baseVp.width * cssScale)}px`;
+        canvas.style.maxWidth = '100%';
+        canvas.style.height = 'auto';
+        canvas.className = 'ep-pdf-page-canvas';
+
+        fig.appendChild(cap);
+        fig.appendChild(canvas);
+        listEl.appendChild(fig);
+
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport: renderVp }).promise;
+      }
+    } catch (err) {
+      if (seq !== viewerRenderSeq) return;
+      bodyEl.innerHTML = `<div class="ep-viewer-range-note is-error">⚠ Không thể hiển thị khoảng trang: ${escHtml(err?.message || 'Lỗi PDF')}</div>`;
+    } finally {
+      if (pdfDoc && typeof pdfDoc.destroy === 'function') {
+        try { await pdfDoc.destroy(); } catch { /* ignore */ }
+      }
+    }
+  }
+
+  async function openPaperViewerModal(examIdOrRecord, examName = 'Đề thi gốc', startIndexOrOpts = 0) {
     if (!isBrowser) return;
-    const rec = typeof examIdOrRecord === 'string'
-      ? await getPaperFile(examIdOrRecord)
-      : examIdOrRecord;
+    const opts = (startIndexOrOpts && typeof startIndexOrOpts === 'object')
+      ? startIndexOrOpts
+      : { startIndex: Number(startIndexOrOpts) || 0 };
+    const startIndex = Number(opts.startIndex) || 0;
+    let pageRange = opts.pageRange && opts.pageRange.startPage
+      ? {
+          startPage: Math.max(1, Math.round(Number(opts.pageRange.startPage) || 1)),
+          endPage: Math.max(1, Math.round(Number(opts.pageRange.endPage || opts.pageRange.startPage) || 1))
+        }
+      : null;
+    let sourceLabel = String(opts.sourceLabel || '').trim();
+    let rec = null;
+
+    if (typeof examIdOrRecord === 'string') {
+      const resolved = await resolveExamPaperSource(examIdOrRecord);
+      rec = resolved?.record || await getPaperFile(examIdOrRecord);
+      if (resolved?.kind === 'bundle' && !pageRange && resolved.pageRange) {
+        pageRange = resolved.pageRange;
+      }
+      if (resolved?.kind === 'bundle' && !sourceLabel && resolved.bundleNode) {
+        sourceLabel = `Từ ${resolved.bundleNode.name || 'Bộ đề'} (tr. ${pageRange.startPage}–${pageRange.endPage})`;
+      }
+    } else if (examIdOrRecord && !examIdOrRecord.pdfBlob && !Array.isArray(examIdOrRecord.images) && examIdOrRecord.id) {
+      // Passed an exam object instead of a paper record
+      const resolved = await resolveExamPaperSource(examIdOrRecord);
+      rec = resolved?.record || null;
+      if (resolved?.kind === 'bundle' && !pageRange && resolved.pageRange) {
+        pageRange = resolved.pageRange;
+      }
+      if (resolved?.kind === 'bundle' && !sourceLabel && resolved.bundleNode) {
+        sourceLabel = `Từ ${resolved.bundleNode.name || 'Bộ đề'} (tr. ${pageRange.startPage}–${pageRange.endPage})`;
+      }
+    } else {
+      rec = examIdOrRecord;
+    }
+
     if (!rec || (!rec.pdfBlob && (!Array.isArray(rec.images) || !rec.images.length))) {
       if (typeof root.showToast === 'function') {
         root.showToast('Không tìm thấy file đề gốc trên máy này (file chỉ lưu cục bộ ở máy đã đính kèm).', { type: 'warn' });
@@ -1153,13 +1343,26 @@
     }
 
     const modal = ensurePaperViewerModal();
+    viewerRenderSeq += 1;
+    const seq = viewerRenderSeq;
+    clearViewerCanvases(modal);
     revokeViewerUrls();
 
     const titleEl = modal.querySelector('#ep-viewer-title');
+    const srcPillEl = modal.querySelector('#ep-viewer-source-pill');
+    const rangeToggleBtn = modal.querySelector('#ep-viewer-range-toggle');
     const dlEl = modal.querySelector('#ep-viewer-download');
     const bodyEl = modal.querySelector('#ep-viewer-body');
 
-    titleEl.textContent = `📄 ${examName || rec.fileName || 'Đề thi gốc'}`;
+    const displayTitle = opts.fullTitle || examName || rec.fileName || 'Đề thi gốc';
+    titleEl.textContent = `📄 ${displayTitle}`;
+    if (sourceLabel && srcPillEl) {
+      srcPillEl.textContent = sourceLabel;
+      srcPillEl.classList.remove('hidden');
+    } else if (srcPillEl) {
+      srcPillEl.textContent = '';
+      srcPillEl.classList.add('hidden');
+    }
 
     if (rec.kind === 'pdf' && rec.pdfBlob instanceof Blob) {
       const pdfUrl = URL.createObjectURL(rec.pdfBlob);
@@ -1167,11 +1370,38 @@
       dlEl.href = pdfUrl;
       dlEl.download = rec.fileName || 'de-thi.pdf';
       dlEl.classList.remove('hidden');
-      bodyEl.innerHTML = `
-        <div class="ep-pdf-viewer-wrap">
-          <iframe src="${pdfUrl}" title="${escHtml(rec.fileName || 'Đề thi PDF')}" class="ep-pdf-iframe"></iframe>
-        </div>`;
+
+      const showFullPdf = () => {
+        clearViewerCanvases(modal);
+        bodyEl.innerHTML = `
+          <div class="ep-pdf-viewer-wrap">
+            <iframe src="${pdfUrl}${pageRange ? `#page=${pageRange.startPage}` : ''}" title="${escHtml(rec.fileName || 'Đề thi PDF')}" class="ep-pdf-iframe"></iframe>
+          </div>`;
+      };
+
+      if (pageRange && rangeToggleBtn) {
+        let showingFull = false;
+        rangeToggleBtn.textContent = 'Xem toàn bộ PDF';
+        rangeToggleBtn.classList.remove('hidden');
+        rangeToggleBtn.onclick = () => {
+          showingFull = !showingFull;
+          viewerRenderSeq += 1;
+          const nextSeq = viewerRenderSeq;
+          if (showingFull) {
+            rangeToggleBtn.textContent = `← Chỉ xem tr. ${pageRange.startPage}–${pageRange.endPage}`;
+            showFullPdf();
+          } else {
+            rangeToggleBtn.textContent = 'Xem toàn bộ PDF';
+            renderPdfRangeInViewer(bodyEl, rec.pdfBlob, pageRange, nextSeq);
+          }
+        };
+        renderPdfRangeInViewer(bodyEl, rec.pdfBlob, pageRange, seq);
+      } else {
+        rangeToggleBtn?.classList.add('hidden');
+        showFullPdf();
+      }
     } else {
+      rangeToggleBtn?.classList.add('hidden');
       dlEl.classList.add('hidden');
       const urls = (rec.images || []).map((img) => {
         const u = URL.createObjectURL(img.blob);
@@ -1462,48 +1692,489 @@
     });
   }
 
-  async function renderPdfPagesToAttachments(pdfBlob, maxPages = 10) {
-    const ok = await ensurePdfJsLoaded();
-    if (!ok || !window.pdfjsLib) {
-      throw new Error('File PDF lớn hơn 12 MB và không tải được PDF.js. Hãy dùng chế độ "📋 Copy Prompt → Dán JSON (0đ)" trên Gemini Web.');
-    }
-    const buf = await pdfBlob.arrayBuffer();
-    const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
-    const total = Math.min(pdf.numPages || 0, maxPages);
-    const attachments = [];
-    for (let p = 1; p <= total; p += 1) {
-      const page = await pdf.getPage(p);
-      const viewport = page.getViewport({ scale: 1.5 });
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(viewport.width);
-      canvas.height = Math.round(viewport.height);
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      await page.render({ canvasContext: ctx, viewport }).promise;
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-      const commaIdx = dataUrl.indexOf(',');
-      attachments.push({
-        mimeType: 'image/jpeg',
-        data: commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl
-      });
-      canvas.width = 0;
-      canvas.height = 0;
-    }
-    return attachments;
+  // ================= PHASE 4 (USM): BUNDLE PDF SCANNER & RANGE MAPPING =================
+  const EXAM_HEADING_RE = /^(?:(?:ubnd|sở\s*gd\s*&?\s*đt|trường\s*thpt|bộ\s*gd\s*&?\s*đt)[^:\n]{0,60}[-–—·:\s]+)?đề\s*(?:thi(?:\s*thử)?|kiểm\s*tra|luyện(?:\s*tập)?|tham\s*khảo|minh\s*họa|tổng\s*ôn|ôn\s*tập|giữa\s*k[ìỳ]|cuối\s*k[ìỳ]|thực\s*chiến|chuẩn|phát\s*triển|hsg|mã\s*đề)?\s*(?:số\s*|#\s*)?(\d{1,3})(?=$|[\s.:,;\-–—/()])/i;
+  const EXAM_GENERIC_HEADING_RE = /^đề\s+(?:số|mã\s*đề)\s*(\d{1,3})\b/i;
+  const EXAM_SUB_HEADING_RE = /^(?:đề\s*bài|đáp\s*án|hướng\s*dẫn\s*giải|lời\s*giải)/i;
+
+  function normHeaderLine(line) {
+    return String(line || '')
+      .normalize('NFC')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
-  async function prepareAttachmentsForGemini(examId) {
-    const rec = await getPaperFile(examId);
-    if (!rec) {
-      throw new Error('Không tìm thấy file đề thi trên máy này. Hãy đính kèm file đề trong "✎ Sửa kết quả" hoặc dùng "📋 Copy Prompt → Dán JSON (0đ)".');
+  function extractExamNumberFromLabel(label) {
+    const s = String(label || '').trim();
+    if (!s) return null;
+    const m = s.match(/(?:đề\s*(?:thi(?:\s*thử)?|kiểm\s*tra|luyện(?:\s*tập)?|tham\s*khảo|minh\s*họa|tổng\s*ôn|ôn\s*tập|giữa\s*k[ìỳ]|cuối\s*k[ìỳ]|thực\s*chiến|hsg|số)?\s*(?:số\s*|#\s*)?|(?:^|\s)test\s*#?\s*)(\d{1,3})\b/i);
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > 0) return n;
     }
+    const numOnly = s.match(/^0*(\d{1,3})$/);
+    if (numOnly) {
+      const n = Number(numOnly[1]);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    return null;
+  }
+
+  function buildEvenRanges(numPages, pagesPerExam = 4, labelPrefix = 'Đề số') {
+    const total = Math.max(0, Math.round(Number(numPages) || 0));
+    const step = Math.max(1, Math.min(total || 1, Math.round(Number(pagesPerExam) || 4)));
+    if (total <= 0) return [];
+    const ranges = [];
+    let idx = 1;
+    for (let start = 1; start <= total; start += step) {
+      const end = Math.min(total, start + step - 1);
+      ranges.push({
+        index: idx,
+        label: `${labelPrefix} ${String(idx).padStart(2, '0')}`,
+        startPage: start,
+        endPage: end
+      });
+      idx += 1;
+    }
+    return ranges;
+  }
+
+  function buildBundleRangeMap(pageInputs, totalPagesHint = 0) {
+    const pages = Array.isArray(pageInputs) ? pageInputs : [];
+    const numPages = Math.max(pages.length, Math.round(Number(totalPagesHint) || 0));
+    if (numPages <= 0) {
+      return { numPages: 0, isLikelyScan: false, detectedRanges: [], repeatedHeaderCount: 0 };
+    }
+
+    const pageLines = pages.map((entry) => {
+      if (Array.isArray(entry)) {
+        return entry.map(s => String(s || '').trim()).filter(Boolean);
+      }
+      return String(entry || '')
+        .split(/\r?\n/)
+        .map(s => s.trim())
+        .filter(Boolean);
+    });
+
+    // Check average non-whitespace chars to detect scanned PDFs
+    let totalChars = 0;
+    pageLines.forEach((lines) => {
+      lines.forEach((l) => {
+        totalChars += l.replace(/\s+/g, '').length;
+      });
+    });
+    const isLikelyScan = (totalChars / numPages) < 25;
+
+    // Count distinct pages where each normalized line appears to filter repeated headers/footers
+    const linePageCounts = new Map();
+    if (numPages >= 3) {
+      pageLines.forEach((lines) => {
+        const seen = new Set();
+        // Check top 4 & bottom 3 lines for running headers/footers
+        const candidates = lines.length <= 8
+          ? lines
+          : [...lines.slice(0, 4), ...lines.slice(-3)];
+        candidates.forEach((l) => {
+          const norm = normHeaderLine(l);
+          if (!norm || norm.length < 4 || seen.has(norm)) return;
+          seen.add(norm);
+          linePageCounts.set(norm, (linePageCounts.get(norm) || 0) + 1);
+        });
+      });
+    }
+    const repeatThreshold = Math.max(2, Math.floor(numPages * 0.4) + 1);
+    const repeatedHeaders = new Set();
+    linePageCounts.forEach((cnt, norm) => {
+      if (cnt >= repeatThreshold) {
+        repeatedHeaders.add(norm);
+      }
+    });
+
+    const hits = [];
+    for (let i = 0; i < pageLines.length; i += 1) {
+      const pageNum = i + 1;
+      const lines = pageLines[i];
+      if (!lines.length) continue;
+
+      const topCount = Math.max(6, Math.ceil(lines.length * 0.35));
+      const topLines = lines.slice(0, Math.min(lines.length, topCount));
+
+      let matchedHit = null;
+      for (let j = 0; j < topLines.length; j += 1) {
+        const line = topLines[j];
+        if (line.length > 130) continue;
+        const norm = normHeaderLine(line);
+        if (!norm || repeatedHeaders.has(norm)) continue;
+        if (EXAM_SUB_HEADING_RE.test(norm)) continue;
+
+        let m = line.match(EXAM_HEADING_RE) || line.match(EXAM_GENERIC_HEADING_RE);
+        if (!m) continue;
+
+        const examNum = Number(m[1]);
+        if (!Number.isFinite(examNum) || examNum <= 0) continue;
+
+        // Avoid matching "Trang 2 - Đề 1" continuation or repeating the exact same exam number
+        const prev = hits[hits.length - 1];
+        if (prev && prev.num === examNum) {
+          break;
+        }
+        // Reject illogical backward jump (e.g., inside exam 3 text mentioning "Đề 1")
+        if (prev && examNum < prev.num) {
+          continue;
+        }
+        const shortMatch = m[0].trim();
+        const label = shortMatch.length >= 4 && shortMatch.length <= 48
+          ? `Đề số ${String(examNum).padStart(2, '0')}`
+          : `Đề số ${String(examNum).padStart(2, '0')}`;
+        matchedHit = { page: pageNum, num: examNum, label, rawHeading: line.slice(0, 120) };
+        break;
+      }
+      if (matchedHit) hits.push(matchedHit);
+    }
+
+    const detectedRanges = hits.map((h, idx) => {
+      const next = hits[idx + 1];
+      const endPage = next ? Math.max(h.page, next.page - 1) : numPages;
+      return {
+        index: h.num || (idx + 1),
+        label: h.label,
+        startPage: h.page,
+        endPage
+      };
+    });
+
+    return {
+      numPages,
+      isLikelyScan,
+      detectedRanges,
+      repeatedHeaderCount: repeatedHeaders.size
+    };
+  }
+
+  function autoMapRangesToExamNodes(ranges, examNodes) {
+    const srcRanges = Array.isArray(ranges) ? ranges : [];
+    const nodes = Array.isArray(examNodes) ? examNodes.filter(n => n && n.nodeKind === 'exam') : [];
+    const usedNodeIds = new Set();
+
+    const byNumber = new Map();
+    const byId = new Map();
+    nodes.forEach((n) => {
+      byId.set(n.id, n);
+      const num = extractExamNumberFromLabel(n.name);
+      if (num !== null && !byNumber.has(num)) {
+        byNumber.set(num, n);
+      }
+    });
+
+    // Pass 1: keep explicit valid links
+    const out = srcRanges.map((r, idx) => {
+      const copy = {
+        index: Math.max(1, Math.round(Number(r.index) || (idx + 1))),
+        label: String(r.label || `Đề số ${String(idx + 1).padStart(2, '0')}`).trim(),
+        startPage: Math.max(1, Math.round(Number(r.startPage) || 1)),
+        endPage: Math.max(1, Math.round(Number(r.endPage || r.startPage) || 1))
+      };
+      if (r.linkedExamNodeId && byId.has(r.linkedExamNodeId) && !usedNodeIds.has(r.linkedExamNodeId)) {
+        const node = byId.get(r.linkedExamNodeId);
+        copy.linkedExamNodeId = node.id;
+        if (node.examId) copy.linkedExamId = node.examId;
+        usedNodeIds.add(node.id);
+      }
+      return copy;
+    });
+
+    // Pass 2: match by extracted exam number
+    out.forEach((r) => {
+      if (r.linkedExamNodeId) return;
+      const num = extractExamNumberFromLabel(r.label) ?? r.index;
+      const candidate = byNumber.get(num);
+      if (candidate && !usedNodeIds.has(candidate.id)) {
+        r.linkedExamNodeId = candidate.id;
+        if (candidate.examId) r.linkedExamId = candidate.examId;
+        usedNodeIds.add(candidate.id);
+      }
+    });
+
+    // Pass 3: fallback positional match for remaining unmapped nodes
+    const remainingNodes = nodes.filter(n => !usedNodeIds.has(n.id));
+    let remPtr = 0;
+    out.forEach((r) => {
+      if (r.linkedExamNodeId) return;
+      if (remPtr < remainingNodes.length) {
+        const node = remainingNodes[remPtr++];
+        r.linkedExamNodeId = node.id;
+        if (node.examId) r.linkedExamId = node.examId;
+        usedNodeIds.add(node.id);
+      }
+    });
+
+    return out;
+  }
+
+  function groupPdfTextItemsIntoLines(items) {
+    if (!Array.isArray(items) || !items.length) return [];
+    const lines = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const it = items[i];
+      if (!it || typeof it.str !== 'string') continue;
+      const txt = it.str;
+      if (!txt.trim()) {
+        // Record whitespace spacer items on the matching line so real spaces are kept
+        if (txt.length > 0 && Array.isArray(it.transform)) {
+          const ySp = Math.round((Number(it.transform[5]) || 0) / 3) * 3;
+          const xSp = Number(it.transform[4]) || 0;
+          const lineSp = lines.find(l => Math.abs(l.y - ySp) <= 4);
+          if (lineSp) lineSp.parts.push({ x: xSp, w: Number(it.width) || 0, h: Number(it.height) || 0, str: ' ', order: i, isSpace: true });
+        }
+        continue;
+      }
+      const y = Array.isArray(it.transform) ? Math.round((Number(it.transform[5]) || 0) / 3) * 3 : 0;
+      const x = Array.isArray(it.transform) ? Number(it.transform[4]) || 0 : 0;
+      const w = Math.max(0, Number(it.width) || 0);
+      const h = Math.max(0, Number(it.height) || (Array.isArray(it.transform) ? Math.abs(Number(it.transform[3]) || 0) : 0));
+      let line = lines.find(l => Math.abs(l.y - y) <= 4);
+      if (!line) {
+        line = { y, parts: [] };
+        lines.push(line);
+      }
+      line.parts.push({ x, w, h, str: txt, order: i, isSpace: false });
+    }
+    // Sort top-to-bottom (higher Y first in PDF coordinates)
+    lines.sort((a, b) => b.y - a.y);
+    return lines
+      .map((l) => {
+        const sorted = l.parts.sort((a, b) => {
+          if (Math.abs(a.x - b.x) > 0.5) return a.x - b.x;
+          return a.order - b.order;
+        });
+        let out = '';
+        let prev = null;
+        for (let k = 0; k < sorted.length; k += 1) {
+          const cur = sorted[k];
+          if (cur.isSpace) {
+            if (out && !out.endsWith(' ')) out += ' ';
+            continue;
+          }
+          if (prev) {
+            const gap = cur.x - (prev.x + prev.w);
+            const refH = Math.max(prev.h, cur.h, 8);
+            const needsSpace = !out.endsWith(' ') && !cur.str.startsWith(' ') && gap > Math.max(1.8, refH * 0.18);
+            if (needsSpace) out += ' ';
+          }
+          out += cur.str;
+          prev = cur;
+        }
+        return out.replace(/\s+/g, ' ').trim();
+      })
+      .filter(Boolean);
+  }
+
+  async function scanBundlePdfBoundaries(pdfBlob, opts = {}) {
+    if (!pdfBlob) throw new Error('Chưa có file PDF để quét.');
+    const ok = await ensurePdfJsLoaded();
+    if (!ok || !window.pdfjsLib) {
+      throw new Error('Không tải được PDF.js. Vui lòng kiểm tra kết nối mạng hoặc thử lại.');
+    }
+    const { onProgress, signal } = opts || {};
+    const BATCH_SIZE = 5;
+    let pdf = null;
+    try {
+      const buf = await pdfBlob.arrayBuffer();
+      if (signal?.aborted) throw new Error('Đã hủy quét PDF.');
+      pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+      const numPages = pdf.numPages || 0;
+      const pageLines = new Array(numPages);
+
+      for (let start = 1; start <= numPages; start += BATCH_SIZE) {
+        if (signal?.aborted) throw new Error('Đã hủy quét PDF.');
+        const end = Math.min(numPages, start + BATCH_SIZE - 1);
+        const batchNums = [];
+        for (let p = start; p <= end; p += 1) batchNums.push(p);
+
+        await Promise.all(batchNums.map(async (p) => {
+          const page = await pdf.getPage(p);
+          const content = await page.getTextContent();
+          pageLines[p - 1] = groupPdfTextItemsIntoLines(content?.items || []);
+        }));
+
+        if (typeof onProgress === 'function') {
+          onProgress({
+            done: end,
+            total: numPages,
+            percent: Math.round((end / Math.max(1, numPages)) * 100)
+          });
+        }
+        // Yield briefly to keep UI responsive on large PDFs
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+
+      return buildBundleRangeMap(pageLines, numPages);
+    } finally {
+      if (pdf && typeof pdf.destroy === 'function') {
+        try { await pdf.destroy(); } catch { /* ignore */ }
+      }
+    }
+  }
+
+  async function resolveExamPaperSource(examOrId) {
+    const empty = {
+      kind: 'none',
+      key: '',
+      record: null,
+      pageRange: null,
+      bundleNode: null,
+      bundleMeta: null,
+      subjectId: '',
+      range: null
+    };
+    if (!examOrId) return empty;
+
+    let examObj = null;
+    let examId = '';
+    if (typeof examOrId === 'string') {
+      examId = examOrId.trim();
+      const globalExams = (typeof root.state !== 'undefined' && Array.isArray(root.state?.exams))
+        ? root.state.exams
+        : [];
+      examObj = globalExams.find(ex => ex && ex.id === examId) || { id: examId };
+    } else if (typeof examOrId === 'object') {
+      examObj = examOrId;
+      examId = String(examOrId.id || examOrId.examId || '').trim();
+    }
+
+    // Priority 1: individual file attached directly to the exam
+    if (examId) {
+      const directRec = await getPaperFile(examId);
+      if (directRec && (directRec.pdfBlob || (Array.isArray(directRec.images) && directRec.images.length > 0))) {
+        return {
+          kind: 'exam',
+          key: examId,
+          record: directRec,
+          pageRange: null,
+          bundleNode: null,
+          bundleMeta: null,
+          subjectId: examObj?.masteryRef?.subjectId || '',
+          range: null
+        };
+      }
+    }
+
+    // Priority 2: parent bundle PDF mapped via node.paperBundleMeta
+    const M = root.StudyOSMastery;
+    if (M && typeof M.findBundleMetaForExam === 'function' && examObj) {
+      const hit = M.findBundleMetaForExam(examObj);
+      if (hit && hit.bundleNode && hit.range) {
+        const bundleKey = getBundleKey(hit.bundleNode.id);
+        const bundleRec = await getPaperFile(bundleKey);
+        if (bundleRec && bundleRec.pdfBlob) {
+          return {
+            kind: 'bundle',
+            key: bundleKey,
+            record: bundleRec,
+            pageRange: {
+              startPage: Math.max(1, Math.round(Number(hit.range.startPage) || 1)),
+              endPage: Math.max(1, Math.round(Number(hit.range.endPage || hit.range.startPage) || 1))
+            },
+            bundleNode: hit.bundleNode,
+            bundleMeta: hit.bundleMeta,
+            subjectId: hit.subjectId || '',
+            range: hit.range
+          };
+        }
+      }
+    }
+
+    return empty;
+  }
+
+  async function renderPdfPagesToAttachments(pdfBlob, maxPagesOrOpts = 12) {
+    const opts = (maxPagesOrOpts && typeof maxPagesOrOpts === 'object')
+      ? maxPagesOrOpts
+      : { maxPages: Number(maxPagesOrOpts) || 12 };
+    const startPageReq = Math.max(1, Math.round(Number(opts.startPage) || 1));
+    const endPageReq = opts.endPage ? Math.max(startPageReq, Math.round(Number(opts.endPage))) : null;
+    const maxPages = Math.max(1, Math.round(Number(opts.maxPages) || 12));
+    const scale = Number(opts.scale) || 1.5;
+    const quality = Number(opts.quality) || 0.82;
+
+    const ok = await ensurePdfJsLoaded();
+    if (!ok || !window.pdfjsLib) {
+      throw new Error('Không tải được PDF.js để kết xuất trang. Hãy dùng chế độ "📋 Copy Prompt → Dán JSON (0đ)" trên Gemini Web.');
+    }
+    let pdf = null;
+    try {
+      const buf = await pdfBlob.arrayBuffer();
+      pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+      const numPages = pdf.numPages || 0;
+      if (numPages <= 0) return [];
+      const startP = Math.max(1, Math.min(numPages, startPageReq));
+      const rawEndP = endPageReq ? Math.min(numPages, endPageReq) : numPages;
+      const endP = Math.max(startP, Math.min(rawEndP, startP + maxPages - 1));
+      const attachments = [];
+      for (let p = startP; p <= endP; p += 1) {
+        const page = await pdf.getPage(p);
+        const viewport = page.getViewport({ scale });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(viewport.width);
+        canvas.height = Math.round(viewport.height);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        const commaIdx = dataUrl.indexOf(',');
+        attachments.push({
+          mimeType: 'image/jpeg',
+          data: commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl,
+          pageNumber: p
+        });
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      return attachments;
+    } finally {
+      if (pdf && typeof pdf.destroy === 'function') {
+        try { await pdf.destroy(); } catch { /* ignore */ }
+      }
+    }
+  }
+
+  async function prepareAttachmentsForGemini(examOrId, opts = {}) {
+    const source = await resolveExamPaperSource(examOrId);
+    const rec = source?.record;
+    if (!rec) {
+      throw new Error('Không tìm thấy file đề thi trên máy này. Hãy đính kèm file đề trong "✎ Sửa kết quả" hoặc gắn PDF vào Bộ đề cha, hoặc dùng "📋 Copy Prompt → Dán JSON (0đ)".');
+    }
+
+    const explicitRange = opts.pageRange && opts.pageRange.startPage
+      ? opts.pageRange
+      : source.pageRange;
+
     if (rec.kind === 'pdf' && rec.pdfBlob instanceof Blob) {
+      // Bundle PDF (or explicit page range): strictly render only [startPage..endPage]
+      if (source.kind === 'bundle' || explicitRange) {
+        const startPage = Math.max(1, Math.round(Number(explicitRange?.startPage) || 1));
+        const endPage = Math.max(startPage, Math.round(Number(explicitRange?.endPage || startPage)));
+        return await renderPdfPagesToAttachments(rec.pdfBlob, {
+          startPage,
+          endPage,
+          maxPages: Number(opts.maxPages) || 12,
+          scale: Number(opts.scale) || 1.5,
+          quality: Number(opts.quality) || 0.82
+        });
+      }
+      // Single exam PDF within direct limit
       if (rec.pdfBlob.size <= MAX_DIRECT_PDF_BYTES) {
         const b64 = await blobToBase64(rec.pdfBlob);
         return [{ mimeType: 'application/pdf', data: b64 }];
       }
-      return await renderPdfPagesToAttachments(rec.pdfBlob, 10);
+      return await renderPdfPagesToAttachments(rec.pdfBlob, {
+        startPage: 1,
+        maxPages: Number(opts.maxPages) || 12,
+        scale: Number(opts.scale) || 1.5,
+        quality: Number(opts.quality) || 0.82
+      });
     }
     if (Array.isArray(rec.images) && rec.images.length > 0) {
       const attachments = [];
@@ -1522,19 +2193,36 @@
 
   async function runAiExtractForExam(exam, opts = {}) {
     if (!isBrowser || !exam || !exam.id) return null;
+    const silentIfNoSource = Boolean(opts.silentIfNoSource);
+    const silentIfNoKey = Boolean(opts.silentIfNoKey);
     const targets = extractTargetQuestions(exam);
     if (!targets.length) {
-      root.showToast?.('Đề này chưa có câu sai hoặc câu đánh dấu ⭐ Lưu ý nào để tách.', { type: 'warn' });
+      if (!silentIfNoSource) {
+        root.showToast?.('Đề này chưa có câu sai hoặc câu đánh dấu ⭐ Lưu ý nào để tách.', { type: 'warn' });
+      }
       return null;
     }
     if (!window.StudyOSAuto || typeof window.StudyOSAuto.callGeminiJson !== 'function') {
-      root.showToast?.('Không tìm thấy module AI (automation.js).', { type: 'error' });
+      if (!silentIfNoKey) {
+        root.showToast?.('Không tìm thấy module AI (automation.js).', { type: 'error' });
+      }
+      return null;
+    }
+    const cfg = window.StudyOSAuto.getGeminiConfig?.() || {};
+    if (silentIfNoKey && !cfg.apiKey) {
       return null;
     }
 
-    const attachments = await prepareAttachmentsForGemini(exam.id);
+    const source = await resolveExamPaperSource(exam);
+    if (source.kind === 'none') {
+      if (silentIfNoSource) return null;
+      throw new Error('Không tìm thấy file đề thi (file riêng hoặc PDF Bộ đề cha) trên máy này.');
+    }
+
+    const attachments = await prepareAttachmentsForGemini(exam, {
+      pageRange: opts.pageRange || source.pageRange || undefined
+    });
     const prompt = buildExtractQuestionsPrompt(exam, targets);
-    const cfg = window.StudyOSAuto.getGeminiConfig?.() || {};
     const parsed = await window.StudyOSAuto.callGeminiJson({
       prompt,
       attachments
@@ -1858,6 +2546,7 @@
               <button type="button" class="btn-ghost btn-xs" id="btn-ep-add-manual">+ Thêm câu</button>
             </div>
           </div>
+          <div class="ep-source-note hidden" id="ep-source-note"></div>
           <div class="ep-ai-status hidden" id="ep-ai-status"></div>
           ${curList.length ? `
             <div class="ep-extracts-toolbar">
@@ -1990,9 +2679,611 @@
         const listEl = hostEl.querySelector('#ep-q-list');
         if (listEl) renderMathInScope(listEl);
       }
+
+      // Async show resolved paper source (exam file vs parent bundle page range)
+      const noteEl = hostEl.querySelector('#ep-source-note');
+      if (noteEl) {
+        resolveExamPaperSource(exam).then((src) => {
+          if (!hostEl.isConnected || !noteEl.isConnected) return;
+          if (src.kind === 'bundle' && src.bundleNode && src.pageRange) {
+            noteEl.textContent = `📎 Lấy từ ${src.bundleNode.name || 'Bộ đề cha'} (tr. ${src.pageRange.startPage}–${src.pageRange.endPage})`;
+            noteEl.className = 'ep-source-note is-bundle';
+          } else if (src.kind === 'exam' && src.record) {
+            const label = src.record.kind === 'pdf'
+              ? (src.record.fileName || 'File PDF riêng')
+              : `${src.record.pageCount || src.record.images?.length || 1} ảnh đề riêng`;
+            noteEl.textContent = `📎 Tài liệu đề riêng: ${label}`;
+            noteEl.className = 'ep-source-note is-exam';
+          } else {
+            noteEl.className = 'ep-source-note hidden';
+            noteEl.textContent = '';
+          }
+        }).catch(() => {});
+      }
     };
 
     paint();
+  }
+
+  // ================= PHASE 4 (USM): BUNDLE PAPER MANAGER MODAL =================
+  let bmCtx = null; // { subjectId, nodeId, pdfRecord, numPages, fileName, fileSize, ranges[], isLikelyScan, repeatedHeaderCount, scanning, progress, scanError, abortCtrl, dirty }
+
+  function getBundleChildExamNodes(subjectId, nodeId) {
+    const M = root.StudyOSMastery;
+    if (!M || typeof M.findNode !== 'function') return [];
+    const hit = M.findNode(nodeId, subjectId);
+    if (!hit || !hit.node) return [];
+    const list = [];
+    const collect = (arr) => {
+      if (!Array.isArray(arr)) return;
+      arr.forEach((c) => {
+        if (!c) return;
+        if (c.nodeKind === 'exam') list.push(c);
+        else if (Array.isArray(c.subtopics) && c.subtopics.length) collect(c.subtopics);
+      });
+    };
+    collect(hit.node.subtopics);
+    return list;
+  }
+
+  function closeBundlePaperManagerModal() {
+    const modal = document.getElementById('modal-bundle-paper-manager');
+    if (bmCtx?.abortCtrl) {
+      try { bmCtx.abortCtrl.abort(); } catch { /* ignore */ }
+      bmCtx.abortCtrl = null;
+    }
+    if (!modal) return;
+    const cleanup = () => {
+      bmCtx = null;
+    };
+    if (window.StudyOSModalStack?.hideModalSmooth) {
+      window.StudyOSModalStack.hideModalSmooth(modal, cleanup);
+    } else {
+      modal.classList.add('hidden');
+      cleanup();
+    }
+  }
+
+  function ensureBundlePaperManagerModal() {
+    let modal = document.getElementById('modal-bundle-paper-manager');
+    if (modal) return modal;
+    modal = document.createElement('div');
+    modal.id = 'modal-bundle-paper-manager';
+    modal.className = 'modal-backdrop hidden';
+    modal.innerHTML = `
+      <div class="modal-box modal-xl ep-bm-box">
+        <div class="modal-header">
+          <div class="ep-bm-head-title-wrap">
+            <h2 id="ep-bm-title">📎 PDF Bộ đề / Chuyên đề</h2>
+            <span class="ep-local-pill">Lưu cục bộ IndexedDB · Không tốn Cloud</span>
+          </div>
+          <button type="button" class="btn-icon" id="btn-ep-bm-close" aria-label="Đóng">✕</button>
+        </div>
+        <div class="modal-body ep-bm-body" id="ep-bm-body"></div>
+        <div class="modal-footer ep-bm-footer">
+          <button type="button" class="btn-ghost btn-sm" id="btn-ep-bm-cancel">Hủy</button>
+          <button type="button" class="btn-primary btn-sm" id="btn-ep-bm-save">💾 Lưu ánh xạ trang</button>
+        </div>
+      </div>`;
+    document.body.appendChild(modal);
+
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal || e.target.closest('#btn-ep-bm-close') || e.target.closest('#btn-ep-bm-cancel')) {
+        closeBundlePaperManagerModal();
+      }
+    });
+    modal.querySelector('#btn-ep-bm-save')?.addEventListener('click', () => {
+      saveBundlePaperManagerMapping();
+    });
+
+    if (typeof window.hardenVietnameseTextInputs === 'function') {
+      window.hardenVietnameseTextInputs(modal);
+    }
+    return modal;
+  }
+
+  function saveBundlePaperManagerMapping() {
+    if (!bmCtx) return;
+    const M = root.StudyOSMastery;
+    if (!M || typeof M.setNodePaperBundleMeta !== 'function') {
+      root.showToast?.('Không tìm thấy module Chuyên đề (mastery-store.js).', { type: 'error' });
+      return;
+    }
+    const { subjectId, nodeId, fileName, fileSize, numPages, ranges } = bmCtx;
+    if (!bmCtx.pdfRecord && (!fileName || !ranges.length)) {
+      M.clearNodePaperBundleMeta?.(subjectId, nodeId, { source: 'bundle-paper-modal' });
+      closeBundlePaperManagerModal();
+      root.showToast?.('Đã gỡ thông tin PDF Bộ đề.', { type: 'info' });
+      return;
+    }
+    const childExams = getBundleChildExamNodes(subjectId, nodeId);
+    const examNodeMap = new Map(childExams.map(n => [n.id, n]));
+    const cleanRanges = ranges
+      .map((r, idx) => {
+        let startPage = Math.max(1, Math.round(Number(r.startPage) || 1));
+        let endPage = Math.max(startPage, Math.round(Number(r.endPage) || startPage));
+        if (numPages > 0) {
+          startPage = Math.min(startPage, numPages);
+          endPage = Math.min(Math.max(startPage, endPage), numPages);
+        }
+        const entry = {
+          index: Math.max(1, Math.round(Number(r.index) || (idx + 1))),
+          label: String(r.label || `Đề số ${String(idx + 1).padStart(2, '0')}`).trim().slice(0, 140),
+          startPage,
+          endPage
+        };
+        if (r.linkedExamNodeId && examNodeMap.has(r.linkedExamNodeId)) {
+          const n = examNodeMap.get(r.linkedExamNodeId);
+          entry.linkedExamNodeId = n.id;
+          if (n.examId) entry.linkedExamId = n.examId;
+        }
+        return entry;
+      })
+      .sort((a, b) => a.startPage - b.startPage || a.index - b.index);
+
+    const meta = {
+      fileName: fileName || 'bo-de.pdf',
+      fileSize: Number(fileSize) || 0,
+      numPages: Number(numPages) || (cleanRanges.reduce((mx, r) => Math.max(mx, r.endPage), 0) || 1),
+      updatedAt: Date.now(),
+      ranges: cleanRanges
+    };
+
+    const res = M.setNodePaperBundleMeta(subjectId, nodeId, meta, { source: 'bundle-paper-modal' });
+    if (res?.ok) {
+      root.showToast?.(`💾 Đã lưu ánh xạ ${cleanRanges.length} đề trong PDF!`, { type: 'success' });
+      closeBundlePaperManagerModal();
+    } else {
+      root.showToast?.('Không thể lưu ánh xạ PDF Bộ đề.', { type: 'error' });
+    }
+  }
+
+  async function runScanInBundleManager(pdfBlob) {
+    if (!bmCtx || !pdfBlob) return;
+    if (bmCtx.abortCtrl) {
+      try { bmCtx.abortCtrl.abort(); } catch { /* ignore */ }
+    }
+    const ctrl = new AbortController();
+    bmCtx.abortCtrl = ctrl;
+    bmCtx.scanning = true;
+    bmCtx.scanError = '';
+    bmCtx.progress = { done: 0, total: bmCtx.numPages || 0, percent: 0 };
+    renderBundlePaperManagerBody();
+
+    try {
+      const scanRes = await scanBundlePdfBoundaries(pdfBlob, {
+        signal: ctrl.signal,
+        onProgress: (p) => {
+          if (!bmCtx || bmCtx.abortCtrl !== ctrl) return;
+          bmCtx.progress = p;
+          const bar = document.getElementById('ep-bm-progress-fill');
+          const txt = document.getElementById('ep-bm-progress-text');
+          if (bar) bar.style.width = `${p.percent}%`;
+          if (txt) txt.textContent = `Đang quét ${p.done}/${p.total} trang (${p.percent}%)...`;
+        }
+      });
+      if (!bmCtx || bmCtx.abortCtrl !== ctrl) return;
+      bmCtx.numPages = scanRes.numPages || bmCtx.numPages || 1;
+      bmCtx.isLikelyScan = Boolean(scanRes.isLikelyScan);
+      bmCtx.repeatedHeaderCount = scanRes.repeatedHeaderCount || 0;
+      const childExams = getBundleChildExamNodes(bmCtx.subjectId, bmCtx.nodeId);
+      if (scanRes.detectedRanges.length > 0) {
+        bmCtx.ranges = autoMapRangesToExamNodes(scanRes.detectedRanges, childExams);
+      } else if (!bmCtx.ranges.length && scanRes.numPages > 0) {
+        bmCtx.ranges = [];
+      }
+      bmCtx.dirty = true;
+    } catch (err) {
+      if (!bmCtx || bmCtx.abortCtrl !== ctrl) return;
+      bmCtx.scanError = ctrl.signal.aborted
+        ? 'Đã hủy quét trang.'
+        : (err?.message || 'Không thể quét ranh giới đề trong PDF.');
+    } finally {
+      if (bmCtx && bmCtx.abortCtrl === ctrl) {
+        bmCtx.abortCtrl = null;
+        bmCtx.scanning = false;
+        renderBundlePaperManagerBody();
+      }
+    }
+  }
+
+  async function handleBundlePdfPicked(file) {
+    if (!bmCtx || !file) return;
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+    if (!isPdf) {
+      root.showToast?.('Vui lòng chọn file định dạng PDF.', { type: 'warn' });
+      return;
+    }
+    if (file.size > MAX_PDF_BUNDLE_WARN_BYTES) {
+      root.showToast?.(`File PDF rất lớn (${formatBytes(file.size)} > 120 MB). Vẫn lưu cục bộ vào IndexedDB nếu ổ đĩa còn đủ dung lượng.`, { type: 'warn', durationMs: 5000 });
+    }
+    const ok = await saveBundlePaperFile(bmCtx.nodeId, file);
+    if (!ok) {
+      root.showToast?.('Không thể lưu file PDF vào IndexedDB (kiểm tra dung lượng trống).', { type: 'error' });
+      return;
+    }
+    const savedRec = await getBundlePaperFile(bmCtx.nodeId);
+    bmCtx.pdfRecord = savedRec;
+    bmCtx.fileName = file.name || 'bo-de.pdf';
+    bmCtx.fileSize = file.size || 0;
+    bmCtx.ranges = [];
+    bmCtx.isLikelyScan = false;
+    bmCtx.repeatedHeaderCount = 0;
+    bmCtx.scanError = '';
+    bmCtx.dirty = true;
+
+    // Immediately save basic metadata so reloads remember the attached file
+    root.StudyOSMastery?.setNodePaperBundleMeta?.(bmCtx.subjectId, bmCtx.nodeId, {
+      fileName: bmCtx.fileName,
+      fileSize: bmCtx.fileSize,
+      numPages: bmCtx.numPages || 1,
+      updatedAt: Date.now(),
+      ranges: []
+    }, { source: 'bundle-paper-modal' });
+
+    await runScanInBundleManager(file);
+  }
+
+  function renderBundlePaperManagerBody() {
+    const modal = document.getElementById('modal-bundle-paper-manager');
+    if (!modal || !bmCtx) return;
+    const bodyEl = modal.querySelector('#ep-bm-body');
+    const saveBtn = modal.querySelector('#btn-ep-bm-save');
+    if (!bodyEl) return;
+
+    const M = root.StudyOSMastery;
+    const hit = M?.findNode?.(bmCtx.nodeId, bmCtx.subjectId);
+    const node = hit?.node;
+    const depth = hit?.depth || 1;
+    const maxDepth = M?.MAX_DEPTH || 4;
+    const canAddChildren = depth < maxDepth;
+    const childExams = getBundleChildExamNodes(bmCtx.subjectId, bmCtx.nodeId);
+
+    const titleEl = modal.querySelector('#ep-bm-title');
+    if (titleEl) {
+      titleEl.textContent = `📎 PDF Bộ đề: ${node?.name || 'Tài liệu'}`;
+    }
+    if (saveBtn) {
+      saveBtn.disabled = Boolean(bmCtx.scanning);
+    }
+
+    const hasPdf = Boolean(bmCtx.pdfRecord && bmCtx.pdfRecord.pdfBlob);
+    const isLargeWarn = bmCtx.fileSize > MAX_PDF_BUNDLE_WARN_BYTES;
+    const unmappedCount = bmCtx.ranges.filter(r => !r.linkedExamNodeId).length;
+    const missingChildCount = Math.max(0, bmCtx.ranges.length - childExams.length);
+    const suggestCreateCount = Math.max(missingChildCount, unmappedCount > 0 && childExams.length < bmCtx.ranges.length ? unmappedCount : 0);
+
+    let fileSectionHtml = '';
+    if (!hasPdf) {
+      fileSectionHtml = `
+        <div class="ep-dropzone ep-bm-dropzone" id="ep-bm-dropzone">
+          <div class="ep-drop-text">
+            <strong>Kéo thả file PDF lớn chứa nhiều đề vào đây</strong><br/>
+            <span class="ep-bm-sub-hint">Hỗ trợ PDF 50–100+ MB lưu cục bộ trên máy. Tự động quét nhận diện số thứ tự & khoảng trang từng đề bằng PDF.js.</span>
+          </div>
+          <div class="ep-drop-btns">
+            <button type="button" class="btn-primary btn-sm" id="btn-ep-bm-pick">📄 Chọn file PDF Bộ đề</button>
+          </div>
+        </div>`;
+    } else {
+      fileSectionHtml = `
+        <div class="ep-pdf-card ep-bm-file-card">
+          <div class="ep-pdf-icon">📚</div>
+          <div class="ep-pdf-info">
+            <div class="ep-pdf-name" title="${escHtml(bmCtx.fileName)}">${escHtml(bmCtx.fileName)}</div>
+            <div class="ep-pdf-meta">PDF · ${formatBytes(bmCtx.fileSize)}${bmCtx.numPages ? ` · ${bmCtx.numPages} trang` : ''} · ${bmCtx.ranges.length} đề đã tách</div>
+          </div>
+          <div class="ep-pdf-actions">
+            <button type="button" class="btn-ghost btn-sm" id="btn-ep-bm-view-all">👁 Xem toàn bộ</button>
+            <button type="button" class="btn-ghost btn-sm" id="btn-ep-bm-rescan" ${bmCtx.scanning ? 'disabled' : ''}>🔍 Quét lại</button>
+            <button type="button" class="btn-ghost btn-sm" id="btn-ep-bm-pick" ${bmCtx.scanning ? 'disabled' : ''}>Đổi PDF</button>
+            <button type="button" class="btn-ghost btn-sm ep-danger-btn" id="btn-ep-bm-remove" ${bmCtx.scanning ? 'disabled' : ''}>× Gỡ PDF</button>
+          </div>
+        </div>`;
+    }
+
+    const warnSizeHtml = isLargeWarn
+      ? `<div class="ep-bm-banner is-warn">⚠ File PDF lớn hơn 120 MB (${formatBytes(bmCtx.fileSize)}). Trình duyệt vẫn lưu cục bộ nhưng có thể tốn RAM hơn khi quét/xem.</div>`
+      : '';
+
+    const scanProgressHtml = bmCtx.scanning ? `
+      <div class="ep-bm-progress-wrap">
+        <div class="ep-bm-progress-row">
+          <span id="ep-bm-progress-text">Đang quét ${bmCtx.progress?.done || 0}/${bmCtx.progress?.total || bmCtx.numPages || '?'} trang (${bmCtx.progress?.percent || 0}%)...</span>
+          <button type="button" class="btn-ghost btn-xs" id="btn-ep-bm-abort">Hủy quét</button>
+        </div>
+        <div class="ep-bm-progress-track">
+          <div class="ep-bm-progress-fill" id="ep-bm-progress-fill" style="width:${bmCtx.progress?.percent || 0}%"></div>
+        </div>
+      </div>` : '';
+
+    const scanErrorHtml = bmCtx.scanError
+      ? `<div class="ep-bm-banner is-error">⚠ ${escHtml(bmCtx.scanError)}</div>`
+      : '';
+
+    const scanResultHtml = (hasPdf && !bmCtx.scanning && bmCtx.isLikelyScan)
+      ? `<div class="ep-bm-banner is-warn"><span>🖼 <strong>Phát hiện PDF Scan (ít lớp văn bản):</strong> Không tự nhận diện được tiêu đề đề. Hãy dùng công cụ <strong>Chia đều số trang mỗi đề</strong> bên dưới hoặc nhập tay <em>Từ trang – Đến trang</em>.</span></div>`
+      : (hasPdf && !bmCtx.scanning && bmCtx.ranges.length > 0)
+        ? `<div class="ep-bm-banner is-ok"><span>✨ Đã nhận diện <strong>${bmCtx.ranges.length} đề</strong>${bmCtx.repeatedHeaderCount > 0 ? ` (đã lọc bỏ ${bmCtx.repeatedHeaderCount} dòng header/footer lặp)` : ''}. Bạn có thể sửa tay khoảng trang hoặc gắn lại vào đúng đề con.</span></div>`
+        : '';
+
+    const evenSplitToolHtml = hasPdf ? `
+      <div class="ep-bm-toolbar">
+        <div class="ep-bm-even-tool">
+          <label for="ep-bm-pages-per-exam">Chia đều:</label>
+          <input type="number" id="ep-bm-pages-per-exam" class="ep-bm-num-input" min="1" max="${Math.max(1, bmCtx.numPages || 200)}" value="4" />
+          <span>trang / đề</span>
+          <button type="button" class="btn-ghost btn-xs" id="btn-ep-bm-even-split">Áp dụng</button>
+        </div>
+        <button type="button" class="btn-ghost btn-xs" id="btn-ep-bm-add-row">+ Thêm dòng đề</button>
+      </div>` : '';
+
+    const suggestCreateHtml = (hasPdf && !bmCtx.scanning && canAddChildren && suggestCreateCount > 0) ? `
+      <div class="ep-bm-banner is-info">
+        <span>💡 PDF có nhiều đề hơn số đề con hiện tại (<strong>${childExams.length}</strong> đề con / <strong>${bmCtx.ranges.length}</strong> đề trong PDF).</span>
+        <button type="button" class="btn-primary btn-xs" id="btn-ep-bm-create-missing">+ Tạo thêm ${suggestCreateCount} đề con còn thiếu</button>
+      </div>` : '';
+
+    const tableRowsHtml = bmCtx.ranges.map((r, idx) => {
+      const optionsHtml = [
+        `<option value="">— Chưa gắn đề —</option>`,
+        ...childExams.map(n => `<option value="${escHtml(n.id)}" ${r.linkedExamNodeId === n.id ? 'selected' : ''}>${escHtml(n.name)}</option>`)
+      ].join('');
+      return `
+        <tr data-bm-row="${idx}">
+          <td><input type="text" class="ep-bm-input ep-bm-label-input" data-bm-field="label" data-bm-idx="${idx}" value="${escHtml(r.label)}" placeholder="Đề số ${String(idx + 1).padStart(2, '0')}" /></td>
+          <td class="ep-bm-td-num"><input type="number" class="ep-bm-input ep-bm-num-input" data-bm-field="startPage" data-bm-idx="${idx}" min="1" max="${Math.max(1, bmCtx.numPages || 999)}" value="${r.startPage}" /></td>
+          <td class="ep-bm-td-num"><input type="number" class="ep-bm-input ep-bm-num-input" data-bm-field="endPage" data-bm-idx="${idx}" min="1" max="${Math.max(1, bmCtx.numPages || 999)}" value="${r.endPage}" /></td>
+          <td><select class="ep-bm-input ep-bm-select" data-bm-field="linkedExamNodeId" data-bm-idx="${idx}">${optionsHtml}</select></td>
+          <td class="ep-bm-td-act">
+            <button type="button" class="btn-ghost btn-xs" data-bm-preview="${idx}" title="Xem thử khoảng trang này">👁</button>
+            <button type="button" class="btn-ghost btn-xs ep-danger-btn" data-bm-del="${idx}" title="Xóa dòng">🗑</button>
+          </td>
+        </tr>`;
+    }).join('');
+
+    const tableHtml = hasPdf ? `
+      <div class="ep-bm-table-wrap">
+        <table class="ep-bm-table">
+          <thead>
+            <tr>
+              <th>Nhãn đề</th>
+              <th>Từ trang</th>
+              <th>Đến trang</th>
+              <th>Gắn vào đề con</th>
+              <th>Thao tác</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${tableRowsHtml || `<tr><td colspan="5" class="ep-bm-empty-td">Chưa có khoảng trang nào. Hãy bấm <strong>Quét lại</strong>, <strong>Chia đều trang / đề</strong> hoặc <strong>+ Thêm dòng đề</strong>.</td></tr>`}
+          </tbody>
+        </table>
+      </div>` : '';
+
+    bodyEl.innerHTML = `
+      ${fileSectionHtml}
+      ${warnSizeHtml}
+      ${scanProgressHtml}
+      ${scanErrorHtml}
+      ${scanResultHtml}
+      ${evenSplitToolHtml}
+      ${suggestCreateHtml}
+      ${tableHtml}
+      <input type="file" id="ep-bm-file-input" class="hidden" accept="application/pdf,.pdf" />
+    `;
+
+    // Bind events inside body
+    const fileInp = bodyEl.querySelector('#ep-bm-file-input');
+    bodyEl.querySelector('#btn-ep-bm-pick')?.addEventListener('click', () => fileInp?.click());
+    fileInp?.addEventListener('change', (e) => {
+      const f = e.target.files?.[0];
+      if (f) handleBundlePdfPicked(f);
+      e.target.value = '';
+    });
+
+    const dz = bodyEl.querySelector('#ep-bm-dropzone');
+    if (dz) {
+      dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('is-dragover'); });
+      dz.addEventListener('dragleave', () => dz.classList.remove('is-dragover'));
+      dz.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dz.classList.remove('is-dragover');
+        const f = e.dataTransfer?.files?.[0];
+        if (f) handleBundlePdfPicked(f);
+      });
+    }
+
+    bodyEl.querySelector('#btn-ep-bm-abort')?.addEventListener('click', () => {
+      bmCtx?.abortCtrl?.abort();
+    });
+
+    bodyEl.querySelector('#btn-ep-bm-rescan')?.addEventListener('click', () => {
+      if (bmCtx?.pdfRecord?.pdfBlob) runScanInBundleManager(bmCtx.pdfRecord.pdfBlob);
+    });
+
+    bodyEl.querySelector('#btn-ep-bm-view-all')?.addEventListener('click', () => {
+      if (bmCtx?.pdfRecord) {
+        openPaperViewerModal(bmCtx.pdfRecord, bmCtx.fileName || node?.name || 'PDF Bộ đề', {
+          fullTitle: bmCtx.fileName || node?.name || 'PDF Bộ đề'
+        });
+      }
+    });
+
+    bodyEl.querySelector('#btn-ep-bm-remove')?.addEventListener('click', async () => {
+      const ok = typeof root.askConfirm === 'function'
+        ? await root.askConfirm({
+            title: 'Gỡ file PDF Bộ đề?',
+            message: `Gỡ "${bmCtx.fileName}" khỏi "${node?.name || 'Bộ đề'}"? Dữ liệu điểm và câu đã tách không bị mất.`,
+            confirmText: 'Gỡ PDF',
+            danger: true
+          })
+        : true;
+      if (!ok || !bmCtx) return;
+      await deleteBundlePaperFile(bmCtx.nodeId);
+      M?.clearNodePaperBundleMeta?.(bmCtx.subjectId, bmCtx.nodeId, { source: 'bundle-paper-modal' });
+      bmCtx.pdfRecord = null;
+      bmCtx.fileName = '';
+      bmCtx.fileSize = 0;
+      bmCtx.numPages = 0;
+      bmCtx.ranges = [];
+      bmCtx.isLikelyScan = false;
+      bmCtx.repeatedHeaderCount = 0;
+      bmCtx.scanError = '';
+      renderBundlePaperManagerBody();
+      root.showToast?.('Đã gỡ file PDF khỏi Bộ đề.', { type: 'info' });
+    });
+
+    bodyEl.querySelector('#btn-ep-bm-even-split')?.addEventListener('click', () => {
+      if (!bmCtx) return;
+      const val = Math.max(1, Math.round(Number(bodyEl.querySelector('#ep-bm-pages-per-exam')?.value) || 4));
+      const total = Math.max(1, bmCtx.numPages || 4);
+      const splitRanges = buildEvenRanges(total, val, 'Đề số');
+      bmCtx.ranges = autoMapRangesToExamNodes(splitRanges, childExams);
+      bmCtx.dirty = true;
+      renderBundlePaperManagerBody();
+    });
+
+    bodyEl.querySelector('#btn-ep-bm-add-row')?.addEventListener('click', () => {
+      if (!bmCtx) return;
+      const last = bmCtx.ranges[bmCtx.ranges.length - 1];
+      const nextStart = last ? Math.min(Math.max(1, bmCtx.numPages || 999), last.endPage + 1) : 1;
+      const nextIdx = bmCtx.ranges.length + 1;
+      bmCtx.ranges.push({
+        index: nextIdx,
+        label: `Đề số ${String(nextIdx).padStart(2, '0')}`,
+        startPage: nextStart,
+        endPage: Math.min(Math.max(nextStart, bmCtx.numPages || nextStart), nextStart + 3)
+      });
+      bmCtx.dirty = true;
+      renderBundlePaperManagerBody();
+    });
+
+    bodyEl.querySelector('#btn-ep-bm-create-missing')?.addEventListener('click', () => {
+      if (!bmCtx || !M) return;
+      const existing = getBundleChildExamNodes(bmCtx.subjectId, bmCtx.nodeId);
+      const needCount = Math.max(0, bmCtx.ranges.length - existing.length, bmCtx.ranges.filter(r => !r.linkedExamNodeId).length);
+      if (needCount <= 0) return;
+
+      const missingRanges = bmCtx.ranges.filter(r => !r.linkedExamNodeId).slice(0, needCount);
+      if (typeof M.generateBatchExams === 'function' && existing.length === 0) {
+        const res = M.generateBatchExams(bmCtx.subjectId, bmCtx.nodeId, {
+          count: missingRanges.length,
+          startNum: 1,
+          prefix: 'Đề số ',
+          padZero: true
+        }, { source: 'bundle-paper-modal' });
+        if (!res?.ok) {
+          root.showToast?.('Không thể tạo thêm đề con (kiểm tra giới hạn độ sâu cây).', { type: 'warn' });
+          return;
+        }
+      } else if (typeof M.addNode === 'function') {
+        for (let i = 0; i < missingRanges.length; i++) {
+          const r = missingRanges[i];
+          M.addNode(bmCtx.subjectId, bmCtx.nodeId, {
+            name: r.label || `Đề số ${String(r.index || (existing.length + i + 1)).padStart(2, '0')}`,
+            nodeKind: 'exam'
+          }, { source: 'bundle-paper-modal' });
+        }
+      }
+      const updatedExams = getBundleChildExamNodes(bmCtx.subjectId, bmCtx.nodeId);
+      bmCtx.ranges = autoMapRangesToExamNodes(bmCtx.ranges, updatedExams);
+      bmCtx.dirty = true;
+      renderBundlePaperManagerBody();
+      root.showToast?.(`✓ Đã tạo thêm ${missingRanges.length} đề con & tự ghép khoảng trang!`, { type: 'success' });
+    });
+
+    bodyEl.querySelectorAll('[data-bm-field]').forEach((el) => {
+      const evtName = el.tagName === 'SELECT' ? 'change' : 'input';
+      el.addEventListener(evtName, () => {
+        if (!bmCtx) return;
+        const idx = Number(el.dataset.bmIdx);
+        const field = el.dataset.bmField;
+        const row = bmCtx.ranges[idx];
+        if (!row) return;
+        if (field === 'label') {
+          row.label = el.value;
+        } else if (field === 'startPage' || field === 'endPage') {
+          const v = Math.max(1, Math.round(Number(el.value) || 1));
+          row[field] = v;
+        } else if (field === 'linkedExamNodeId') {
+          const nid = el.value || '';
+          row.linkedExamNodeId = nid || undefined;
+          const matchedNode = childExams.find(n => n.id === nid);
+          row.linkedExamId = matchedNode?.examId || undefined;
+        }
+        bmCtx.dirty = true;
+      });
+    });
+
+    bodyEl.querySelectorAll('[data-bm-preview]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!bmCtx?.pdfRecord) return;
+        const idx = Number(btn.dataset.bmPreview);
+        const r = bmCtx.ranges[idx];
+        if (!r) return;
+        const s = Math.max(1, Math.round(Number(r.startPage) || 1));
+        const e = Math.max(s, Math.round(Number(r.endPage) || s));
+        openPaperViewerModal(bmCtx.pdfRecord, r.label || `Đề ${idx + 1}`, {
+          fullTitle: `${r.label || `Đề ${idx + 1}`} (tr. ${s}–${e})`,
+          sourceLabel: bmCtx.fileName || '',
+          pageRange: { startPage: s, endPage: e }
+        });
+      });
+    });
+
+    bodyEl.querySelectorAll('[data-bm-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!bmCtx) return;
+        const idx = Number(btn.dataset.bmDel);
+        bmCtx.ranges.splice(idx, 1);
+        bmCtx.dirty = true;
+        renderBundlePaperManagerBody();
+      });
+    });
+
+    if (typeof window.hardenVietnameseTextInputs === 'function') {
+      window.hardenVietnameseTextInputs(bodyEl);
+    }
+  }
+
+  async function openBundlePaperManagerModal(subjectId, nodeId) {
+    if (!isBrowser || !nodeId) return;
+    const M = root.StudyOSMastery;
+    const hit = M?.findNode?.(nodeId, subjectId);
+    if (!hit || !hit.node) {
+      root.showToast?.('Không tìm thấy Bộ đề / Chuyên đề.', { type: 'warn' });
+      return;
+    }
+    const existingMeta = hit.node.paperBundleMeta || null;
+    const pdfRecord = await getBundlePaperFile(nodeId);
+    const childExams = getBundleChildExamNodes(hit.subject.id, hit.node.id);
+    const initialRanges = existingMeta?.ranges
+      ? autoMapRangesToExamNodes(clonePlain(existingMeta.ranges) || [], childExams)
+      : [];
+
+    bmCtx = {
+      subjectId: hit.subject.id,
+      nodeId: hit.node.id,
+      pdfRecord,
+      fileName: existingMeta?.fileName || pdfRecord?.fileName || '',
+      fileSize: existingMeta?.fileSize || pdfRecord?.totalBytes || 0,
+      numPages: existingMeta?.numPages || pdfRecord?.pageCount || 0,
+      ranges: initialRanges,
+      isLikelyScan: false,
+      repeatedHeaderCount: 0,
+      scanning: false,
+      progress: { done: 0, total: 0, percent: 0 },
+      scanError: '',
+      abortCtrl: null,
+      dirty: false
+    };
+
+    const modal = ensureBundlePaperManagerModal();
+    renderBundlePaperManagerBody();
+    modal.classList.remove('hidden');
+    if (window.StudyOSModalStack?.bringToFront) {
+      window.StudyOSModalStack.bringToFront(modal);
+    }
   }
 
   // ================= EXPORT API =================
@@ -2002,12 +3293,19 @@
     IDB_STORE,
     EXTRACTS_STORAGE_KEY,
     MAX_CHUNK_BYTES,
-    // IndexedDB
+    MAX_PDF_BUNDLE_WARN_BYTES,
+    BUNDLE_KEY_PREFIX,
+    // IndexedDB (exam & bundle)
     savePaperFile,
     getPaperFile,
     hasPaperFile,
     deletePaperFile,
     listPaperMetaSummary,
+    getBundleKey,
+    saveBundlePaperFile,
+    getBundlePaperFile,
+    hasBundlePaperFile,
+    deleteBundlePaperFile,
     // Extracts store
     ensureExtractsState,
     getExtract,
@@ -2024,12 +3322,22 @@
     normalizeScoringFlags,
     extractFlaggedItems,
     extractTargetQuestions,
+    // Phase 4 (USM): Bundle PDF scanner & range mapping
+    extractExamNumberFromLabel,
+    buildEvenRanges,
+    buildBundleRangeMap,
+    autoMapRangesToExamNodes,
+    scanBundlePdfBoundaries,
+    resolveExamPaperSource,
+    openBundlePaperManagerModal,
+    closeBundlePaperManagerModal,
     // Phase 5: Lazy CDN, Prompt, Parser & AI Runner
     ensureKatexLoaded,
     ensurePdfJsLoaded,
     renderMathInScope,
     buildExtractQuestionsPrompt,
     normalizeExtractedQuestionsResponse,
+    renderPdfPagesToAttachments,
     prepareAttachmentsForGemini,
     runAiExtractForExam,
     openManualJsonModal,

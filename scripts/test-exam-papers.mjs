@@ -249,4 +249,133 @@ test('7. Phase 5: normalizeExtractedQuestionsResponse matches uids, preserves so
   assert.equal(out[1].userNote, 'Ý d hay');
 });
 
+test('8. Phase 4 (USM): getBundleKey prefixes node: idempotently', () => {
+  assert.equal(EP.getBundleKey('set_ck1'), 'node:set_ck1');
+  assert.equal(EP.getBundleKey('node:set_ck1'), 'node:set_ck1');
+  assert.equal(EP.getBundleKey('  '), '');
+});
+
+test('9. Phase 4 (USM): buildBundleRangeMap filters repeated headers, running exam labels & backward refs', () => {
+  const repeatedHeader = 'Tài liệu luyện thi Toán 12 THPT 2027 - Nhóm Chuyên Toán';
+  const repeatedFooter = 'Trang luyện đề nội bộ - Không sao chép';
+  const pages = [];
+  for (let p = 1; p <= 12; p += 1) {
+    if (p === 1) {
+      pages.push([repeatedHeader, 'SỞ GD&ĐT TP.HCM - ĐỀ SỐ 01', 'Câu 1: Cho hàm số f(x)=x^3-3x...', repeatedFooter]);
+    } else if (p <= 4) {
+      // Running header repeats "ĐỀ SỐ 01" on pages 2-4
+      pages.push([repeatedHeader, 'ĐỀ SỐ 01', `Nội dung trang ${p} của đề một...`, repeatedFooter]);
+    } else if (p === 5) {
+      pages.push([repeatedHeader, 'ĐỀ SỐ 02', 'Câu 1: Tính tích phân từ 0 đến 1...', repeatedFooter]);
+    } else if (p <= 8) {
+      pages.push([repeatedHeader, `Câu ${p + 5}: Tiếp tục đề hai...`, repeatedFooter]);
+    } else if (p === 9) {
+      pages.push([repeatedHeader, 'ĐỀ KIỂM TRA SỐ 3', 'Câu 1: Khảo sát hàm số...', repeatedFooter]);
+    } else {
+      // Mentions "Đề 1" inside exam 3 text -> should be ignored as backward jump
+      pages.push([repeatedHeader, 'Xem lại công thức từ Đề 1 phần đạo hàm.', `Trang ${p} đề ba...`, repeatedFooter]);
+    }
+  }
+  const res = EP.buildBundleRangeMap(pages, 12);
+  assert.equal(res.numPages, 12);
+  assert.equal(res.isLikelyScan, false);
+  assert.ok(res.repeatedHeaderCount >= 2, `Expected repeated headers filtered, got ${res.repeatedHeaderCount}`);
+  assert.equal(res.detectedRanges.length, 3);
+  assert.deepEqual(res.detectedRanges.map(r => [r.index, r.startPage, r.endPage]), [
+    [1, 1, 4],
+    [2, 5, 8],
+    [3, 9, 12]
+  ]);
+});
+
+test('10. Phase 4 (USM): scan PDF detection & buildEvenRanges', () => {
+  const emptyPages = Array.from({ length: 10 }, () => '');
+  const scanRes = EP.buildBundleRangeMap(emptyPages, 10);
+  assert.equal(scanRes.isLikelyScan, true);
+  assert.equal(scanRes.detectedRanges.length, 0);
+
+  const even = EP.buildEvenRanges(10, 4, 'Đề số');
+  assert.deepEqual(even, [
+    { index: 1, label: 'Đề số 01', startPage: 1, endPage: 4 },
+    { index: 2, label: 'Đề số 02', startPage: 5, endPage: 8 },
+    { index: 3, label: 'Đề số 03', startPage: 9, endPage: 10 }
+  ]);
+});
+
+test('11. Phase 4 (USM): autoMapRangesToExamNodes matches by exam number and positional fallback', () => {
+  const ranges = [
+    { index: 1, label: 'Đề số 01', startPage: 1, endPage: 4 },
+    { index: 2, label: 'Đề số 02', startPage: 5, endPage: 8 },
+    { index: 3, label: 'Đề số 03', startPage: 9, endPage: 12 },
+    { index: 4, label: 'Đề số 04', startPage: 13, endPage: 16 }
+  ];
+  const examNodes = [
+    { id: 'n_ex2', name: 'Đề thi thử 2', nodeKind: 'exam', examId: 'ex_2' },
+    { id: 'n_ex1', name: 'Đề 01', nodeKind: 'exam', examId: 'ex_1' },
+    { id: 'n_other', name: 'Bài kiểm tra bổ sung', nodeKind: 'exam' }
+  ];
+  const mapped = EP.autoMapRangesToExamNodes(ranges, examNodes);
+  assert.equal(mapped[0].linkedExamNodeId, 'n_ex1');
+  assert.equal(mapped[0].linkedExamId, 'ex_1');
+  assert.equal(mapped[1].linkedExamNodeId, 'n_ex2');
+  assert.equal(mapped[1].linkedExamId, 'ex_2');
+  assert.equal(mapped[2].linkedExamNodeId, 'n_other');
+  assert.equal(mapped[3].linkedExamNodeId, undefined);
+});
+
+test('12. Phase 4 (USM): mastery-store paperBundleMeta normalize, set, findBundleMetaForExam, clear', () => {
+  globalThis.window = globalThis;
+  globalThis.CustomEvent = class CustomEvent {
+    constructor(type, init = {}) { this.type = type; this.detail = init.detail || null; }
+  };
+  globalThis.addEventListener = () => {};
+  globalThis.dispatchEvent = () => true;
+  globalThis.saveState = () => {};
+  globalThis.state = {
+    exams: [{ id: 'ex_bundle_2', subject: 'toan', name: 'Đề số 02', masteryRef: { subjectId: 'toan', nodeId: 'en_2', setNodeId: 'set_ck1' } }],
+    mastery: [{
+      id: 'toan',
+      name: 'Toán TN',
+      topics: [{
+        id: 'set_ck1',
+        name: 'Bộ đề Cuối kì 1',
+        nodeKind: 'exam_set',
+        subtopics: [
+          { id: 'en_1', name: 'Đề số 01', nodeKind: 'exam', subtopics: [] },
+          { id: 'en_2', name: 'Đề số 02', nodeKind: 'exam', examId: 'ex_bundle_2', subtopics: [] }
+        ]
+      }]
+    }]
+  };
+
+  const M = require('../mastery-store.js');
+  const setRes = M.setNodePaperBundleMeta('toan', 'set_ck1', {
+    fileName: 'Bo-de-CK1.pdf',
+    fileSize: 123456,
+    numPages: 12,
+    ranges: [
+      { index: 1, label: 'Đề số 01', startPage: 1, endPage: 4, linkedExamNodeId: 'en_1' },
+      { index: 2, label: 'Đề số 02', startPage: 5, endPage: 8, linkedExamNodeId: 'en_2', linkedExamId: 'ex_bundle_2' },
+      { index: 3, label: 'Đề số 03', startPage: 9, endPage: 99 } // clamped to numPages
+    ]
+  });
+  assert.equal(setRes.ok, true);
+  assert.equal(setRes.paperBundleMeta.ranges[2].endPage, 12);
+
+  const byExam = M.findBundleMetaForExam(globalThis.state.exams[0]);
+  assert.ok(byExam);
+  assert.equal(byExam.bundleNode.id, 'set_ck1');
+  assert.equal(byExam.range.startPage, 5);
+  assert.equal(byExam.range.endPage, 8);
+
+  const byNodeOnly = M.findBundleMetaForExam({ masteryRef: { subjectId: 'toan', nodeId: 'en_1' } });
+  assert.ok(byNodeOnly);
+  assert.equal(byNodeOnly.range.startPage, 1);
+  assert.equal(byNodeOnly.range.endPage, 4);
+
+  const cleared = M.clearNodePaperBundleMeta('toan', 'set_ck1');
+  assert.equal(cleared.ok, true);
+  assert.equal(M.findBundleMetaForExam(globalThis.state.exams[0]), null);
+});
+
 console.log(`All ${passed} exam-papers tests passed!`);

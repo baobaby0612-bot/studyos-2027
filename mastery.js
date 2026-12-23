@@ -2580,12 +2580,22 @@
     const noteText = examNode.note || linkedExam?.mistakes || '';
     const safeLink = examNode.link ? normalizeUrl(examNode.link) : '';
     const hsgLinksHtml = buildHsgExamQuickLinksHtml(examNode.hsgSyncRef, false);
+    const epSum = linkedExam ? (window.StudyOSExamPapers?.getExtractSummary?.(linkedExam.id) || null) : null;
+    const epFlags = linkedExam ? (window.StudyOSExamPapers?.extractFlaggedItems?.(linkedExam) || []) : [];
+    const bundleHit = M && typeof M.findBundleMetaForExam === 'function'
+      ? M.findBundleMetaForExam({ id: linkedExam?.id || examNode.examId || '', masteryRef: { subjectId: sub.id, nodeId: examNode.id } })
+      : null;
+    const epBundleBadge = bundleHit?.range
+      ? `<span class="ep-mastery-badge is-bundle" title="Lấy từ PDF ${escapeHtml(bundleHit.bundleNode?.name || 'Bộ đề')} (trang ${bundleHit.range.startPage}–${bundleHit.range.endPage})">📎 tr. ${bundleHit.range.startPage}–${bundleHit.range.endPage}</span>`
+      : '';
+    const epBadgesHtml = `${epBundleBadge}${epSum ? `<span class="ep-mastery-badge" title="Đã tách ${epSum.count} câu sai/lưu ý">📑 ${epSum.count}</span>` : ''}${epFlags.length ? `<span class="ep-mastery-badge is-star" title="${epFlags.length} câu đánh dấu lưu ý">⭐ ${epFlags.length}</span>` : ''}`;
 
     return `
       <div class="mastery-grid-selected-card ${scoreCls}" data-selected-exam-id="${examNode.id}">
         <div class="mastery-grid-sel-head is-detail-clickable" data-mn-exam-detail="${examNode.id}" title="Nhấn để xem chi tiết đề & lỗi sai">
           <div class="mastery-grid-sel-title-wrap">
             <strong>${escapeHtml(examNode.name)}</strong>
+            ${epBadgesHtml}
             ${schedBadge}
             ${focusBadge}
             ${safeLink ? `<a class="mastery-sub-link" href="${escapeHtml(safeLink)}" target="_blank" rel="noopener noreferrer" title="Mở đề / tài liệu" data-stop-prop="1">↗</a>` : ''}
@@ -2694,6 +2704,15 @@
     const hsgQuickLinksHtml = buildHsgExamQuickLinksHtml(node.hsgSyncRef, true);
 
     const notePreview = node.note || (linkedExam && !linkedExam.pending ? (linkedExam.mistakes || '') : '');
+    const epSum = linkedExam ? (window.StudyOSExamPapers?.getExtractSummary?.(linkedExam.id) || null) : null;
+    const epFlags = linkedExam ? (window.StudyOSExamPapers?.extractFlaggedItems?.(linkedExam) || []) : [];
+    const bundleHit = M && typeof M.findBundleMetaForExam === 'function'
+      ? M.findBundleMetaForExam({ id: linkedExam?.id || node.examId || '', masteryRef: { subjectId: sub.id, nodeId: node.id } })
+      : null;
+    const epBundleBadge = bundleHit?.range
+      ? `<span class="ep-mastery-badge is-bundle" title="Lấy từ PDF ${escapeHtml(bundleHit.bundleNode?.name || 'Bộ đề')} (trang ${bundleHit.range.startPage}–${bundleHit.range.endPage})">📎 tr. ${bundleHit.range.startPage}–${bundleHit.range.endPage}</span>`
+      : '';
+    const epBadgesHtml = `${epBundleBadge}${epSum ? `<span class="ep-mastery-badge" title="Đã tách ${epSum.count} câu sai/lưu ý">📑 ${epSum.count}</span>` : ''}${epFlags.length ? `<span class="ep-mastery-badge is-star" title="${epFlags.length} câu đánh dấu lưu ý">⭐ ${epFlags.length}</span>` : ''}`;
     const statusDotHtml = `<button type="button" class="status-dot mastery-node-status-dot ${statusKey}" data-mn-status="${node.id}" title="Trạng thái: ${escapeHtml(statusLabel)} (nhấn để đổi)">${statusSym}</button>`;
     const gradeLabel = linkedExam && !linkedExam.pending ? '✎ Sửa điểm' : '✎ Nhập điểm';
     const actionsHtml = `
@@ -2716,6 +2735,7 @@
         <div class="mastery-sub-info" ${bulkMode ? `data-mn-bulk-check="${node.id}"` : `data-mn-exam-detail="${node.id}"`} title="${bulkMode ? 'Nhấn để chọn / bỏ chọn' : 'Nhấn để xem chi tiết đề & lỗi sai'}">
           <div class="mastery-sub-name-row">
             <span class="${depth === 1 ? 'mastery-topic-name' : 'mastery-sub-name'}">${escapeHtml(node.name)}</span>
+            ${epBadgesHtml}
             ${resultMetaHtml}
             ${prioHtml}
             ${schedBadge}
@@ -3102,6 +3122,14 @@
       ? `<button type="button" class="btn-icon ms-set-goal-btn ${node.goal ? 'has-goal' : ''}" data-mn-edit-goal="${node.id}" title="${node.goal ? 'Sửa mục tiêu Bộ đề' : 'Đặt mục tiêu điểm & hạn Bộ đề'}">🎯</button>`
       : '';
 
+    const bundleMeta = node.paperBundleMeta && typeof node.paperBundleMeta === 'object' ? node.paperBundleMeta : null;
+    const bundleRangeCount = Array.isArray(bundleMeta?.ranges) ? bundleMeta.ranges.length : 0;
+    const bundlePaperBtnHtml = canHaveChildren
+      ? (bundleMeta
+          ? `<button type="button" class="btn-ghost btn-sm ep-bundle-btn has-bundle" data-mn-bundle-paper="${node.id}" title="PDF bộ đề: ${escapeHtml(bundleMeta.fileName || '')} (${bundleRangeCount} đề đã tách) — nhấn để quản lý">📎 ${bundleRangeCount > 0 ? `${bundleRangeCount} đề` : 'PDF'}</button>`
+          : `<button type="button" class="btn-icon ep-bundle-btn" data-mn-bundle-paper="${node.id}" title="Đính kèm PDF lớn cho ${isExamSet ? 'Bộ đề' : 'Chuyên đề'} này">📎</button>`)
+      : '';
+
     const quickSetExamBtnHtml = isExamSet && (depth === 1 || !isExpanded)
       ? `<button type="button" class="btn-ghost btn-sm mastery-quick-exam-btn" data-mn-quick-add-exam="${node.id}" title="Thêm kết quả đề thi vào bộ đề này">+ Đề</button>`
       : '';
@@ -3163,6 +3191,7 @@
               </div>
             ` : '<div></div>'}
             <div class="mastery-set-toolbar-actions">
+              <button type="button" class="btn-ghost btn-sm ep-bundle-btn ${bundleMeta ? 'has-bundle' : ''}" data-mn-bundle-paper="${node.id}" title="Đính kèm & tách trang PDF cho cả bộ đề">📎 ${bundleMeta ? (bundleRangeCount > 0 ? `${bundleRangeCount} đề PDF` : 'PDF bộ đề') : 'Tài liệu'}</button>
               <button type="button" class="btn-ghost btn-sm" data-mn-schedule-set="${node.id}" title="Rải lịch nhiều đề trong bộ đề vào khe giờ trống">📅 Rải lịch</button>
               <button type="button" class="btn-ghost btn-sm" data-mn-add-batch="${node.id}">+ Sinh thêm đề</button>
               <button type="button" class="btn-primary btn-sm" data-mn-quick-add-exam="${node.id}" title="Thêm kết quả đề thi trực tiếp vào bộ đề này">+ Thêm đề</button>
@@ -3294,6 +3323,7 @@
               ${focusBtnHtml}
               ${quickSetExamBtnHtml}
               ${pillHtml}
+              ${bundlePaperBtnHtml}
               ${setGoalBtnHtml}
               <button type="button" class="btn-icon" data-mn-edit="${node.id}" title="Chỉnh sửa mục">✎</button>
               <button type="button" class="btn-icon" data-mn-del="${node.id}" title="Xóa mục">✕</button>
@@ -3330,6 +3360,7 @@
             ${focusBtnHtml}
             ${quickSetExamBtnHtml}
             ${pillHtml}
+            ${bundlePaperBtnHtml}
             ${setGoalBtnHtml}
             <button type="button" class="btn-icon" data-mn-edit="${node.id}" title="Chỉnh sửa mục">✎</button>
             <button type="button" class="btn-icon" data-mn-del="${node.id}" title="Xóa mục">✕</button>
@@ -7210,6 +7241,19 @@
         e.stopPropagation();
         if (typeof window.scheduleMasteryExamOnCalendar === 'function') {
           window.scheduleMasteryExamOnCalendar(curSub.id, schedBtn.dataset.mnExamSchedule);
+        }
+        return;
+      }
+
+      // Quản lý PDF Bộ đề / Chuyên đề
+      const bundlePaperBtn = e.target.closest('[data-mn-bundle-paper]');
+      if (bundlePaperBtn) {
+        e.stopPropagation();
+        const nid = bundlePaperBtn.dataset.mnBundlePaper;
+        if (window.StudyOSExamPapers && typeof window.StudyOSExamPapers.openBundlePaperManagerModal === 'function') {
+          window.StudyOSExamPapers.openBundlePaperManagerModal(curSub.id, nid);
+        } else {
+          showToast('Trình quản lý PDF Bộ đề chưa sẵn sàng, hãy tải lại trang.', { type: 'warn' });
         }
         return;
       }

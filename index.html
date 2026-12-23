@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="goals-link.css?v=5" />
   <link rel="stylesheet" href="journal.css?v=3" />
   <link rel="stylesheet" href="widget-studio.css?v=3" />
-  <link rel="stylesheet" href="exam-papers.css?v=2" />
+  <link rel="stylesheet" href="exam-papers.css?v=3" />
   <link rel="stylesheet" href="settings-hub.css?v=1" />
   <link rel="stylesheet" href="mobile.css?v=35" />
   <link rel="stylesheet" href="mastery.css?v=28" />
@@ -643,6 +643,11 @@
           </div>
         </div>
 
+        <label class="ep-auto-ai-check" id="exam-auto-ai-wrap">
+          <input type="checkbox" id="exam-auto-ai-extract" checked />
+          <span>✨ Tự động trích câu sai/lưu ý bằng AI sau khi lưu <small>(chạy ngầm khi có Gemini key &amp; tài liệu)</small></span>
+        </label>
+
         <div class="modal-footer">
           <button type="button" class="btn-danger hidden" id="btn-delete-exam">Xóa đề này</button>
           <div class="modal-footer-right">
@@ -677,10 +682,10 @@
   <div class="toast hidden" id="toast"></div>
 
   <script src="calendar-layout.js?v=2"></script>
-  <script src="app.js?v=44"></script>
-  <script src="exam-papers.js?v=4"></script>
+  <script src="app.js?v=45"></script>
+  <script src="exam-papers.js?v=5"></script>
   <script src="motion.js?v=3"></script>
-  <script src="mastery-store.js?v=10"></script>
+  <script src="mastery-store.js?v=11"></script>
   <script src="hsg-sets-sync.js?v=3"></script>
   <script src="goals-link.js?v=7"></script>
   <script src="journal-store.js?v=1"></script>
@@ -690,7 +695,7 @@
   <script src="pomodoro.js?v=24"></script>
   <script src="focus-extras.js?v=4"></script>
   <script src="music.js?v=15"></script>
-  <script src="mastery.js?v=39"></script>
+  <script src="mastery.js?v=40"></script>
   <script src="journal.js?v=2"></script>
   <script src="reminders.js?v=4"></script>
   <script src="widget-bridge.js?v=5"></script>

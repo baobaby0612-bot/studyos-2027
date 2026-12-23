@@ -207,6 +207,47 @@
     };
   }
 
+  function normalizePaperBundleMeta(raw) {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const fileName = typeof raw.fileName === 'string' ? raw.fileName.trim().slice(0, 260) : '';
+    const fileSize = Math.max(0, Math.round(Number(raw.fileSize) || 0));
+    const numPages = Math.max(0, Math.round(Number(raw.numPages) || 0));
+    const updatedAt = Math.max(0, Math.round(Number(raw.updatedAt) || Date.now()));
+    const rawRanges = Array.isArray(raw.ranges) ? raw.ranges : [];
+    const ranges = [];
+    for (let i = 0; i < rawRanges.length; i++) {
+      const r = rawRanges[i];
+      if (!r || typeof r !== 'object') continue;
+      let startPage = Math.max(1, Math.round(Number(r.startPage) || 1));
+      let endPage = Math.max(startPage, Math.round(Number(r.endPage) || startPage));
+      if (numPages > 0) {
+        startPage = Math.min(startPage, numPages);
+        endPage = Math.min(Math.max(startPage, endPage), numPages);
+      }
+      const entry = {
+        index: Math.max(1, Math.round(Number(r.index) || (i + 1))),
+        label: String(r.label || `Đề số ${String(i + 1).padStart(2, '0')}`).trim().slice(0, 140),
+        startPage,
+        endPage
+      };
+      if (typeof r.linkedExamNodeId === 'string' && r.linkedExamNodeId.trim()) {
+        entry.linkedExamNodeId = r.linkedExamNodeId.trim();
+      }
+      if (typeof r.linkedExamId === 'string' && r.linkedExamId.trim()) {
+        entry.linkedExamId = r.linkedExamId.trim();
+      }
+      ranges.push(entry);
+    }
+    if (!fileName && numPages <= 0 && ranges.length === 0) return undefined;
+    return {
+      fileName: fileName || 'bo-de.pdf',
+      fileSize,
+      numPages,
+      updatedAt,
+      ranges
+    };
+  }
+
   function normalizeNode(node, depth = 1) {
     const target = (node && typeof node === 'object') ? node : {};
     if (typeof target.id !== 'string' || !target.id.trim()) {
@@ -271,6 +312,12 @@
     }
     if (target.syncToHsg !== undefined) {
       target.syncToHsg = Boolean(target.syncToHsg);
+    }
+    const cleanBundleMeta = normalizePaperBundleMeta(target.paperBundleMeta);
+    if (cleanBundleMeta) {
+      target.paperBundleMeta = cleanBundleMeta;
+    } else {
+      delete target.paperBundleMeta;
     }
 
     if (depth >= MAX_DEPTH) {
@@ -2793,6 +2840,132 @@
     return { ok: true, goal: found.node.goal || null, node: found.node };
   }
 
+  function setNodePaperBundleMeta(subId, nodeId, meta, opts = {}) {
+    ensureState();
+    const found = findNode(nodeId, subId);
+    if (!found) return { ok: false, reason: 'NOT_FOUND' };
+    if (found.node.nodeKind === 'exam') {
+      return { ok: false, reason: 'INVALID_NODE_KIND' };
+    }
+    const clean = normalizePaperBundleMeta(meta);
+    if (clean) found.node.paperBundleMeta = clean;
+    else delete found.node.paperBundleMeta;
+
+    commitMutation({
+      action: 'bundle-meta',
+      subjectId: found.subject.id,
+      nodeId: found.node.id
+    }, opts);
+
+    return { ok: true, paperBundleMeta: found.node.paperBundleMeta || null, node: found.node };
+  }
+
+  function clearNodePaperBundleMeta(subId, nodeId, opts = {}) {
+    ensureState();
+    const found = findNode(nodeId, subId);
+    if (!found) return { ok: false, reason: 'NOT_FOUND' };
+    delete found.node.paperBundleMeta;
+
+    commitMutation({
+      action: 'bundle-meta-clear',
+      subjectId: found.subject.id,
+      nodeId: found.node.id
+    }, opts);
+
+    return { ok: true, node: found.node };
+  }
+
+  function findBundleMetaForExam(examOrRef) {
+    if (!examOrRef || typeof examOrRef !== 'object') return null;
+    ensureState();
+    const examId = typeof examOrRef.id === 'string' && examOrRef.id.trim()
+      ? examOrRef.id.trim()
+      : (typeof examOrRef.examId === 'string' && examOrRef.examId.trim() ? examOrRef.examId.trim() : '');
+    const ref = examOrRef.masteryRef && typeof examOrRef.masteryRef === 'object'
+      ? examOrRef.masteryRef
+      : examOrRef;
+    const examNodeId = typeof ref.nodeId === 'string' && ref.nodeId.trim()
+      ? ref.nodeId.trim()
+      : (typeof ref.examNodeId === 'string' && ref.examNodeId.trim() ? ref.examNodeId.trim() : '');
+    const subjectId = typeof ref.subjectId === 'string' && ref.subjectId.trim() ? ref.subjectId.trim() : '';
+    const setNodeId = typeof ref.setNodeId === 'string' && ref.setNodeId.trim() ? ref.setNodeId.trim() : '';
+
+    const matchRange = (bundleNode) => {
+      const meta = bundleNode && bundleNode.paperBundleMeta;
+      if (!meta || !Array.isArray(meta.ranges) || !meta.ranges.length) return null;
+      // Match strictly by examId first, then by linkedExamNodeId
+      if (examId) {
+        const idxByExam = meta.ranges.findIndex(r => r && r.linkedExamId === examId);
+        if (idxByExam >= 0) return { range: meta.ranges[idxByExam], rangeIndex: idxByExam };
+      }
+      if (examNodeId) {
+        const idxByNode = meta.ranges.findIndex(r => r && r.linkedExamNodeId === examNodeId);
+        if (idxByNode >= 0) return { range: meta.ranges[idxByNode], rangeIndex: idxByNode };
+      }
+      return null;
+    };
+
+    // 1. Fast path: check ancestor chain of examNodeId (and explicit setNodeId)
+    if (examNodeId) {
+      const hit = findNode(examNodeId, subjectId || undefined);
+      if (hit && Array.isArray(hit.path)) {
+        for (let i = hit.path.length - 2; i >= 0; i--) {
+          const anc = hit.path[i];
+          const matched = matchRange(anc);
+          if (matched) {
+            return {
+              subjectId: hit.subject.id,
+              subject: hit.subject,
+              bundleNode: anc,
+              bundleMeta: anc.paperBundleMeta,
+              range: matched.range,
+              rangeIndex: matched.rangeIndex
+            };
+          }
+        }
+      }
+    }
+    if (setNodeId) {
+      const setHit = findNode(setNodeId, subjectId || undefined);
+      if (setHit && setHit.node) {
+        const matched = matchRange(setHit.node);
+        if (matched) {
+          return {
+            subjectId: setHit.subject.id,
+            subject: setHit.subject,
+            bundleNode: setHit.node,
+            bundleMeta: setHit.node.paperBundleMeta,
+            range: matched.range,
+            rangeIndex: matched.rangeIndex
+          };
+        }
+      }
+    }
+
+    // 2. Fallback scan across all subjects
+    const subjects = getSubjects();
+    for (let s = 0; s < subjects.length; s++) {
+      const sub = subjects[s];
+      let foundResult = null;
+      walkSubject(sub, (node) => {
+        if (foundResult || !node || node.nodeKind === 'exam') return;
+        const matched = matchRange(node);
+        if (matched) {
+          foundResult = {
+            subjectId: sub.id,
+            subject: sub,
+            bundleNode: node,
+            bundleMeta: node.paperBundleMeta,
+            range: matched.range,
+            rangeIndex: matched.rangeIndex
+          };
+        }
+      });
+      if (foundResult) return foundResult;
+    }
+    return null;
+  }
+
   function getSubjectDefaultMaxScore(subId) {
     if (subId === 'hsg') return 20;
     if (typeof SUBJECTS !== 'undefined' && SUBJECTS?.[subId]?.maxScore) {
@@ -3062,6 +3235,7 @@
     DEPTH_LABELS,
     getDefaultMasteryData,
     normalizeGoal,
+    normalizePaperBundleMeta,
     normalizeNode,
     ensureState,
     classifyNodeKind,
@@ -3081,6 +3255,9 @@
     getSuggestedDeadlineForSubject,
     setSubjectGoal,
     setNodeGoal,
+    setNodePaperBundleMeta,
+    clearNodePaperBundleMeta,
+    findBundleMetaForExam,
     computeGoalPacing,
     suggestLevelFromScore,
     suggestNextExamNameInSet,
