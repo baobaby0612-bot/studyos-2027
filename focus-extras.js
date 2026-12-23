@@ -1531,7 +1531,8 @@
       PiPController.onTick(snap);
     });
 
-    root.addEventListener('studyos:focus-session-end', () => {
+    root.addEventListener('studyos:focus-session-end', (e) => {
+      if (e?.detail?.resumedBg) return;
       const s = getPomoSettings();
       if (s.ambientSound?.autoStopOnEnd && AmbientMixer.isPlaying()) {
         AmbientMixer.stopAll(600);

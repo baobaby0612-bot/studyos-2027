@@ -603,6 +603,208 @@ await test('12. USM Phase 1: canCarryNormalSessionToExam() & switchAppMode tôn 
   assert.equal(rt.bgNormalSession, null);
 });
 
+// ================= AUTO-RETURN TO PREVIOUS SESSION AFTER EXAM =================
+await test('13. completeExamTimerOnSubmit() tự động chuyển lại phiên Focus cũ & chạy tiếp ngay (resumedBg=true)', async () => {
+  const p = P.ensurePomoState();
+  const rt = P.getRuntimeState();
+  rt.appMode = 'normal';
+  rt.mode = 'focus';
+  rt.totalSeconds = 60 * 60;
+  rt.remainingSeconds = 50 * 60;
+
+  await P.switchAppMode('exam');
+  rt.examPhase = 'active';
+  rt.totalSeconds = 50 * 60;
+  rt.remainingSeconds = 30 * 60; // thi 20p
+  rt.examName = 'Đề HSG 01';
+  P.advanceBgNormalSession(20 * 60); // 50m -> 30m
+
+  dispatchedEvents.length = 0;
+  const ret = P.completeExamTimerOnSubmit();
+  assert.equal(ret.returned, true);
+  assert.equal(ret.resumed, true);
+  assert.equal(rt.appMode, 'normal');
+  assert.equal(rt.mode, 'focus');
+  assert.equal(rt.examPhase, 'idle');
+  assert.equal(rt.bgNormalSession, null);
+  assert.equal(rt.running, true);
+  assert.equal(Math.round(rt.remainingSeconds), 30 * 60);
+  assert.equal(rt.examOverlapSeconds, 20 * 60);
+  assert.equal(p.sessionLogs.length, 1);
+  assert.equal(p.sessionLogs[0].mode, 'exam');
+  assert.equal(p.sessionLogs[0].durationSec, 20 * 60);
+
+  const endEvt = dispatchedEvents.find(e => e.type === 'studyos:focus-session-end');
+  assert.ok(endEvt);
+  assert.equal(endEvt.detail.resumedBg, true);
+});
+
+await test('14. submitExamAndOpenModal() tự động chuyển lại Flow ∞ & mở modal nhập điểm đúng đề', async () => {
+  P.ensurePomoState();
+  const rt = P.getRuntimeState();
+  rt.appMode = 'normal';
+  rt.mode = 'flow';
+  rt.flowElapsedSec = 15 * 60;
+
+  await P.switchAppMode('exam');
+  rt.examPhase = 'active';
+  rt.examSubject = 'ly';
+  rt.examName = 'Đề Vật lí thử 02';
+  rt.totalSeconds = 50 * 60;
+  rt.remainingSeconds = 20 * 60; // thi 30p
+  P.advanceBgNormalSession(30 * 60); // 15m -> 45m
+
+  let modalCall = null;
+  globalThis.openExamModal = (existing, preset) => {
+    modalCall = { existing, preset };
+  };
+
+  try {
+    await P.submitExamAndOpenModal();
+    assert.equal(rt.appMode, 'normal');
+    assert.equal(rt.mode, 'flow');
+    assert.equal(rt.running, true);
+    assert.equal(Math.round(rt.flowElapsedSec), 45 * 60);
+    assert.equal(rt.bgNormalSession, null);
+    assert.ok(modalCall);
+    assert.equal(modalCall.preset.subject, 'ly');
+    assert.equal(modalCall.preset.name, 'Đề Vật lí thử 02');
+    assert.equal(modalCall.preset.duration, 30);
+  } finally {
+    delete globalThis.openExamModal;
+  }
+});
+
+await test('15. Hết giờ 00:00 (handleExamCountdownFinished) tự quay lại Focus cũ, lưu pendingExamSubmit qua F5 và mở đúng modal', async () => {
+  const p = P.ensurePomoState();
+  const rt = P.getRuntimeState();
+  rt.appMode = 'normal';
+  rt.mode = 'focus';
+  rt.totalSeconds = 60 * 60;
+  rt.remainingSeconds = 45 * 60;
+
+  await P.switchAppMode('exam');
+  rt.examPhase = 'active';
+  rt.examSubject = 'hoa';
+  rt.examName = 'Đề Hóa số 05';
+  rt.totalSeconds = 50 * 60;
+  rt.remainingSeconds = 0;
+  P.advanceBgNormalSession(30 * 60); // còn 15p
+
+  dispatchedEvents.length = 0;
+  const res = P.handleExamCountdownFinished();
+  assert.equal(res.returnedToBg, true);
+  assert.equal(res.resumed, true);
+  assert.equal(rt.appMode, 'normal');
+  assert.equal(rt.mode, 'focus');
+  assert.equal(rt.running, true);
+  assert.equal(Math.round(rt.remainingSeconds), 15 * 60);
+  assert.ok(rt.pendingExamSubmit);
+  assert.equal(rt.pendingExamSubmit.name, 'Đề Hóa số 05');
+  assert.equal(rt.pendingExamSubmit.subject, 'hoa');
+  assert.equal(rt.pendingExamSubmit.duration, 50);
+  assert.equal(p.sessionLogs.length, 1);
+  assert.equal(p.sessionLogs[0].mode, 'exam');
+
+  const endEvt = dispatchedEvents.find(e => e.type === 'studyos:focus-session-end');
+  assert.ok(endEvt);
+  assert.equal(endEvt.detail.resumedBg, true);
+
+  // Kiểm tra F5 giữ pendingExamSubmit
+  P.stopPomoInterval();
+  P.savePomoSession();
+  P.resetRuntimeForTest();
+  assert.equal(P.restorePomoSession(), true);
+  assert.ok(rt.pendingExamSubmit);
+  assert.equal(rt.pendingExamSubmit.name, 'Đề Hóa số 05');
+
+  // Bấm nút "Lưu điểm đề vừa thi"
+  let openedPreset = null;
+  globalThis.openExamModal = (_ex, preset) => { openedPreset = preset; };
+  try {
+    assert.equal(P.openPendingExamSubmitModal(), true);
+    assert.equal(rt.pendingExamSubmit, null);
+    assert.equal(openedPreset.name, 'Đề Hóa số 05');
+    assert.equal(openedPreset.subject, 'hoa');
+    assert.equal(openedPreset.duration, 50);
+  } finally {
+    delete globalThis.openExamModal;
+  }
+});
+
+await test('16. Hết giờ 00:00 khi Focus cũ đã xong trong lúc thi → về Break chờ Start, giữ postSessionCard & pendingExamSubmit', async () => {
+  const p = P.ensurePomoState();
+  p.settings.noBreak = false;
+  const rt = P.getRuntimeState();
+  rt.appMode = 'normal';
+  rt.mode = 'focus';
+  rt.totalSeconds = 60 * 60;
+  rt.remainingSeconds = 20 * 60;
+
+  await P.switchAppMode('exam');
+  rt.examPhase = 'active';
+  rt.examName = 'Đề HSG 09';
+  rt.totalSeconds = 50 * 60;
+  rt.remainingSeconds = 0;
+  P.advanceBgNormalSession(50 * 60); // Focus đã xong ở mốc 20p
+
+  dispatchedEvents.length = 0;
+  const res = P.handleExamCountdownFinished();
+  assert.equal(res.returnedToBg, true);
+  assert.equal(res.resumed, false);
+  assert.equal(rt.appMode, 'normal');
+  assert.equal(rt.mode, 'break');
+  assert.equal(rt.running, false);
+  assert.ok(rt.postSessionCard);
+  assert.equal(rt.postSessionCard.mode, 'focus');
+  assert.ok(rt.pendingExamSubmit);
+  assert.equal(rt.pendingExamSubmit.name, 'Đề HSG 09');
+
+  const endEvt = dispatchedEvents.find(e => e.type === 'studyos:focus-session-end');
+  assert.ok(endEvt);
+  assert.equal(endEvt.detail.resumedBg, false);
+});
+
+await test('17. stopPomoSession() khi đang Thi thật có bgNormalSession → tự quay lại và chạy tiếp phiên cũ', async () => {
+  P.ensurePomoState();
+  const rt = P.getRuntimeState();
+  rt.appMode = 'normal';
+  rt.mode = 'focus';
+  rt.totalSeconds = 60 * 60;
+  rt.remainingSeconds = 40 * 60;
+
+  await P.switchAppMode('exam');
+  rt.examPhase = 'active';
+  rt.totalSeconds = 50 * 60;
+  rt.remainingSeconds = 35 * 60; // thi 15p
+  P.advanceBgNormalSession(15 * 60); // còn 25p
+
+  await P.stopPomoSession();
+  assert.equal(rt.appMode, 'normal');
+  assert.equal(rt.mode, 'focus');
+  assert.equal(rt.running, true);
+  assert.equal(rt.bgNormalSession, null);
+  assert.equal(Math.round(rt.remainingSeconds), 25 * 60);
+});
+
+await test('18. Không có bgNormalSession: hết giờ 00:00 giữ nguyên màn Thi thật & không ghi đúp log khi bấm Nộp bài sau đó', () => {
+  const p = P.ensurePomoState();
+  const rt = P.getRuntimeState();
+  rt.appMode = 'exam';
+  rt.examPhase = 'active';
+  rt.examName = 'Đề lẻ 01';
+  rt.totalSeconds = 50 * 60;
+  rt.remainingSeconds = 0;
+
+  const res = P.handleExamCountdownFinished();
+  assert.equal(res.returnedToBg, false);
+  assert.equal(rt.appMode, 'exam');
+  assert.equal(p.sessionLogs.length, 1);
+
+  P.completeExamTimerOnSubmit();
+  assert.equal(p.sessionLogs.length, 1, 'Không được ghi đúp sessionLog khi nộp bài sau khi đã hết giờ');
+});
+
 console.log(`\nKết quả: ${pass} passed, ${fail} failed.`);
 if (fail > 0) process.exit(1);
 
