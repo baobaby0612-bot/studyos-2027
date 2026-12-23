@@ -106,46 +106,7 @@
   }
 
   function injectMotionSwitcher() {
-    const footer = document.querySelector('.sidebar-footer');
-    if (!footer || document.getElementById('motion-mode-box')) return;
-
-    const box = document.createElement('div');
-    box.id = 'motion-mode-box';
-    box.className = 'motion-mode-box';
-    box.innerHTML = `
-      <div class="motion-mode-head">
-        <span class="footer-label" style="margin:0;">Hiệu ứng</span>
-        <span class="motion-mode-effective" id="motion-mode-effective">Đầy đủ</span>
-      </div>
-      <div class="motion-mode-pills" role="group" aria-label="Mức hiệu ứng giao diện">
-        ${MODE_OPTIONS.map(opt => `
-          <button type="button" class="motion-mode-btn" data-motion-choice="${opt.key}" title="${safeEscapeHtml(opt.title)}" aria-pressed="false">${safeEscapeHtml(opt.label)}</button>
-        `).join('')}
-      </div>
-    `;
-
-    const demoBtn = document.getElementById('btn-load-demo');
-    if (demoBtn && demoBtn.parentElement === footer) {
-      footer.insertBefore(box, demoBtn.nextSibling);
-    } else {
-      footer.appendChild(box);
-    }
-
-    box.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-motion-choice]');
-      if (!btn) return;
-      const chosen = btn.dataset.motionChoice;
-      const eff = setMode(chosen);
-      const effText = EFFECTIVE_LABELS[eff] || eff;
-      const label = MODE_OPTIONS.find(x => x.key === chosen)?.label || chosen;
-      toast(
-        chosen === 'auto'
-          ? `Hiệu ứng: Tự động (${effText})`
-          : `Đã chuyển mức hiệu ứng: ${label}`,
-        { type: 'info', durationMs: 1800 }
-      );
-    });
-
+    // Đã chuyển vào Modal Cài đặt trung tâm (#modal-settings-hub)
     syncSwitcherUI();
   }
 

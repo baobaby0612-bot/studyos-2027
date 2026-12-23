@@ -953,120 +953,130 @@
   }
 
   // ================= MODAL UI & INTERACTIONS =================
+  let activeScheduleTab = 'smart';
 
   function injectSmartScheduleModal() {
     if (document.getElementById('modal-smart-schedule')) return;
 
     const modalHtml = `
       <div class="modal-backdrop hidden" id="modal-smart-schedule">
-        <div class="modal-box modal-xl">
+        <div class="modal-box modal-xl sched-hub-modal-box">
           <div class="modal-header">
             <div>
-              <h2>📋 Dán lịch học nhanh (Smart Paste)</h2>
-              <div class="smart-sched-subtitle">Dán lịch từ Group Facebook, copy trực tiếp từ Web TKB (giữ link), hoặc Ctrl+V dán ảnh lịch (Vật lí / chụp màn hình).</div>
+              <h2>📅 Lịch học nhanh &amp; TKB Toán TENS</h2>
+              <div class="smart-sched-subtitle" id="sched-hub-subtitle">Dán lịch từ Group Facebook, copy trực tiếp từ Web TKB (giữ link), hoặc Ctrl+V dán ảnh lịch.</div>
             </div>
             <button type="button" class="btn-icon" data-close-modal="modal-smart-schedule">✕</button>
           </div>
-          <div class="modal-body">
-            <div class="smart-sched-input-head">
-              <label for="smart-schedule-input">Nội dung lịch học (Text / Web TKB / Group FB)</label>
-              <div class="smart-sched-input-actions">
-                <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-sample">✨ Dán ví dụ mẫu</button>
-                <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-clear">Xóa</button>
-              </div>
+          <div class="sched-hub-tabs-bar">
+            <div class="sched-hub-tabs" id="sched-hub-tabs" role="tablist" aria-label="Nguồn thêm lịch">
+              <button type="button" class="sched-hub-tab-btn active" data-sched-tab="smart" role="tab" aria-selected="true">📋 Dán lịch nhanh</button>
+              <button type="button" class="sched-hub-tab-btn" data-sched-tab="tenschool" role="tab" aria-selected="false">📅 TKB Toán TENS</button>
             </div>
-            <textarea id="smart-schedule-input" class="smart-sched-textarea" rows="5" placeholder="Dán lịch học từ Group Facebook (Hóa), copy trực tiếp từ trang Thời khóa biểu (Toán — tự giữ link Xem bài), hoặc Ctrl+V dán ảnh lịch (Vật lí)..."></textarea>
-
-            <div class="smart-sched-img-box">
-              <div class="ai-image-dropzone compact smart-sched-img-dropzone" id="smart-sched-img-dropzone">
-                <div class="ai-drop-text">
-                  📷 <strong>Ctrl+V dán ảnh lịch</strong> hoặc <span class="dropzone-pick-link">chọn file ảnh</span> <span class="smart-sched-img-sub">(Lịch ảnh Thầy VNA / chụp màn hình Web TKB)</span>
+          </div>
+          <div class="sched-hub-pane" id="sched-hub-pane-smart">
+            <div class="modal-body">
+              <div class="smart-sched-input-head">
+                <label for="smart-schedule-input">Nội dung lịch học (Text / Web TKB / Group FB)</label>
+                <div class="smart-sched-input-actions">
+                  <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-sample">✨ Dán ví dụ mẫu</button>
+                  <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-clear">Xóa</button>
                 </div>
-                <input type="file" id="smart-sched-img-input" accept="image/*" hidden />
               </div>
-              <div class="ai-img-preview-row hidden" id="smart-sched-img-preview-wrap">
-                <img id="smart-sched-img-thumb" class="ai-img-thumb" alt="Ảnh lịch học" />
-                <div class="ai-img-preview-meta">
-                  <div class="ai-img-preview-name" id="smart-sched-img-name">Ảnh lịch học</div>
-                  <div class="ai-img-preview-actions">
-                    <button type="button" class="btn-primary btn-sm" id="btn-smart-sched-scan-img">✨ Quét ảnh bằng Gemini</button>
-                    <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-clear-img">✕ Xóa ảnh</button>
+              <textarea id="smart-schedule-input" class="smart-sched-textarea" rows="5" placeholder="Dán lịch học từ Group Facebook (Hóa), copy trực tiếp từ trang Thời khóa biểu (Toán — tự giữ link Xem bài), hoặc Ctrl+V dán ảnh lịch (Vật lí)..."></textarea>
+
+              <div class="smart-sched-img-box">
+                <div class="ai-image-dropzone compact smart-sched-img-dropzone" id="smart-sched-img-dropzone">
+                  <div class="ai-drop-text">
+                    📷 <strong>Ctrl+V dán ảnh lịch</strong> hoặc <span class="dropzone-pick-link">chọn file ảnh</span> <span class="smart-sched-img-sub">(Lịch ảnh Thầy VNA / chụp màn hình Web TKB)</span>
+                  </div>
+                  <input type="file" id="smart-sched-img-input" accept="image/*" hidden />
+                </div>
+                <div class="ai-img-preview-row hidden" id="smart-sched-img-preview-wrap">
+                  <img id="smart-sched-img-thumb" class="ai-img-thumb" alt="Ảnh lịch học" />
+                  <div class="ai-img-preview-meta">
+                    <div class="ai-img-preview-name" id="smart-sched-img-name">Ảnh lịch học</div>
+                    <div class="ai-img-preview-actions">
+                      <button type="button" class="btn-primary btn-sm" id="btn-smart-sched-scan-img">✨ Quét ảnh bằng Gemini</button>
+                      <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-clear-img">✕ Xóa ảnh</button>
+                    </div>
                   </div>
                 </div>
+                <div class="ai-inline-status hidden" id="smart-sched-ai-status"></div>
               </div>
-              <div class="ai-inline-status hidden" id="smart-sched-ai-status"></div>
-            </div>
 
-            <div class="smart-sched-config">
-              <div class="form-group">
-                <label for="smart-sched-default-subject">Môn mặc định</label>
-                <select id="smart-sched-default-subject">
-                  <option value="auto" selected>✨ Tự nhận theo nội dung</option>
-                  <option value="hsg">HSG Toán</option>
-                  <option value="toan">Toán TN</option>
-                  <option value="ly">Vật lí</option>
-                  <option value="hoa">Hóa học</option>
-                  <option value="other">Khác</option>
-                </select>
+              <div class="smart-sched-config">
+                <div class="form-group">
+                  <label for="smart-sched-default-subject">Môn mặc định</label>
+                  <select id="smart-sched-default-subject">
+                    <option value="auto" selected>✨ Tự nhận theo nội dung</option>
+                    <option value="hsg">HSG Toán</option>
+                    <option value="toan">Toán TN</option>
+                    <option value="ly">Vật lí</option>
+                    <option value="hoa">Hóa học</option>
+                    <option value="other">Khác</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="smart-sched-default-duration">Thời lượng mặc định</label>
+                  <select id="smart-sched-default-duration">
+                    <option value="60">60 phút (1 tiếng)</option>
+                    <option value="90" selected>90 phút (1.5 tiếng)</option>
+                    <option value="120">120 phút (2 tiếng)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="smart-sched-week-mode">Tuần áp dụng (khi ghi T2–CN)</label>
+                  <select id="smart-sched-week-mode">
+                    <option value="auto" selected>Tự nhận theo tiêu đề tuần</option>
+                    <option value="current">Tuần đang xem trên Lịch</option>
+                    <option value="next">Tuần sau</option>
+                  </select>
+                </div>
               </div>
-              <div class="form-group">
-                <label for="smart-sched-default-duration">Thời lượng mặc định</label>
-                <select id="smart-sched-default-duration">
-                  <option value="60">60 phút (1 tiếng)</option>
-                  <option value="90" selected>90 phút (1.5 tiếng)</option>
-                  <option value="120">120 phút (2 tiếng)</option>
-                </select>
+
+              <div id="smart-schedule-ai-slot" class="smart-sched-ai-slot"></div>
+
+              <div class="smart-sched-preview-head">
+                <div class="smart-sched-preview-title">
+                  <strong>Xem trước &amp; Chỉnh sửa</strong>
+                  <span class="smart-sched-count-pill" id="smart-sched-count-pill">0 buổi</span>
+                  <span class="smart-sched-week-pill hidden" id="smart-sched-week-pill"></span>
+                  <span class="smart-sched-dup-summary hidden" id="smart-sched-dup-summary"></span>
+                  <span class="smart-sched-conflict-summary hidden" id="smart-sched-conflict-summary"></span>
+                </div>
+                <button type="button" class="btn-ghost btn-sm hidden" id="btn-smart-sched-toggle-all">Bỏ chọn tất cả</button>
               </div>
-              <div class="form-group">
-                <label for="smart-sched-week-mode">Tuần áp dụng (khi ghi T2–CN)</label>
-                <select id="smart-sched-week-mode">
-                  <option value="auto" selected>Tự nhận theo tiêu đề tuần</option>
-                  <option value="current">Tuần đang xem trên Lịch</option>
-                  <option value="next">Tuần sau</option>
-                </select>
+
+              <div class="smart-sched-filter-bar hidden" id="smart-sched-filter-bar">
+                <div class="smart-sched-filter-chips" id="smart-sched-filter-chips"></div>
+                <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-toggle-rules">⚙ Quy tắc khóa học</button>
               </div>
-            </div>
 
-            <div id="smart-schedule-ai-slot" class="smart-sched-ai-slot"></div>
-
-            <div class="smart-sched-preview-head">
-              <div class="smart-sched-preview-title">
-                <strong>Xem trước &amp; Chỉnh sửa</strong>
-                <span class="smart-sched-count-pill" id="smart-sched-count-pill">0 buổi</span>
-                <span class="smart-sched-week-pill hidden" id="smart-sched-week-pill"></span>
-                <span class="smart-sched-dup-summary hidden" id="smart-sched-dup-summary"></span>
-                <span class="smart-sched-conflict-summary hidden" id="smart-sched-conflict-summary"></span>
+              <div class="smart-sched-rules-panel hidden" id="smart-sched-rules-panel">
+                <div class="smart-sched-rules-head">
+                  <div class="smart-sched-rules-desc">Các kênh hoặc từ khóa lưu tại đây sẽ tự động <strong>bỏ tick sẵn</strong> ở những lần dán lịch tuần sau.</div>
+                  <button type="button" class="btn-ghost btn-sm accent-outline" id="btn-smart-sched-save-unchecked">💾 Lưu các kênh đang bỏ chọn</button>
+                </div>
+                <div class="smart-sched-rules-tags" id="smart-sched-rules-tags"></div>
+                <div class="smart-sched-rule-add-row">
+                  <input type="text" id="smart-sched-rule-keyword-input" class="smart-sched-rule-input" placeholder="Thêm từ khóa tự bỏ tick (VD: TSA, 7-8 điểm, 05:00, anh Huy)..." />
+                  <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-add-keyword">+ Thêm từ khóa</button>
+                </div>
               </div>
-              <button type="button" class="btn-ghost btn-sm hidden" id="btn-smart-sched-toggle-all">Bỏ chọn tất cả</button>
-            </div>
 
-            <div class="smart-sched-filter-bar hidden" id="smart-sched-filter-bar">
-              <div class="smart-sched-filter-chips" id="smart-sched-filter-chips"></div>
-              <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-toggle-rules">⚙ Quy tắc khóa học</button>
-            </div>
+              <div id="smart-schedule-preview" class="smart-sched-preview"></div>
 
-            <div class="smart-sched-rules-panel hidden" id="smart-sched-rules-panel">
-              <div class="smart-sched-rules-head">
-                <div class="smart-sched-rules-desc">Các kênh hoặc từ khóa lưu tại đây sẽ tự động <strong>bỏ tick sẵn</strong> ở những lần dán lịch tuần sau.</div>
-                <button type="button" class="btn-ghost btn-sm accent-outline" id="btn-smart-sched-save-unchecked">💾 Lưu các kênh đang bỏ chọn</button>
-              </div>
-              <div class="smart-sched-rules-tags" id="smart-sched-rules-tags"></div>
-              <div class="smart-sched-rule-add-row">
-                <input type="text" id="smart-sched-rule-keyword-input" class="smart-sched-rule-input" placeholder="Thêm từ khóa tự bỏ tick (VD: TSA, 7-8 điểm, 05:00, anh Huy)..." />
-                <button type="button" class="btn-ghost btn-sm" id="btn-smart-sched-add-keyword">+ Thêm từ khóa</button>
-              </div>
-            </div>
-
-            <div id="smart-schedule-preview" class="smart-sched-preview"></div>
-
-            <div class="modal-footer smart-sched-footer">
-              <div class="smart-sched-footer-hint">Tự động đối chiếu Tiết học 12A2, TKB cố định, lịch đã có &amp; quy tắc khóa học.</div>
-              <div class="modal-footer-right">
-                <button type="button" class="btn-ghost" data-close-modal="modal-smart-schedule">Hủy</button>
-                <button type="button" class="btn-primary" id="btn-smart-sched-apply" disabled>✓ Thêm 0 lịch vào Lịch tuần</button>
+              <div class="modal-footer smart-sched-footer">
+                <div class="smart-sched-footer-hint">Tự động đối chiếu Tiết học 12A2, TKB cố định, lịch đã có &amp; quy tắc khóa học.</div>
+                <div class="modal-footer-right">
+                  <button type="button" class="btn-ghost" data-close-modal="modal-smart-schedule">Hủy</button>
+                  <button type="button" class="btn-primary" id="btn-smart-sched-apply" disabled>✓ Thêm 0 lịch vào Lịch tuần</button>
+                </div>
               </div>
             </div>
           </div>
+          <div class="sched-hub-pane hidden" id="sched-hub-pane-tenschool"></div>
         </div>
       </div>
     `;
@@ -1393,7 +1403,7 @@
 
     saveState();
     window.dispatchEvent(new CustomEvent('studyos:reminders-updated', { detail: { source: 'smart-schedule' } }));
-    document.getElementById('modal-smart-schedule')?.classList.add('hidden');
+    closeSmartScheduleModal();
     if (earliestDate && typeof jumpCalendarToDate === 'function') {
       jumpCalendarToDate(earliestDate);
     } else if (typeof renderCalendar === 'function') {
@@ -1459,24 +1469,79 @@
     }
   }
 
-  function openSmartScheduleModal(presetText) {
+  function setScheduleHubTab(tab, tenschoolOptions) {
+    const next = tab === 'tenschool' ? 'tenschool' : 'smart';
+    activeScheduleTab = next;
+
+    const modal = document.getElementById('modal-smart-schedule');
+    if (!modal) return;
+
+    modal.querySelectorAll('[data-sched-tab]').forEach((btn) => {
+      const isActive = btn.dataset.schedTab === next;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    });
+
+    const smartPane = document.getElementById('sched-hub-pane-smart');
+    const tsPane = document.getElementById('sched-hub-pane-tenschool');
+    const subtitle = document.getElementById('sched-hub-subtitle');
+
+    if (smartPane) smartPane.classList.toggle('hidden', next !== 'smart');
+    if (tsPane) tsPane.classList.toggle('hidden', next !== 'tenschool');
+    if (subtitle) {
+      subtitle.textContent = next === 'tenschool'
+        ? 'Xem trước, kiểm tra thay đổi và đồng bộ trực tiếp Thời khóa biểu Toán TENS 2K9 vào Lịch tuần.'
+        : 'Dán lịch từ Group Facebook, copy trực tiếp từ Web TKB (giữ link), hoặc Ctrl+V dán ảnh lịch.';
+    }
+
+    if (next === 'tenschool' && tsPane && window.StudyOSTenschool) {
+      if (typeof window.StudyOSTenschool.mountEmbeddedUI === 'function') {
+        window.StudyOSTenschool.mountEmbeddedUI(tsPane);
+      }
+      if (typeof window.StudyOSTenschool.activateEmbedded === 'function') {
+        window.StudyOSTenschool.activateEmbedded(tenschoolOptions || {});
+      }
+    }
+
+    if (window.StudyOSMotion && typeof window.StudyOSMotion.refreshAllSlidingPills === 'function') {
+      requestAnimationFrame(() => window.StudyOSMotion.refreshAllSlidingPills(true));
+    }
+  }
+
+  function closeSmartScheduleModal() {
+    const modal = document.getElementById('modal-smart-schedule');
+    if (!modal || modal.classList.contains('hidden')) return;
+    if (window.StudyOSModalStack && typeof window.StudyOSModalStack.hideModalSmooth === 'function') {
+      window.StudyOSModalStack.hideModalSmooth(modal);
+    } else {
+      modal.classList.add('hidden');
+    }
+  }
+
+  function openSmartScheduleModal(presetText, options) {
     injectSmartScheduleModal();
     const modal = document.getElementById('modal-smart-schedule');
     const textarea = document.getElementById('smart-schedule-input');
     if (!modal || !textarea) return;
+
+    const targetTab = options && options.tab === 'tenschool' ? 'tenschool' : 'smart';
 
     if (typeof presetText === 'string') {
       textarea.value = presetText;
       lastParseSource = 'text';
     }
     modal.classList.remove('hidden');
-    if (lastParseSource === 'ai' && parsedItems.length > 0 && typeof presetText !== 'string') {
-      parsedItems = postProcessParsedItems(parsedItems);
-      renderPreviewList();
-    } else {
-      runParseAndRender();
+    setScheduleHubTab(targetTab, options?.tenschoolOptions);
+
+    if (targetTab === 'smart') {
+      if (lastParseSource === 'ai' && parsedItems.length > 0 && typeof presetText !== 'string') {
+        parsedItems = postProcessParsedItems(parsedItems);
+        renderPreviewList();
+      } else {
+        runParseAndRender();
+      }
+      setTimeout(() => textarea.focus(), 40);
     }
-    setTimeout(() => textarea.focus(), 40);
   }
 
   function reapplyRulesToPreview() {
@@ -1501,16 +1566,26 @@
     const openBtn = document.getElementById('btn-open-smart-schedule');
     if (openBtn && !openBtn.dataset.boundSmart) {
       openBtn.dataset.boundSmart = '1';
-      openBtn.addEventListener('click', () => openSmartScheduleModal());
+      openBtn.addEventListener('click', () => openSmartScheduleModal(undefined, { tab: 'smart' }));
     }
 
     const modal = document.getElementById('modal-smart-schedule');
     if (!modal || modal.dataset.boundSmart) return;
     modal.dataset.boundSmart = '1';
 
+    window.StudyOSMotion?.initSlidingPills?.('#sched-hub-tabs', '[data-sched-tab]');
+
     modal.addEventListener('click', (e) => {
       if (e.target === modal || e.target.closest('[data-close-modal="modal-smart-schedule"]')) {
-        modal.classList.add('hidden');
+        closeSmartScheduleModal();
+        return;
+      }
+      const tabBtn = e.target.closest('[data-sched-tab]');
+      if (tabBtn) {
+        const nextTab = tabBtn.dataset.schedTab;
+        if (nextTab !== activeScheduleTab) {
+          setScheduleHubTab(nextTab);
+        }
       }
     });
 
@@ -4160,7 +4235,7 @@
       if (geminiSettingsOpen) return;
 
       const smartSchedOpen = !document.getElementById('modal-smart-schedule')?.classList.contains('hidden');
-      if (smartSchedOpen) {
+      if (smartSchedOpen && activeScheduleTab === 'smart') {
         const plain = e.clipboardData?.getData('text/plain') || '';
         const targetTag = (e.target?.tagName || '').toUpperCase();
         if ((targetTag === 'TEXTAREA' || targetTag === 'INPUT') && plain.trim()) {

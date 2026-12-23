@@ -138,11 +138,8 @@
       btn.dataset.tab = 'journal';
       btn.innerHTML = '<span class="nav-icon">📔</span><span>Nhật ký</span>';
 
-      const financeBtn = nav.querySelector('[data-tab="finance"]');
       const analyticsBtn = nav.querySelector('[data-tab="analytics"]');
-      if (financeBtn && financeBtn.parentNode === nav) {
-        financeBtn.insertAdjacentElement('beforebegin', btn);
-      } else if (analyticsBtn && analyticsBtn.parentNode === nav) {
+      if (analyticsBtn && analyticsBtn.parentNode === nav) {
         analyticsBtn.insertAdjacentElement('afterend', btn);
       } else {
         nav.appendChild(btn);

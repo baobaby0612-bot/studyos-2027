@@ -164,11 +164,6 @@ function injectSyncPanel() {
         pushTimer = null;
         await pushAllToCloud(false);
       }
-      if (finPushTimer) {
-        clearTimeout(finPushTimer);
-        finPushTimer = null;
-        await pushFinanceToCloud();
-      }
       if (jrnPushTimer) {
         clearTimeout(jrnPushTimer);
         jrnPushTimer = null;
@@ -178,7 +173,6 @@ function injectSyncPanel() {
       return;
     }
     pushAllToCloud(true);
-    pushFinanceToCloud();
     pushJournalToCloud();
     pushWidgetSnapshotToCloud(false);
   });
@@ -579,28 +573,6 @@ async function nativePullAllDocs(showDoneToast = false) {
       }
     }
 
-    if (window.StudyOSFinance && typeof window.StudyOSFinance.mergeRemote === 'function') {
-      const finParts = {};
-      if (docs.finance_settings) {
-        finParts.settings = docs.finance_settings.settings;
-        finParts.settingsUpdatedAt = docs.finance_settings.settingsUpdatedAt;
-        finParts.tombstones = docs.finance_settings.tombstones;
-      }
-      if (docs.finance_incomes && Array.isArray(docs.finance_incomes.items)) {
-        finParts.incomes = docs.finance_incomes.items;
-      }
-      if (docs.finance_expenses && Array.isArray(docs.finance_expenses.items)) {
-        finParts.expenses = docs.finance_expenses.items;
-      }
-      if (Object.keys(finParts).length) {
-        await applyRemoteFinance(finParts);
-      }
-      const finSnap = window.StudyOSFinance.getSyncSnapshot?.();
-      if (res.ok && finSnap && (finSnap.incomes.length || finSnap.expenses.length || finSnap.settingsUpdatedAt || Object.keys(finSnap.tombstones).length) && !docs.finance_settings && !docs.finance_incomes && !docs.finance_expenses) {
-        pushFinanceToCloud();
-      }
-    }
-
     if (window.StudyOSJournal && typeof window.StudyOSJournal.mergeRemote === 'function') {
       const jrnParts = {};
       if (docs.journal_settings) {
@@ -816,12 +788,6 @@ async function startCloudSync() {
     );
 
     try {
-      await startFinanceSync();
-    } catch (err) {
-      console.error('Finance sync start error:', err);
-    }
-
-    try {
       await startJournalSync();
     } catch (err) {
       console.error('Journal sync start error:', err);
@@ -1021,157 +987,6 @@ function hookSaveState() {
     if (!isApplyingRemote) scheduleCloudPush();
   };
 }
-
-// ================= ĐỒNG BỘ CHI TIÊU 4 NGĂN (finance_*) =================
-const FIN_CHUNK_BYTES = 700 * 1024;
-let finPushTimer = null;
-let finApplying = false;
-const finLastStamp = { finance_settings: 0, finance_incomes: 0, finance_expenses: 0 };
-
-function finBytes(v) { return new Blob([JSON.stringify(v)]).size; }
-
-function finChunkItems(items) {
-  const chunks = [];
-  let cur = [];
-  let size = 200;
-  items.forEach(it => {
-    const b = finBytes(it) + 2;
-    if (cur.length && size + b > FIN_CHUNK_BYTES) { chunks.push(cur); cur = []; size = 200; }
-    cur.push(it);
-    size += b;
-  });
-  chunks.push(cur);
-  return chunks;
-}
-
-async function finPushList(name, items) {
-  const stamp = Date.now();
-  const chunks = finChunkItems(items.map(sanitizeBridgePayload));
-  const ops = chunks.map((arr, idx) => fbSdk.setDoc(
-    getUserDocRef(idx === 0 ? name : `${name}_c${idx}`),
-    { items: arr, chunkCount: chunks.length, updatedAt: stamp, clientId: CLIENT_ID }
-  ));
-  finLastStamp[name] = stamp;
-  await Promise.all(ops);
-}
-
-async function pushFinanceToCloud() {
-  const fin = window.StudyOSFinance;
-  if (!canSyncToCloud() || !fin || typeof fin.getSyncSnapshot !== 'function') return;
-  const snap = fin.getSyncSnapshot();
-  const stamp = Date.now();
-  finLastStamp.finance_settings = stamp;
-  try {
-    const settingsPayload = sanitizeBridgePayload({
-      settings: snap.settings,
-      settingsUpdatedAt: snap.settingsUpdatedAt,
-      tombstones: snap.tombstones,
-      updatedAt: stamp,
-      clientId: CLIENT_ID
-    });
-    if (isNativeBridgeMode()) {
-      finLastStamp.finance_incomes = stamp;
-      finLastStamp.finance_expenses = stamp;
-      await Promise.all([
-        nativePushDoc('finance_settings', settingsPayload),
-        nativePushChunkedList('finance_incomes', snap.incomes || []),
-        nativePushChunkedList('finance_expenses', snap.expenses || [])
-      ]);
-      return;
-    }
-    await Promise.all([
-      fbSdk.setDoc(getUserDocRef('finance_settings'), settingsPayload),
-      finPushList('finance_incomes', snap.incomes),
-      finPushList('finance_expenses', snap.expenses)
-    ]);
-  } catch (err) {
-    console.error('Finance push error:', err);
-  }
-}
-
-function scheduleFinancePush() {
-  if (!canSyncToCloud() || finApplying) return;
-  clearTimeout(finPushTimer);
-  finPushTimer = setTimeout(pushFinanceToCloud, 900);
-}
-
-async function finReadList(name, mainData) {
-  let items = Array.isArray(mainData?.items) ? mainData.items.slice() : [];
-  const count = Math.min(Number(mainData?.chunkCount) || 1, 200);
-  if (count > 1) {
-    const rest = await Promise.all(
-      Array.from({ length: count - 1 }, (_, i) => fbSdk.getDoc(getUserDocRef(`${name}_c${i + 1}`)))
-    );
-    rest.forEach(sn => { if (sn.exists() && Array.isArray(sn.data().items)) items = items.concat(sn.data().items); });
-  }
-  return items;
-}
-
-async function applyRemoteFinance(parts) {
-  const fin = window.StudyOSFinance;
-  if (!fin || typeof fin.mergeRemote !== 'function') return false;
-  finApplying = true;
-  try {
-    return fin.mergeRemote(parts);
-  } finally {
-    finApplying = false;
-  }
-}
-
-async function startFinanceSync() {
-  const fin = window.StudyOSFinance;
-  if (!fin || typeof fin.mergeRemote !== 'function') return;
-  const [setSnap, incSnap, expSnap] = await Promise.all([
-    fbSdk.getDoc(getUserDocRef('finance_settings')),
-    fbSdk.getDoc(getUserDocRef('finance_incomes')),
-    fbSdk.getDoc(getUserDocRef('finance_expenses'))
-  ]);
-  const parts = {};
-  if (setSnap.exists()) {
-    const d = setSnap.data();
-    finLastStamp.finance_settings = Number(d.updatedAt) || 0;
-    parts.settings = d.settings; parts.settingsUpdatedAt = d.settingsUpdatedAt; parts.tombstones = d.tombstones;
-  }
-  if (incSnap.exists()) {
-    finLastStamp.finance_incomes = Number(incSnap.data().updatedAt) || 0;
-    parts.incomes = await finReadList('finance_incomes', incSnap.data());
-  }
-  if (expSnap.exists()) {
-    finLastStamp.finance_expenses = Number(expSnap.data().updatedAt) || 0;
-    parts.expenses = await finReadList('finance_expenses', expSnap.data());
-  }
-  await applyRemoteFinance(parts);
-  const snap = fin.getSyncSnapshot();
-  if (snap.incomes.length || snap.expenses.length || snap.settingsUpdatedAt || Object.keys(snap.tombstones).length) {
-    pushFinanceToCloud();
-  }
-
-  const listen = (name) => fbSdk.onSnapshot(getUserDocRef(name), async (sn) => {
-    if (!sn.exists()) return;
-    const d = sn.data();
-    if (!d || d.clientId === CLIENT_ID) return;
-    const stamp = Number(d.updatedAt) || 0;
-    if (stamp > 0 && stamp <= finLastStamp[name]) return;
-    finLastStamp[name] = stamp || Date.now();
-    try {
-      if (name === 'finance_settings') {
-        await applyRemoteFinance({ settings: d.settings, settingsUpdatedAt: d.settingsUpdatedAt, tombstones: d.tombstones });
-      } else {
-        const items = await finReadList(name, d);
-        await applyRemoteFinance(name === 'finance_incomes' ? { incomes: items } : { expenses: items });
-      }
-      setSyncStatus('● Đã đồng bộ', 'ok');
-    } catch (err) {
-      console.error('Finance listen error:', err);
-    }
-  });
-  unsubscribers.push(listen('finance_settings'), listen('finance_incomes'), listen('finance_expenses'));
-}
-
-window.addEventListener('studyos:finance-changed', (e) => {
-  if (e?.detail?.kind === 'remote') return;
-  scheduleFinancePush();
-});
 
 // ================= ĐỒNG BỘ NHẬT KÝ CUỐI NGÀY (journal_*) =================
 const JRN_CHUNK_BYTES = 700 * 1024;
@@ -1809,35 +1624,7 @@ window.__applyStudyOSViewportMode = function (
 };
 
 function injectNativeDisplayModeButton() {
-  const bridge = getNativeBridge();
-  if (!bridge) return;
-  const footer = document.querySelector('.sidebar-footer');
-  const syncBox = document.getElementById('cloud-sync-box');
-  if (!footer || document.getElementById('btn-native-desktop-mode')) return;
-
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.id = 'btn-native-desktop-mode';
-  btn.className = 'btn-ghost btn-sm full-btn native-mode-toggle-btn';
-  btn.addEventListener('click', () => {
-    const b = getNativeBridge();
-    if (!b || typeof b.setDesktopMode !== 'function') return;
-    const current = typeof b.isDesktopMode === 'function'
-      ? Boolean(b.isDesktopMode())
-      : document.body.classList.contains('android-desktop-mode');
-    b.setDesktopMode(!current);
-  });
-
-  if (syncBox && syncBox.parentNode === footer) {
-    syncBox.insertAdjacentElement('afterend', btn);
-  } else {
-    footer.insertBefore(btn, footer.firstChild);
-  }
-
-  const initialDesktop = typeof bridge.isDesktopMode === 'function'
-    ? Boolean(bridge.isDesktopMode())
-    : document.body.classList.contains('android-desktop-mode');
-  updateNativeDesktopModeButtonUi(initialDesktop);
+  // Đã chuyển vào Modal Cài đặt trung tâm (#modal-settings-hub)
 }
 
 // ================= GIAO DIỆN MOBILE: CHỈ DÙNG NÚT ☰ GÓC TRÊN TRÁI =================

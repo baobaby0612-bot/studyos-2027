@@ -1339,8 +1339,20 @@
       const urlView = (qParams.get('view') || '').trim().toLowerCase();
       const urlDate = (qParams.get('date') || '').trim();
       const urlAction = (qParams.get('action') || '').trim().toLowerCase();
-      const validTabs = ['today', 'calendar', 'mastery', 'pomodoro', 'analytics', 'journal', 'finance'];
+      const validTabs = ['today', 'calendar', 'mastery', 'pomodoro', 'analytics', 'journal'];
       const isValidDate = /^\d{4}-\d{2}-\d{2}$/.test(urlDate);
+
+      if (urlTab === 'finance') {
+        if (replaceUrl) {
+          try {
+            window.history.replaceState({}, '', window.location.pathname + (window.location.hash || ''));
+          } catch {}
+        }
+        setTimeout(() => {
+          if (typeof window.switchTab === 'function') window.switchTab('calendar');
+        }, 0);
+        return true;
+      }
 
       if (!validTabs.includes(urlTab) && urlAction !== 'add-task') return false;
 

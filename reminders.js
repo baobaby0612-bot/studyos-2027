@@ -1209,26 +1209,7 @@
   }
 
   function injectHeaderButton() {
-    if (typeof document === 'undefined') return;
-    if (document.getElementById('btn-open-reminder-settings')) return;
-    const headerRight = document.querySelector('#view-calendar .header-right');
-    if (!headerRight) return;
-
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'btn-ghost btn-sm';
-    btn.id = 'btn-open-reminder-settings';
-    btn.title = 'Cài đặt thông báo nhắc lịch học PWA';
-    btn.innerHTML = '🔔 Nhắc lịch <span class="rem-status-dot" id="rem-header-dot"></span>';
-
-    const smartBtn = document.getElementById('btn-open-smart-schedule');
-    if (smartBtn && smartBtn.parentElement === headerRight) {
-      headerRight.insertBefore(btn, smartBtn);
-    } else {
-      headerRight.appendChild(btn);
-    }
-
-    btn.addEventListener('click', openReminderSettingsModal);
+    // Đã chuyển vào Modal Cài đặt trung tâm (#modal-settings-hub)
     updateHeaderStatusDot();
   }
 

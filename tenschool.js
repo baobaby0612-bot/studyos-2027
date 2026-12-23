@@ -1081,8 +1081,170 @@
     return fresh;
   }
 
+  let embeddedMode = false;
+
+  function buildTenschoolInnerHtml() {
+    return `
+      <div class="ts-embedded-meta">
+        <div class="ts-embedded-meta-left">
+          <span class="ts-course-pill">TENS Toán 2K9</span>
+          <span>Nguồn:</span>
+          <a id="ts-source-link" class="ts-source-link" href="${TENSCHOOL_SOURCE_URL}" target="_blank" rel="noopener noreferrer">${TENSCHOOL_SOURCE_URL}</a>
+        </div>
+      </div>
+
+      <div class="ts-toolbar">
+        <div class="ts-toolbar-left">
+          <span class="ts-source-badge is-github" id="ts-source-badge">GitHub Actions JSON</span>
+          <span class="ts-last-checked" id="ts-last-checked">Chưa tải</span>
+        </div>
+        <div class="ts-toolbar-right">
+          <div class="ts-week-nav" id="ts-week-nav">
+            <button type="button" class="btn-icon" id="ts-btn-prev-week" title="Tuần trước">‹</button>
+            <span class="ts-week-nav-label" id="ts-week-nav-label">—</span>
+            <button type="button" class="btn-icon" id="ts-btn-next-week" title="Tuần sau">›</button>
+          </div>
+          <button type="button" class="btn-ghost btn-sm" id="ts-btn-refresh" title="Tải lại TKB mới nhất">↻ Làm mới</button>
+          <button type="button" class="btn-ghost btn-sm ts-settings-toggle" id="ts-btn-toggle-settings">⚙ Cài đặt</button>
+        </div>
+      </div>
+
+      <div class="ts-tabs-bar">
+        <div class="ts-tabs" role="tablist">
+          <button type="button" class="ts-tab-btn active" id="ts-tab-week" data-ts-tab="week" role="tab" aria-selected="true">
+            <span>📅 Xem TKB Tuần</span>
+          </button>
+          <button type="button" class="ts-tab-btn" id="ts-tab-preview" data-ts-tab="preview" role="tab" aria-selected="false">
+            <span>⇄ Xem trước &amp; Đổ vào Lịch</span>
+            <span class="ts-tab-badge is-zero" id="ts-tab-preview-badge">0</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="ts-modal-body" id="ts-modal-body">
+        <div class="ts-warning-banner hidden" id="ts-warning-banner"></div>
+
+        <section class="ts-settings-panel hidden" id="ts-settings-panel">
+          <div class="ts-settings-head">
+            <span class="ts-settings-title">⚙ Cài đặt đồng bộ &amp; Thời lượng mặc định</span>
+          </div>
+          <div class="ts-settings-grid-top">
+            <div class="ts-field">
+              <label for="ts-cfg-subject">Môn mặc định khi đổ lịch</label>
+              <select id="ts-cfg-subject">
+                <option value="toan">Toán TN (Toán THPT)</option>
+                <option value="hsg">HSG Toán</option>
+              </select>
+            </div>
+            <div class="ts-field">
+              <label for="ts-cfg-dur-test">Thời lượng TEST</label>
+              <div class="ts-dur-input-wrap">
+                <input type="number" id="ts-cfg-dur-test" min="15" max="360" step="5" value="90" />
+                <span class="ts-dur-unit">phút</span>
+              </div>
+            </div>
+            <div class="ts-field">
+              <label for="ts-cfg-dur-live">Thời lượng LIVE</label>
+              <div class="ts-dur-input-wrap">
+                <input type="number" id="ts-cfg-dur-live" min="15" max="360" step="5" value="120" />
+                <span class="ts-dur-unit">phút</span>
+              </div>
+            </div>
+            <div class="ts-field">
+              <label for="ts-cfg-dur-session">Thời lượng Thường</label>
+              <div class="ts-dur-input-wrap">
+                <input type="number" id="ts-cfg-dur-session" min="15" max="360" step="5" value="90" />
+                <span class="ts-dur-unit">phút</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="ts-settings-grid-api">
+            <div class="ts-field">
+              <label for="ts-cfg-api-url">URL API Worker (tùy chọn để Làm mới tức thì)</label>
+              <div class="ts-url-row">
+                <input type="url" id="ts-cfg-api-url" placeholder="https://tenschool-api.&lt;subdomain&gt;.workers.dev" />
+              </div>
+              <div class="ts-url-actions">
+                <button type="button" class="btn-ghost btn-sm" id="ts-btn-test-conn">Kiểm tra kết nối</button>
+                <button type="button" class="btn-ghost btn-sm" id="ts-btn-clear-url">Xóa URL (dùng GitHub Actions)</button>
+              </div>
+            </div>
+            <div class="ts-field">
+              <label for="ts-cfg-secret">Refresh Secret (nếu Worker yêu cầu)</label>
+              <div class="ts-secret-row">
+                <input type="password" id="ts-cfg-secret" autocomplete="new-password" placeholder="Nhập Bearer Secret..." />
+                <button type="button" class="btn-ghost btn-sm" id="ts-btn-toggle-secret" title="Ẩn/hiện Refresh Secret">👁</button>
+              </div>
+              <div class="ts-secret-hint">🔒 Chỉ lưu cục bộ trên máy này, không đồng bộ đám mây hay xuất .json.</div>
+            </div>
+          </div>
+
+          <div class="ts-conn-status hidden" id="ts-conn-status"></div>
+        </section>
+
+        <div class="ts-state-box hidden" id="ts-loading-box">Đang tải thời khóa biểu Toán TENS...</div>
+        <div class="ts-state-box is-error hidden" id="ts-error-box"></div>
+
+        <div id="ts-pane-week" class="ts-pane"></div>
+        <div id="ts-pane-preview" class="ts-pane hidden"></div>
+      </div>
+
+      <div class="ts-modal-footer" id="ts-modal-footer">
+        <div class="ts-footer-hint" id="ts-footer-hint">Sẵn sàng</div>
+        <div class="ts-footer-actions" id="ts-footer-actions">
+          <button type="button" class="btn-ghost" data-close-modal="${MODAL_ID}">Đóng</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function mountEmbeddedUI(container) {
+    if (typeof document === 'undefined' || !container) return null;
+    const existing = container.querySelector('.ts-embedded-root');
+    if (existing) {
+      embeddedMode = true;
+      return existing;
+    }
+
+    // Nếu trước đó có modal standalone rỗng thì gỡ bỏ để không trùng id DOM
+    const standalone = document.getElementById(MODAL_ID);
+    if (standalone) standalone.remove();
+
+    const rootEl = document.createElement('div');
+    rootEl.className = 'ts-embedded-root';
+    rootEl.innerHTML = buildTenschoolInnerHtml();
+    container.innerHTML = '';
+    container.appendChild(rootEl);
+
+    embeddedMode = true;
+    safeHardenVni(rootEl);
+    bindModalEvents(rootEl);
+    return rootEl;
+  }
+
+  function activateEmbedded(options = {}) {
+    syncSettingsInputsFromStorage();
+    if (options && (options.tab === 'preview' || options.tab === 'week')) {
+      uiState.activeTab = options.tab;
+    } else {
+      uiState.activeTab = 'week';
+    }
+
+    if (!uiState.timetableData || options?.forceRefresh) {
+      loadTimetableIntoModal({ forceRefresh: Boolean(options?.forceRefresh), resetWeek: !uiState.timetableData });
+    } else {
+      buildOrRefreshPreviewPlan(false);
+      renderModalContent();
+    }
+  }
+
   function injectModal() {
     if (typeof document === 'undefined') return null;
+    const embedHost = document.getElementById('sched-hub-pane-tenschool');
+    if (embedHost) {
+      return mountEmbeddedUI(embedHost);
+    }
     const existing = document.getElementById(MODAL_ID);
     if (existing) return existing;
 
@@ -1095,123 +1257,16 @@
           <div class="ts-header-main">
             <div class="ts-header-title-row">
               <h2 id="ts-modal-title">📅 Thời khóa biểu Toán TENS 2K9</h2>
-              <span class="ts-course-pill">TENS Toán 2K9</span>
-            </div>
-            <div class="ts-header-sub">
-              <span>Nguồn:</span>
-              <a id="ts-source-link" class="ts-source-link" href="${TENSCHOOL_SOURCE_URL}" target="_blank" rel="noopener noreferrer">${TENSCHOOL_SOURCE_URL}</a>
             </div>
           </div>
           <button type="button" class="btn-icon" id="ts-btn-close" data-close-modal="${MODAL_ID}" title="Đóng">✕</button>
         </div>
-
-        <div class="ts-toolbar">
-          <div class="ts-toolbar-left">
-            <span class="ts-source-badge is-github" id="ts-source-badge">GitHub Actions JSON</span>
-            <span class="ts-last-checked" id="ts-last-checked">Chưa tải</span>
-          </div>
-          <div class="ts-toolbar-right">
-            <div class="ts-week-nav" id="ts-week-nav">
-              <button type="button" class="btn-icon" id="ts-btn-prev-week" title="Tuần trước">‹</button>
-              <span class="ts-week-nav-label" id="ts-week-nav-label">—</span>
-              <button type="button" class="btn-icon" id="ts-btn-next-week" title="Tuần sau">›</button>
-            </div>
-            <button type="button" class="btn-ghost btn-sm" id="ts-btn-refresh" title="Tải lại TKB mới nhất">↻ Làm mới</button>
-            <button type="button" class="btn-ghost btn-sm ts-settings-toggle" id="ts-btn-toggle-settings">⚙ Cài đặt</button>
-          </div>
-        </div>
-
-        <div class="ts-tabs-bar">
-          <div class="ts-tabs" role="tablist">
-            <button type="button" class="ts-tab-btn active" id="ts-tab-week" data-ts-tab="week" role="tab" aria-selected="true">
-              <span>📅 Xem TKB Tuần</span>
-            </button>
-            <button type="button" class="ts-tab-btn" id="ts-tab-preview" data-ts-tab="preview" role="tab" aria-selected="false">
-              <span>⇄ Xem trước &amp; Đổ vào Lịch</span>
-              <span class="ts-tab-badge is-zero" id="ts-tab-preview-badge">0</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="ts-modal-body" id="ts-modal-body">
-          <div class="ts-warning-banner hidden" id="ts-warning-banner"></div>
-
-          <section class="ts-settings-panel hidden" id="ts-settings-panel">
-            <div class="ts-settings-head">
-              <span class="ts-settings-title">⚙ Cài đặt đồng bộ &amp; Thời lượng mặc định</span>
-            </div>
-            <div class="ts-settings-grid-top">
-              <div class="ts-field">
-                <label for="ts-cfg-subject">Môn mặc định khi đổ lịch</label>
-                <select id="ts-cfg-subject">
-                  <option value="toan">Toán TN (Toán THPT)</option>
-                  <option value="hsg">HSG Toán</option>
-                </select>
-              </div>
-              <div class="ts-field">
-                <label for="ts-cfg-dur-test">Thời lượng TEST</label>
-                <div class="ts-dur-input-wrap">
-                  <input type="number" id="ts-cfg-dur-test" min="15" max="360" step="5" value="90" />
-                  <span class="ts-dur-unit">phút</span>
-                </div>
-              </div>
-              <div class="ts-field">
-                <label for="ts-cfg-dur-live">Thời lượng LIVE</label>
-                <div class="ts-dur-input-wrap">
-                  <input type="number" id="ts-cfg-dur-live" min="15" max="360" step="5" value="120" />
-                  <span class="ts-dur-unit">phút</span>
-                </div>
-              </div>
-              <div class="ts-field">
-                <label for="ts-cfg-dur-session">Thời lượng Thường</label>
-                <div class="ts-dur-input-wrap">
-                  <input type="number" id="ts-cfg-dur-session" min="15" max="360" step="5" value="90" />
-                  <span class="ts-dur-unit">phút</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="ts-settings-grid-api">
-              <div class="ts-field">
-                <label for="ts-cfg-api-url">URL API Worker (tùy chọn để Làm mới tức thì)</label>
-                <div class="ts-url-row">
-                  <input type="url" id="ts-cfg-api-url" placeholder="https://tenschool-api.&lt;subdomain&gt;.workers.dev" />
-                </div>
-                <div class="ts-url-actions">
-                  <button type="button" class="btn-ghost btn-sm" id="ts-btn-test-conn">Kiểm tra kết nối</button>
-                  <button type="button" class="btn-ghost btn-sm" id="ts-btn-clear-url">Xóa URL (dùng GitHub Actions)</button>
-                </div>
-              </div>
-              <div class="ts-field">
-                <label for="ts-cfg-secret">Refresh Secret (nếu Worker yêu cầu)</label>
-                <div class="ts-secret-row">
-                  <input type="password" id="ts-cfg-secret" autocomplete="new-password" placeholder="Nhập Bearer Secret..." />
-                  <button type="button" class="btn-ghost btn-sm" id="ts-btn-toggle-secret" title="Ẩn/hiện Refresh Secret">👁</button>
-                </div>
-                <div class="ts-secret-hint">🔒 Chỉ lưu cục bộ trên máy này, không đồng bộ đám mây hay xuất .json.</div>
-              </div>
-            </div>
-
-            <div class="ts-conn-status hidden" id="ts-conn-status"></div>
-          </section>
-
-          <div class="ts-state-box hidden" id="ts-loading-box">Đang tải thời khóa biểu Toán TENS...</div>
-          <div class="ts-state-box is-error hidden" id="ts-error-box"></div>
-
-          <div id="ts-pane-week" class="ts-pane"></div>
-          <div id="ts-pane-preview" class="ts-pane hidden"></div>
-        </div>
-
-        <div class="ts-modal-footer" id="ts-modal-footer">
-          <div class="ts-footer-hint" id="ts-footer-hint">Sẵn sàng</div>
-          <div class="ts-footer-actions" id="ts-footer-actions">
-            <button type="button" class="btn-ghost" data-close-modal="${MODAL_ID}">Đóng</button>
-          </div>
-        </div>
+        ${buildTenschoolInnerHtml()}
       </div>
     `;
 
     document.body.appendChild(backdrop);
+    embeddedMode = false;
     safeHardenVni(backdrop);
     bindModalEvents(backdrop);
     return backdrop;
@@ -2126,8 +2181,20 @@
 
   function openModal(options = {}) {
     if (typeof document === 'undefined') return;
+    if (root.StudyOSAuto && typeof root.StudyOSAuto.openSmartScheduleModal === 'function') {
+      root.StudyOSAuto.openSmartScheduleModal(undefined, { tab: 'tenschool', tenschoolOptions: options });
+      return;
+    }
+
     const modal = injectModal();
     if (!modal) return;
+
+    if (embeddedMode) {
+      const hostModal = document.getElementById('modal-smart-schedule');
+      if (hostModal) hostModal.classList.remove('hidden');
+      activateEmbedded(options);
+      return;
+    }
 
     syncSettingsInputsFromStorage();
     if (options.tab === 'preview' || options.tab === 'week') {
@@ -2148,13 +2215,23 @@
 
   function closeModal() {
     if (typeof document === 'undefined') return;
-    const modal = document.getElementById(MODAL_ID);
-    if (modal) modal.classList.add('hidden');
+    const modal = embeddedMode
+      ? document.getElementById('modal-smart-schedule')
+      : document.getElementById(MODAL_ID);
+    if (!modal || modal.classList.contains('hidden')) return;
+    if (root.StudyOSModalStack && typeof root.StudyOSModalStack.hideModalSmooth === 'function') {
+      root.StudyOSModalStack.hideModalSmooth(modal);
+    } else {
+      modal.classList.add('hidden');
+    }
   }
 
   function initTenschoolModule() {
     if (typeof document === 'undefined') return;
-    injectModal();
+    const embedHost = document.getElementById('sched-hub-pane-tenschool');
+    if (embedHost) {
+      mountEmbeddedUI(embedHost);
+    }
 
     const triggerBtn = document.getElementById('btn-open-tenschool-timetable');
     if (triggerBtn && !triggerBtn.dataset.boundTsOpen) {
@@ -2165,8 +2242,12 @@
     if (root && typeof root.addEventListener === 'function' && !root.__tenschoolSyncedBound) {
       root.__tenschoolSyncedBound = true;
       root.addEventListener('studyos:synced', () => {
-        const modal = document.getElementById(MODAL_ID);
-        if (modal && !modal.classList.contains('hidden')) {
+        const hostModal = embeddedMode
+          ? document.getElementById('modal-smart-schedule')
+          : document.getElementById(MODAL_ID);
+        const tsPane = document.getElementById('sched-hub-pane-tenschool');
+        const visible = hostModal && !hostModal.classList.contains('hidden') && (!embeddedMode || (tsPane && !tsPane.classList.contains('hidden')));
+        if (visible) {
           syncSettingsInputsFromStorage();
           if (uiState.timetableData) {
             buildOrRefreshPreviewPlan(false);
@@ -2211,6 +2292,8 @@
     findConflictsExcluding,
     buildCalendarSyncPlan,
     applySyncPlanToCalendar,
+    mountEmbeddedUI,
+    activateEmbedded,
     openModal,
     closeModal
   };

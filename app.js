@@ -269,7 +269,8 @@ function defaultState() {
         notifyTasks: true,
         notifyFixedTkb: true
       },
-      tenschoolConfig: normalizeTenschoolSettings(null)
+      tenschoolConfig: normalizeTenschoolSettings(null),
+      autoAiExtractOnExamSave: true
     },
     fixedTkb: [],
     schoolSchedule: getDefault12A2Schedule(),
@@ -309,7 +310,8 @@ function loadState() {
           ...def.settings.reminders,
           ...(parsed.settings?.reminders || {})
         },
-        tenschoolConfig: normalizeTenschoolSettings(parsed.settings?.tenschoolConfig)
+        tenschoolConfig: normalizeTenschoolSettings(parsed.settings?.tenschoolConfig),
+        autoAiExtractOnExamSave: parsed.settings?.autoAiExtractOnExamSave !== false
       },
       schoolSchedule: parsed.schoolSchedule || {},
       schoolDayTasks: parsed.schoolDayTasks || {},
@@ -558,7 +560,6 @@ const StudyOSModalStack = (() => {
       'modal-mastery-node-edit': '#btn-close-mn-edit',
       'modal-mastery-batch-exams': '#btn-close-batch-exams',
       'modal-exam-submit-bridge': '#btn-close-exam-bridge',
-      'modal-auto-review': '#btn-close-auto-review',
       'modal-resources': '#btn-close-res-modal',
       'modal-quick-clip': '#btn-close-clip-modal',
       'modal-reminder-settings': '#btn-close-reminder-settings',
@@ -1878,6 +1879,9 @@ function switchTab(tabName) {
     }
     tabName = 'mastery';
   }
+  if (tabName === 'finance') {
+    tabName = 'calendar';
+  }
   if (tabName !== 'calendar') clearCalendarPeek();
   document.querySelectorAll('.nav-item').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
@@ -1888,7 +1892,6 @@ function switchTab(tabName) {
   if (tabName === 'calendar') renderCalendar();
   if (tabName === 'analytics') renderAnalytics();
   if (tabName === 'journal' && window.StudyOSJournalUI) window.StudyOSJournalUI.render();
-  if (tabName === 'finance' && window.StudyOSFinanceUI) window.StudyOSFinanceUI.render();
   if (window.StudyOSMotion && typeof window.StudyOSMotion.refreshAllSlidingPills === 'function') {
     requestAnimationFrame(() => window.StudyOSMotion.refreshAllSlidingPills(true));
   }
@@ -3479,6 +3482,7 @@ function openSchoolMatrixModal() {
   table.innerHTML = html;
   document.getElementById('modal-school-matrix').classList.remove('hidden');
 }
+window.openSchoolMatrixModal = openSchoolMatrixModal;
 
 // ================= TAB 2: EXAMS, PENDING GRADING & SMART SCORING =================
 let tnGridPickMode = { p1: 'wrong', p3: 'wrong' };
@@ -5540,8 +5544,8 @@ function bindEvents() {
   document.getElementById('toggle-fixed-tkb').addEventListener('change', (e) => { state.settings.showFixedTkb = e.target.checked; saveState(); renderCalendar(); notifyRemindersUpdated(); });
   document.getElementById('toggle-school-tkb').addEventListener('change', (e) => { state.settings.showSchoolTkb = e.target.checked; saveState(); renderCalendar(); notifyRemindersUpdated(); });
   document.getElementById('btn-open-task-modal').addEventListener('click', () => { clearCalendarPeek(); openTaskModal(); });
-  document.getElementById('btn-open-tkb-modal').addEventListener('click', () => { clearCalendarPeek(); openTkbModal(); });
-  document.getElementById('btn-open-school-matrix').addEventListener('click', () => { clearCalendarPeek(); openSchoolMatrixModal(); });
+  document.getElementById('btn-open-tkb-modal')?.addEventListener('click', () => { clearCalendarPeek(); openTkbModal(); });
+  document.getElementById('btn-open-school-matrix')?.addEventListener('click', () => { clearCalendarPeek(); openSchoolMatrixModal(); });
 
   // Goals interactions
   const goalsRow = document.getElementById('cal-goals-row');
@@ -7068,6 +7072,7 @@ function bindEvents() {
                 ...(importedState.settings?.reminders || {})
               },
               tenschoolConfig: normalizeTenschoolSettings(importedState.settings?.tenschoolConfig),
+              autoAiExtractOnExamSave: importedState.settings?.autoAiExtractOnExamSave !== false,
               migrated12A2: true
             },
             schoolSchedule: importedState.schoolSchedule || getDefault12A2Schedule(),
