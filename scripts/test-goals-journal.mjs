@@ -827,3 +827,104 @@ console.log('✓ All Phase 2 Daily Journal Store & Reminders unit tests passed!'
 
 console.log('✓ All Phase 2 Multi-Link Goals (links[], merge/split, cap 8) unit tests passed!');
 
+// ================= PHASE 2 (USM): 4-LEVEL TREE GOAL PICKER =================
+{
+  globalThis.state = createTestState();
+  // Add a 4-level deep branch (depth 0 -> 1 -> 2 -> 3) in hsg
+  const hsgTopics = state.mastery[0].topics;
+  hsgTopics.push({
+    id: 'lv0_hh',
+    name: 'Hình học không gian',
+    level: 0,
+    status: 'todo',
+    subtopics: [
+      {
+        id: 'lv1_chop',
+        name: 'Hình chóp & Góc',
+        level: 0,
+        status: 'todo',
+        subtopics: [
+          {
+            id: 'lv2_kc',
+            name: 'Khoảng cách',
+            level: 0,
+            status: 'todo',
+            subtopics: [
+              { id: 'lv3_cheo', name: 'Hai đường chéo nhau', level: 1, status: 'in_progress', subtopics: [] }
+            ]
+          }
+        ]
+      }
+    ]
+  });
+  M.ensureState();
+
+  const treeAll = GL.buildPickerTreeBySubject({ subjectId: 'all' });
+  assert.equal(treeAll.length, 2); // hsg, toan
+  const hsgGrp = treeAll.find(g => g.subjectId === 'hsg');
+  assert.ok(hsgGrp);
+  const toanGrp = treeAll.find(g => g.subjectId === 'toan');
+  assert.ok(toanGrp && toanGrp.standaloneGroup && toanGrp.standaloneGroup.children.length === 1);
+  // Mastery-linked exams are NOT duplicated in standalone
+  assert.equal(hsgGrp.standaloneGroup, null);
+
+  // Initial smart expansion: only subject headers open -> big set_1 & lv0_hh start collapsed
+  const exp = new Set(treeAll.map(g => g.key));
+  const flatInit = GL.flattenVisibleTreeNodes(treeAll, exp, { subjectId: 'all', query: '' });
+  assert.equal(flatInit.candidates.some(c => c.link.nodeId === 'set_1'), true);
+  assert.equal(flatInit.candidates.some(c => c.link.nodeId === 'exn_1'), false);
+  assert.equal(flatInit.candidates.some(c => c.link.nodeId === 'lv3_cheo'), false);
+  assert.equal(flatInit.candidates.some(c => c.link.examId === 'ex_standalone_1'), false); // standalone group collapsed
+
+  // Auto-expand ancestors for pre-selected deep leaf (lv3_cheo)
+  GL.expandAncestorsForLinks(treeAll, [
+    { type: 'mastery_node', subjectId: 'hsg', nodeId: 'lv3_cheo', nodeKind: 'topic' }
+  ], exp);
+  const flatWithSel = GL.flattenVisibleTreeNodes(treeAll, exp, { subjectId: 'all', query: '' });
+  assert.equal(flatWithSel.candidates.some(c => c.link.nodeId === 'lv1_chop'), true);
+  assert.equal(flatWithSel.candidates.some(c => c.link.nodeId === 'lv2_kc'), true);
+  assert.equal(flatWithSel.candidates.some(c => c.link.nodeId === 'lv3_cheo'), true);
+  const lv3Row = flatWithSel.rows.find(r => r.rowType === 'node' && r.node.link.nodeId === 'lv3_cheo');
+  assert.equal(lv3Row.depth, 3);
+
+  // Search auto-expands ancestors WITHOUT mutating expanded set
+  const collapsedExp = new Set();
+  const flatSearch = GL.flattenVisibleTreeNodes(treeAll, collapsedExp, { subjectId: 'all', query: 'Đề số 02' });
+  assert.equal(collapsedExp.size, 0);
+  const foundEx2 = flatSearch.rows.find(r => r.rowType === 'node' && r.node.link.nodeId === 'exn_2');
+  assert.ok(foundEx2 && foundEx2.selfMatch === true);
+  const setAncestor = flatSearch.rows.find(r => r.rowType === 'node' && r.node.link.nodeId === 'set_1');
+  assert.ok(setAncestor && setAncestor.isAncestorOnly === true && setAncestor.isExpanded === true);
+  // Candidates list aligns with visible pickIdx order
+  assert.equal(flatSearch.candidates[foundEx2.pickIdx].link.nodeId, 'exn_2');
+  // Unrelated branch hidden
+  assert.equal(flatSearch.candidates.some(c => c.link.nodeId === 'lv0_hh'), false);
+
+  // Single-subject view omits subject group header rows
+  const treeHsg = GL.buildPickerTreeBySubject({ subjectId: 'hsg' });
+  const flatSingle = GL.flattenVisibleTreeNodes(treeHsg, new Set(['node:hsg:set_1']), { subjectId: 'hsg', query: '' });
+  assert.equal(flatSingle.rows.some(r => r.rowType === 'group'), false);
+  assert.equal(flatSingle.candidates.some(c => c.link.nodeId === 'exn_1'), true);
+  assert.equal(flatSingle.candidates.some(c => c.link.nodeId === 'exn_3'), true);
+
+  // pending_weak filter excludes completed leaves (exn_1 graded & lf_tieptuyen level=3 done)
+  const flatWeak = GL.flattenVisibleTreeNodes(treeAll, new Set(), {
+    subjectId: 'hsg',
+    query: '',
+    statusFilter: 'pending_weak'
+  });
+  const weakExp = new Set(['node:hsg:set_1', 'node:hsg:tp_giai_tich']);
+  const flatWeakOpen = GL.flattenVisibleTreeNodes(treeAll, weakExp, {
+    subjectId: 'hsg',
+    query: '',
+    statusFilter: 'pending_weak'
+  });
+  assert.equal(flatWeakOpen.candidates.some(c => c.link.nodeId === 'exn_1'), false);
+  assert.equal(flatWeakOpen.candidates.some(c => c.link.nodeId === 'exn_2'), true);
+  assert.equal(flatWeakOpen.candidates.some(c => c.link.nodeId === 'exn_3'), true);
+  assert.equal(flatWeakOpen.candidates.some(c => c.link.nodeId === 'lf_cuctri'), true);
+  assert.equal(flatWeakOpen.candidates.some(c => c.link.nodeId === 'lf_tieptuyen'), false);
+  assert.ok(flatWeak.rows.length > 0);
+}
+
+console.log('✓ All Phase 2 (USM) 4-Level Tree Goal Picker unit tests passed!');

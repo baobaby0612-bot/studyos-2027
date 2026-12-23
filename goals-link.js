@@ -13,12 +13,15 @@
   const dismissedFeedbackKeys = new Set();
   let isSyncingGoals = false;
 
+  const pickerExpandedKeys = new Set();
+
   const pickerState = {
     mode: 'goal',
     isoDate: '',
     goalIdx: -1,
     subjectId: 'all',
     kind: 'all',
+    statusFilter: 'all',
     query: '',
     selectedMap: new Map(),
     lastAnchorIdx: -1,
@@ -29,7 +32,10 @@
     maxSelect: MAX_LINKS_PER_GOAL,
     onChanged: null,
     onConfirm: null,
-    _lastCandidates: []
+    hasInitExpanded: false,
+    _lastTreeGroups: [],
+    _lastCandidates: [],
+    _lastExpandableKeys: []
   };
 
   function getGlobalState() {
@@ -825,6 +831,368 @@
     return results;
   }
 
+  // ================= 4-LEVEL TREE PICKER DATA HELPERS =================
+  function isItemPendingOrWeak(resolved, rawNode) {
+    if (!resolved || !resolved.exists) return false;
+    if (resolved.nodeKind === 'exam' || resolved.nodeKind === 'exam_set') {
+      return !resolved.isCompleted;
+    }
+    // topic: include unfinished or level 1 ("Còn yếu") even if marked done
+    const hasSubs = Array.isArray(rawNode?.subtopics) && rawNode.subtopics.length > 0;
+    if (hasSubs) {
+      return !resolved.isCompleted || resolved.badgeTone === 'warn';
+    }
+    return Number(rawNode?.level || 0) <= 1 || !resolved.isCompleted;
+  }
+
+  function buildPickerTreeBySubject(opts = {}) {
+    const st = getGlobalState();
+    const M = root?.StudyOSMastery;
+    const subjectFilter = opts.subjectId && opts.subjectId !== 'all' ? opts.subjectId : 'all';
+
+    const linkedExamIds = new Set();
+    const existingNodeIds = new Set();
+    const subjects = (M && typeof M.getSubjects === 'function')
+      ? M.getSubjects()
+      : (Array.isArray(st?.mastery) ? st.mastery : []);
+
+    // Pre-scan all mastery nodes to accurately exclude linked exams from standalone list
+    const prescan = (nodes, depth) => {
+      if (!Array.isArray(nodes)) return;
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        if (!n || !n.id) continue;
+        existingNodeIds.add(n.id);
+        const linkedEx = (M && typeof M.getLinkedExam === 'function') ? M.getLinkedExam(n) : null;
+        if (n.examId) linkedExamIds.add(n.examId);
+        if (linkedEx && linkedEx.id) linkedExamIds.add(linkedEx.id);
+        if (Array.isArray(n.subtopics) && n.subtopics.length > 0 && depth < 3) {
+          prescan(n.subtopics, depth + 1);
+        }
+      }
+    };
+    subjects.forEach(sub => {
+      if (sub && sub.id) prescan(sub.topics, 0);
+    });
+
+    const subjectGroupMap = new Map();
+    const subjectGroups = [];
+    const ensureGroup = (subId) => {
+      const id = String(subId || 'other').trim() || 'other';
+      if (subjectGroupMap.has(id)) return subjectGroupMap.get(id);
+      const meta = getSubjectMeta(id);
+      const grp = {
+        key: `sub:${meta.id}`,
+        subjectId: meta.id,
+        subjectName: meta.name,
+        subjectColor: meta.color,
+        nodes: [],
+        standaloneGroup: null,
+        totalNodes: 0
+      };
+      subjectGroupMap.set(id, grp);
+      subjectGroups.push(grp);
+      return grp;
+    };
+
+    subjects.forEach(sub => {
+      if (!sub || !sub.id) return;
+      if (subjectFilter !== 'all' && sub.id !== subjectFilter) return;
+      const meta = getSubjectMeta(sub.id);
+      const grp = ensureGroup(sub.id);
+
+      const buildNodes = (rawNodes, trail, depth) => {
+        if (!Array.isArray(rawNodes)) return [];
+        const out = [];
+        for (let i = 0; i < rawNodes.length; i++) {
+          const n = rawNodes[i];
+          if (!n || !n.id) continue;
+          const linkedEx = (M && typeof M.getLinkedExam === 'function') ? M.getLinkedExam(n) : null;
+          const nodeKind = VALID_NODE_KINDS.has(n.nodeKind) ? n.nodeKind : 'topic';
+          const linkObj = {
+            type: 'mastery_node',
+            subjectId: sub.id,
+            nodeId: n.id,
+            examId: linkedEx?.id || n.examId || '',
+            nodeKind,
+            titleSnapshot: n.name || '',
+            subjectColor: meta.color
+          };
+          const resolved = resolveGoalLinkState(linkObj);
+          const children = (Array.isArray(n.subtopics) && n.subtopics.length > 0 && depth < 3)
+            ? buildNodes(n.subtopics, [...trail, n.name || ''], depth + 1)
+            : [];
+          const descendantCount = children.reduce((acc, ch) => acc + 1 + ch.descendantCount, 0);
+          const directChildCount = children.length;
+
+          out.push({
+            key: `m_${n.id}`,
+            expandKey: `node:${sub.id}:${n.id}`,
+            link: linkObj,
+            title: n.name || 'Không tên',
+            subjectId: sub.id,
+            subjectName: meta.name,
+            subjectColor: meta.color,
+            nodeKind,
+            depth,
+            parentTrail: [...trail],
+            isStandalone: false,
+            resolved,
+            isPendingOrWeak: isItemPendingOrWeak(resolved, n),
+            children,
+            directChildCount,
+            descendantCount
+          });
+        }
+        return out;
+      };
+
+      grp.nodes = buildNodes(sub.topics, [], 0);
+      grp.totalNodes = grp.nodes.reduce((acc, n) => acc + 1 + n.descendantCount, 0);
+    });
+
+    // Gather standalone exams from state.exams not attached to any mastery node
+    const exams = Array.isArray(st?.exams) ? st.exams : [];
+    const cats = Array.isArray(st?.examCategories) ? st.examCategories : [];
+    const standaloneBySub = new Map();
+
+    exams.forEach(ex => {
+      if (!ex || !ex.id) return;
+      if (linkedExamIds.has(ex.id)) return;
+      if (ex.masteryRef?.nodeId && existingNodeIds.has(ex.masteryRef.nodeId)) return;
+      const meta = getSubjectMeta(ex.subject);
+      if (subjectFilter !== 'all' && meta.id !== subjectFilter) return;
+
+      const cat = cats.find(c => c && c.id === ex.categoryId);
+      const trail = [cat ? cat.name : 'Đề lẻ chưa gắn bộ đề'];
+      const linkObj = {
+        type: 'exam',
+        subjectId: meta.id,
+        nodeId: '',
+        examId: ex.id,
+        nodeKind: 'exam',
+        titleSnapshot: ex.name || '',
+        subjectColor: meta.color
+      };
+      const resolved = resolveGoalLinkState(linkObj);
+      const item = {
+        key: `e_${ex.id}`,
+        expandKey: '',
+        link: linkObj,
+        title: ex.name || 'Đề thi',
+        subjectId: meta.id,
+        subjectName: meta.name,
+        subjectColor: meta.color,
+        nodeKind: 'exam',
+        depth: 1,
+        parentTrail: trail,
+        isStandalone: true,
+        sortTime: Number(ex.updatedAt || ex.createdAt || 0),
+        resolved,
+        isPendingOrWeak: isItemPendingOrWeak(resolved, null),
+        children: [],
+        directChildCount: 0,
+        descendantCount: 0
+      };
+      if (!standaloneBySub.has(meta.id)) standaloneBySub.set(meta.id, []);
+      standaloneBySub.get(meta.id).push(item);
+    });
+
+    standaloneBySub.forEach((items, subId) => {
+      items.sort((a, b) => b.sortTime - a.sortTime);
+      const grp = ensureGroup(subId);
+      grp.standaloneGroup = {
+        key: `standalone:${grp.subjectId}`,
+        subjectId: grp.subjectId,
+        subjectName: grp.subjectName,
+        subjectColor: grp.subjectColor,
+        title: 'Đề lẻ chưa gắn bộ đề',
+        children: items
+      };
+      grp.totalNodes += items.length;
+    });
+
+    return subjectGroups.filter(g => g.totalNodes > 0 || subjectFilter !== 'all');
+  }
+
+  function expandAncestorsForLinks(treeGroups, links, targetExpandedSet) {
+    if (!targetExpandedSet || !(targetExpandedSet instanceof Set)) return;
+    const keySet = new Set();
+    (Array.isArray(links) ? links : []).forEach(lnk => {
+      const k = getLinkKey(lnk);
+      if (k) keySet.add(k);
+    });
+    if (!keySet.size) return;
+
+    const visitNodes = (nodes) => {
+      let found = false;
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        const selfHit = keySet.has(getLinkKey(n.link));
+        const childHit = n.children.length > 0 ? visitNodes(n.children) : false;
+        if (childHit && n.expandKey) {
+          targetExpandedSet.add(n.expandKey);
+        }
+        if (selfHit || childHit) found = true;
+      }
+      return found;
+    };
+
+    (Array.isArray(treeGroups) ? treeGroups : []).forEach(grp => {
+      let grpHit = visitNodes(grp.nodes || []);
+      if (grp.standaloneGroup && Array.isArray(grp.standaloneGroup.children)) {
+        const stHit = grp.standaloneGroup.children.some(c => keySet.has(getLinkKey(c.link)));
+        if (stHit) {
+          targetExpandedSet.add(grp.standaloneGroup.key);
+          grpHit = true;
+        }
+      }
+      if (grpHit) {
+        targetExpandedSet.add(grp.key);
+      }
+    });
+  }
+
+  function flattenVisibleTreeNodes(treeGroups, expandedKeys, opts = {}) {
+    const queryRaw = String(opts.query || '').trim();
+    const hasQuery = queryRaw.length > 0;
+    const statusFilter = opts.statusFilter === 'pending_weak' ? 'pending_weak' : 'all';
+    const isAllSubjects = !opts.subjectId || opts.subjectId === 'all';
+    const expSet = expandedKeys instanceof Set ? expandedKeys : new Set();
+
+    const rows = [];
+    const candidates = [];
+    const expandableKeys = [];
+    let matchCount = 0;
+
+    const annotateNode = (node) => {
+      const trailStr = (node.parentTrail || []).join(' › ');
+      const matchesQ = !hasQuery || matchesCandidateQuery(node.title, trailStr, node.subjectName, queryRaw);
+      const matchesS = statusFilter === 'all' || Boolean(node.isPendingOrWeak);
+      const selfMatch = matchesQ && matchesS;
+
+      const filteredChildren = [];
+      let childMatch = false;
+      if (Array.isArray(node.children) && node.children.length > 0) {
+        for (let i = 0; i < node.children.length; i++) {
+          const res = annotateNode(node.children[i]);
+          if (res.keep) {
+            filteredChildren.push(res);
+            childMatch = true;
+          }
+        }
+      }
+
+      return {
+        node,
+        selfMatch,
+        hasMatchInSubtree: childMatch,
+        keep: selfMatch || childMatch,
+        filteredChildren
+      };
+    };
+
+    const pushAnnotatedNode = (ann, isStandaloneChild) => {
+      const { node, selfMatch, hasMatchInSubtree, filteredChildren } = ann;
+      const hasChildren = filteredChildren.length > 0;
+      const forceExpand = hasQuery && hasMatchInSubtree;
+      const isExpanded = hasChildren && (forceExpand || expSet.has(node.expandKey));
+      if (hasChildren && node.expandKey) expandableKeys.push(node.expandKey);
+      if (selfMatch) matchCount++;
+
+      const pickIdx = candidates.length;
+      candidates.push(node);
+
+      rows.push({
+        rowType: 'node',
+        pickIdx,
+        node,
+        depth: isStandaloneChild ? 1 : node.depth,
+        hasChildren,
+        isExpanded,
+        selfMatch: hasQuery && selfMatch,
+        isAncestorOnly: (hasQuery || statusFilter !== 'all') && !selfMatch && hasMatchInSubtree,
+        visibleChildCount: filteredChildren.length,
+        isStandaloneChild: Boolean(isStandaloneChild)
+      });
+
+      if (hasChildren && isExpanded) {
+        for (let i = 0; i < filteredChildren.length; i++) {
+          pushAnnotatedNode(filteredChildren[i], false);
+        }
+      }
+    };
+
+    (Array.isArray(treeGroups) ? treeGroups : []).forEach(grp => {
+      const annTopics = [];
+      for (let i = 0; i < (grp.nodes || []).length; i++) {
+        const res = annotateNode(grp.nodes[i]);
+        if (res.keep) annTopics.push(res);
+      }
+
+      const annStandalone = [];
+      if (grp.standaloneGroup && Array.isArray(grp.standaloneGroup.children)) {
+        for (let i = 0; i < grp.standaloneGroup.children.length; i++) {
+          const res = annotateNode(grp.standaloneGroup.children[i]);
+          if (res.keep) annStandalone.push(res);
+        }
+      }
+
+      const grpVisibleCount = annTopics.length + annStandalone.length;
+      if (grpVisibleCount === 0) return;
+
+      const countSubtreeSelf = (list) => list.reduce(
+        (acc, a) => acc + (a.selfMatch ? 1 : 0) + countSubtreeSelf(a.filteredChildren),
+        0
+      );
+      const grpTotalMatching = countSubtreeSelf(annTopics) + countSubtreeSelf(annStandalone);
+
+      if (isAllSubjects) {
+        const forceGrpExpand = hasQuery && grpTotalMatching > 0;
+        const grpExpanded = forceGrpExpand || expSet.has(grp.key);
+        expandableKeys.push(grp.key);
+        rows.push({
+          rowType: 'group',
+          expandKey: grp.key,
+          subjectId: grp.subjectId,
+          subjectName: grp.subjectName,
+          subjectColor: grp.subjectColor,
+          count: grpTotalMatching,
+          isExpanded: grpExpanded
+        });
+        if (!grpExpanded) return;
+      }
+
+      for (let i = 0; i < annTopics.length; i++) {
+        pushAnnotatedNode(annTopics[i], false);
+      }
+
+      if (annStandalone.length > 0 && grp.standaloneGroup) {
+        const stKey = grp.standaloneGroup.key;
+        const forceStExpand = hasQuery && annStandalone.length > 0;
+        const stExpanded = forceStExpand || expSet.has(stKey);
+        expandableKeys.push(stKey);
+        rows.push({
+          rowType: 'standalone_group',
+          expandKey: stKey,
+          subjectId: grp.subjectId,
+          subjectName: grp.subjectName,
+          subjectColor: grp.subjectColor,
+          title: grp.standaloneGroup.title,
+          count: annStandalone.length,
+          isExpanded: stExpanded
+        });
+        if (stExpanded) {
+          for (let i = 0; i < annStandalone.length; i++) {
+            pushAnnotatedNode(annStandalone[i], true);
+          }
+        }
+      }
+    });
+
+    return { rows, candidates, expandableKeys, matchCount };
+  }
+
   // ================= TWO-WAY SMART SYNC =================
   function goalMatchesSyncTarget(link, resolved, opts) {
     if (!opts) return true;
@@ -1412,6 +1780,7 @@
   function updatePickerRowSelectionDom(rowEl, isSelected) {
     if (!rowEl) return;
     rowEl.classList.toggle('is-selected', isSelected);
+    rowEl.setAttribute('aria-selected', isSelected ? 'true' : 'false');
     const chk = rowEl.querySelector('.glp-drag-check');
     if (chk) {
       chk.classList.toggle('checked', isSelected);
@@ -1513,22 +1882,26 @@
               <button type="button" class="btn-ghost btn-sm hidden" id="glp-clear-search">Xóa</button>
             </div>
             <div class="glp-filters-bar">
-              <div class="glp-chip-group" id="glp-subject-filters"></div>
-              <div class="glp-chip-group glp-kind-tabs" id="glp-kind-filters">
-                <button type="button" class="glp-chip active" data-glp-kind="all">Tất cả</button>
-                <button type="button" class="glp-chip" data-glp-kind="topic">📚 Chuyên đề</button>
-                <button type="button" class="glp-chip" data-glp-kind="exam">📝 Đề thi</button>
-                <button type="button" class="glp-chip" data-glp-kind="exam_set">🗂 Bộ đề</button>
+              <div class="glp-chip-group glp-subject-tabs" id="glp-subject-filters"></div>
+              <div class="glp-utility-row">
+                <div class="glp-chip-group glp-status-tabs" id="glp-status-filters">
+                  <button type="button" class="glp-chip glp-chip-sm active" data-glp-status="all">Tất cả</button>
+                  <button type="button" class="glp-chip glp-chip-sm" data-glp-status="pending_weak">Chưa làm &amp; Yếu</button>
+                </div>
+                <div class="glp-tree-btns">
+                  <button type="button" class="glp-bulk-btn" id="btn-glp-expand-all" title="Mở rộng toàn bộ nhánh đang lọc">Mở hết</button>
+                  <button type="button" class="glp-bulk-btn" id="btn-glp-collapse-all" title="Thu gọn các nhánh con">Thu gọn</button>
+                </div>
               </div>
             </div>
             <div class="glp-bulk-bar">
-              <span class="glp-drag-hint">💡 Kéo dọc ô vuông để chọn liên tiếp · Shift+Click chọn khoảng</span>
+              <span class="glp-drag-hint">💡 Bấm ▸/▾ bung nhánh · Kéo dọc ⋮⋮ chọn liên tiếp · Shift+Click</span>
               <div class="glp-bulk-btns">
-                <button type="button" class="glp-bulk-btn" id="btn-glp-select-all">Chọn tất cả đang lọc</button>
+                <button type="button" class="glp-bulk-btn" id="btn-glp-select-all">Chọn tất cả đang hiện</button>
                 <button type="button" class="glp-bulk-btn hidden" id="btn-glp-clear-sel">Bỏ chọn</button>
               </div>
             </div>
-            <div class="glp-list" id="glp-candidates-list"></div>
+            <div class="glp-list glp-tree-list" id="glp-candidates-list"></div>
             <div class="glp-footer-row" id="glp-selection-footer">
               <span class="glp-sel-count" id="glp-sel-count">Chưa chọn mục nào</span>
               <div class="glp-footer-actions" id="glp-footer-actions"></div>
@@ -1571,7 +1944,14 @@
 
     // Pointer Drag / Sweep-Select on .glp-drag-col (PC & Mobile)
     const listEl = document.getElementById('glp-candidates-list');
+    listEl?.addEventListener('mousedown', (e) => {
+      if (e.shiftKey && e.target.closest('[data-glp-pick-idx]')) {
+        e.preventDefault();
+      }
+    });
     listEl?.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('[data-glp-toggle-key]')) return;
+      if (e.shiftKey) return;
       const dragCol = e.target.closest('.glp-drag-col');
       if (!dragCol) return;
       const row = dragCol.closest('[data-glp-pick-idx]');
@@ -1635,16 +2015,73 @@
       const subBtn = e.target.closest('[data-glp-sub]');
       if (subBtn) {
         pickerState.subjectId = subBtn.dataset.glpSub || 'all';
+        pickerState.lastAnchorIdx = -1;
         renderPickerFilters();
+        renderPickerList({ resetScroll: true });
+        return;
+      }
+
+      const statusBtn = e.target.closest('[data-glp-status]');
+      if (statusBtn) {
+        pickerState.statusFilter = statusBtn.dataset.glpStatus === 'pending_weak' ? 'pending_weak' : 'all';
+        pickerState.lastAnchorIdx = -1;
+        renderPickerFilters();
+        renderPickerList({ resetScroll: true });
+        return;
+      }
+
+      if (e.target.closest('#btn-glp-expand-all')) {
+        const groups = pickerState._lastTreeGroups || [];
+        const addAllNodeKeys = (nodes) => {
+          (nodes || []).forEach(n => {
+            if (n.children && n.children.length > 0 && n.expandKey) {
+              pickerExpandedKeys.add(n.expandKey);
+              addAllNodeKeys(n.children);
+            }
+          });
+        };
+        groups.forEach(grp => {
+          if (pickerState.subjectId !== 'all' && grp.subjectId !== pickerState.subjectId) return;
+          pickerExpandedKeys.add(grp.key);
+          addAllNodeKeys(grp.nodes);
+          if (grp.standaloneGroup) pickerExpandedKeys.add(grp.standaloneGroup.key);
+        });
         renderPickerList();
         return;
       }
 
-      const kindBtn = e.target.closest('[data-glp-kind]');
-      if (kindBtn) {
-        pickerState.kind = kindBtn.dataset.glpKind || 'all';
-        renderPickerFilters();
+      if (e.target.closest('#btn-glp-collapse-all')) {
+        const groups = pickerState._lastTreeGroups || [];
+        const delAllNodeKeys = (nodes) => {
+          (nodes || []).forEach(n => {
+            if (n.expandKey) pickerExpandedKeys.delete(n.expandKey);
+            if (n.children && n.children.length > 0) delAllNodeKeys(n.children);
+          });
+        };
+        groups.forEach(grp => {
+          if (pickerState.subjectId !== 'all' && grp.subjectId !== pickerState.subjectId) return;
+          delAllNodeKeys(grp.nodes);
+          if (grp.standaloneGroup) pickerExpandedKeys.delete(grp.standaloneGroup.key);
+        });
+        pickerState.lastAnchorIdx = -1;
         renderPickerList();
+        return;
+      }
+
+      // Toggle expand/collapse on tree arrow or group header — NEVER checks checkbox!
+      const toggleBtn = e.target.closest('[data-glp-toggle-key]');
+      if (toggleBtn) {
+        e.stopPropagation();
+        const tKey = toggleBtn.dataset.glpToggleKey;
+        if (tKey) {
+          if (pickerExpandedKeys.has(tKey)) {
+            pickerExpandedKeys.delete(tKey);
+          } else {
+            pickerExpandedKeys.add(tKey);
+          }
+          pickerState.lastAnchorIdx = -1;
+          renderPickerList();
+        }
         return;
       }
 
@@ -1671,7 +2108,7 @@
       // Click on candidate row (toggle or Shift+Click range)
       const pickRow = e.target.closest('[data-glp-pick-idx]');
       if (pickRow) {
-        if (pickerState.suppressNextClick && e.target.closest('.glp-drag-col')) {
+        if (!e.shiftKey && pickerState.suppressNextClick && e.target.closest('.glp-drag-col')) {
           return;
         }
         const idx = Number(pickRow.dataset.glpPickIdx);
@@ -1782,64 +2219,133 @@
         `)
       ].join('');
     }
-    document.querySelectorAll('#glp-kind-filters [data-glp-kind]').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.glpKind === pickerState.kind);
+    document.querySelectorAll('#glp-status-filters [data-glp-status]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.glpStatus === pickerState.statusFilter);
     });
   }
 
-  function renderPickerList() {
+  function renderTreeGuidesHtml(depth) {
+    const d = Math.max(0, Math.min(3, Number(depth) || 0));
+    if (d === 0) return '';
+    let html = '<span class="glp-tree-guides" aria-hidden="true">';
+    for (let lvl = 1; lvl <= d; lvl++) {
+      html += `<span class="glp-guide-seg seg-lvl-${lvl}"></span>`;
+    }
+    html += '</span>';
+    return html;
+  }
+
+  function renderPickerList(opts = {}) {
     const listEl = document.getElementById('glp-candidates-list');
     if (!listEl) return;
 
-    const candidates = collectLinkCandidates({
-      subjectId: pickerState.subjectId,
-      kind: pickerState.kind,
-      query: pickerState.query
+    const prevScroll = opts.resetScroll ? 0 : listEl.scrollTop;
+    const treeGroups = buildPickerTreeBySubject({
+      subjectId: pickerState.subjectId
     });
-    pickerState._lastCandidates = candidates;
+    pickerState._lastTreeGroups = treeGroups;
 
-    if (!candidates.length) {
-      listEl.innerHTML = `<div class="glp-empty">Không tìm thấy Chuyên đề, Bộ đề hay Đề thi nào khớp bộ lọc.</div>`;
+    const flattened = flattenVisibleTreeNodes(treeGroups, pickerExpandedKeys, {
+      query: pickerState.query,
+      statusFilter: pickerState.statusFilter,
+      subjectId: pickerState.subjectId
+    });
+    pickerState._lastCandidates = flattened.candidates;
+    pickerState._lastExpandableKeys = flattened.expandableKeys;
+
+    if (!flattened.rows.length) {
+      const msg = pickerState.query.trim()
+        ? `Không tìm thấy mục nào khớp "${safeEscapeHtml(pickerState.query.trim())}".`
+        : (pickerState.statusFilter === 'pending_weak'
+          ? 'Tuyệt vời! Không có mục nào chưa làm hoặc còn yếu trong bộ lọc này.'
+          : 'Không tìm thấy Chuyên đề, Bộ đề hay Đề thi nào.');
+      listEl.innerHTML = `<div class="glp-empty">${msg}</div>`;
       renderPickerSelectionFooter();
       return;
     }
 
-    const kindBadgeLabel = {
-      topic: 'Chuyên đề',
-      exam: 'Đề thi',
-      exam_set: 'Bộ đề'
-    };
+    const html = flattened.rows.map(row => {
+      if (row.rowType === 'group') {
+        const arrow = row.isExpanded ? '▾' : '▸';
+        return `
+          <button type="button" class="glp-tree-group-head ${row.isExpanded ? 'is-expanded' : ''}"
+                  data-glp-toggle-key="${safeEscapeHtml(row.expandKey)}"
+                  style="--glp-sub-color:${safeEscapeHtml(row.subjectColor)};"
+                  aria-expanded="${row.isExpanded ? 'true' : 'false'}">
+            <span class="glp-tree-toggle-icon" aria-hidden="true">${arrow}</span>
+            <span class="glp-sub-dot"></span>
+            <span class="glp-group-title">${safeEscapeHtml(row.subjectName)}</span>
+            <span class="glp-child-count">${row.count}</span>
+          </button>`;
+      }
 
-    listEl.innerHTML = candidates.map((c, idx) => {
+      if (row.rowType === 'standalone_group') {
+        const arrow = row.isExpanded ? '▾' : '▸';
+        return `
+          <button type="button" class="glp-tree-standalone-head ${row.isExpanded ? 'is-expanded' : ''}"
+                  data-glp-toggle-key="${safeEscapeHtml(row.expandKey)}"
+                  style="--glp-sub-color:${safeEscapeHtml(row.subjectColor)};"
+                  aria-expanded="${row.isExpanded ? 'true' : 'false'}">
+            <span class="glp-tree-toggle-icon" aria-hidden="true">${arrow}</span>
+            <span class="glp-group-title">📝 ${safeEscapeHtml(row.title)}</span>
+            <span class="glp-child-count">${row.count}</span>
+          </button>`;
+      }
+
+      const c = row.node;
       const key = getLinkKey(c.link);
       const isSelected = pickerState.selectedMap.has(key);
-      const trailHtml = c.parentTrail.length
-        ? `<div class="glp-item-trail">${safeEscapeHtml(c.parentTrail.join(' › '))}</div>`
+      const d = Math.max(0, Math.min(3, Number(row.depth) || 0));
+      const guidesHtml = renderTreeGuidesHtml(d);
+      const toggleHtml = row.hasChildren
+        ? `<button type="button" class="glp-tree-toggle ${row.isExpanded ? 'is-expanded' : ''}"
+                   data-glp-toggle-key="${safeEscapeHtml(c.expandKey)}"
+                   title="${row.isExpanded ? 'Thu gọn nhánh con' : 'Bung nhánh con'}"
+                   aria-label="${row.isExpanded ? 'Thu gọn nhánh con' : 'Bung nhánh con'}"
+                   aria-expanded="${row.isExpanded ? 'true' : 'false'}">${row.isExpanded ? '▾' : '▸'}</button>`
+        : `<span class="glp-tree-toggle-spacer" aria-hidden="true"></span>`;
+
+      const childCountHtml = row.hasChildren
+        ? `<span class="glp-child-count" title="${row.visibleChildCount} mục con">${row.visibleChildCount}</span>`
         : '';
-      const statusHtml = c.resolved
-        ? `<span class="goal-link-status is-${c.resolved.badgeTone}">${safeEscapeHtml(c.resolved.statusLabel)}</span>`
+      const statusHtml = c.resolved && c.resolved.statusLabel
+        ? `<span class="goal-link-status glp-tree-badge is-${c.resolved.badgeTone}">${safeEscapeHtml(c.resolved.statusLabel)}</span>`
         : '';
+
+      const rowClasses = [
+        'glp-tree-row',
+        `depth-${d}`,
+        `kind-${c.nodeKind}`,
+        isSelected ? 'is-selected' : '',
+        row.selfMatch ? 'is-search-match' : '',
+        row.isAncestorOnly ? 'is-ancestor-only' : ''
+      ].filter(Boolean).join(' ');
+
       return `
-        <div class="glp-item ${isSelected ? 'is-selected' : ''}" data-glp-pick-idx="${idx}"
+        <div class="${rowClasses}"
+             data-glp-pick-idx="${row.pickIdx}"
+             data-glp-depth="${d}"
              role="option" aria-selected="${isSelected ? 'true' : 'false'}"
-             style="--glp-sub-color:${safeEscapeHtml(c.subjectColor)};">
+             style="--glp-depth:${d}; --glp-sub-color:${safeEscapeHtml(c.subjectColor)};">
           <div class="glp-drag-col" title="Nhấn hoặc kéo dọc để chọn liên tiếp">
             <span class="glp-drag-grip" aria-hidden="true">⋮⋮</span>
             <span class="glp-drag-check ${isSelected ? 'checked' : ''}" role="checkbox" aria-checked="${isSelected ? 'true' : 'false'}">${isSelected ? '✓' : ''}</span>
           </div>
-          <div class="glp-item-main">
-            <div class="glp-item-top">
-              <span class="glp-sub-tag">${safeEscapeHtml(c.subjectName)}</span>
-              <span class="glp-kind-tag">${getKindIcon(c.nodeKind)} ${kindBadgeLabel[c.nodeKind] || 'Mục'}</span>
-              ${trailHtml}
-            </div>
-            <div class="glp-item-title">${safeEscapeHtml(c.title)}</div>
+          ${guidesHtml}
+          ${toggleHtml}
+          <div class="glp-tree-main">
+            <span class="glp-tree-icon" aria-hidden="true">${getKindIcon(c.nodeKind)}</span>
+            <span class="glp-tree-title" title="${safeEscapeHtml(c.parentTrail.length ? c.parentTrail.join(' › ') + ' › ' + c.title : c.title)}">${safeEscapeHtml(c.title)}</span>
+            ${childCountHtml}
           </div>
-          <div class="glp-item-right">
+          <div class="glp-tree-right">
             ${statusHtml}
           </div>
         </div>`;
     }).join('');
+
+    listEl.innerHTML = html;
+    if (prevScroll > 0) listEl.scrollTop = prevScroll;
 
     renderPickerSelectionFooter();
   }
@@ -1854,6 +2360,7 @@
     pickerState.goalIdx = Number.isInteger(Number(opts.goalIdx)) ? Number(opts.goalIdx) : -1;
     pickerState.subjectId = (opts.defaultSubjectId && opts.defaultSubjectId !== 'other') ? opts.defaultSubjectId : 'all';
     pickerState.kind = opts.defaultKind || 'all';
+    pickerState.statusFilter = 'all';
     pickerState.query = '';
     pickerState.lastAnchorIdx = -1;
     pickerState.dragActive = false;
@@ -1868,6 +2375,18 @@
       if (k) pickerState.selectedMap.set(k, lnk);
     });
 
+    // Smart initial expansion:
+    // On first open in session, expand only subject headers so big branches (e.g. 18-exam sets) start collapsed.
+    // Always auto-expand ancestors of any pre-selected links so current links are immediately visible.
+    const allGroups = buildPickerTreeBySubject({ subjectId: 'all' });
+    if (!pickerState.hasInitExpanded) {
+      allGroups.forEach(grp => pickerExpandedKeys.add(grp.key));
+      pickerState.hasInitExpanded = true;
+    }
+    if (initial.length > 0) {
+      expandAncestorsForLinks(allGroups, initial, pickerExpandedKeys);
+    }
+
     const titleEl = document.getElementById('glp-modal-title');
     if (titleEl) {
       titleEl.textContent = opts.title || (mode === 'task'
@@ -1877,8 +2396,8 @@
     const subEl = document.getElementById('glp-subtitle');
     if (subEl) {
       subEl.textContent = opts.subtitle || (mode === 'task'
-        ? `Chọn nhiều Chuyên đề, Bộ đề hoặc Đề thi (tối đa ${pickerState.maxSelect} mục)`
-        : 'Chọn 1 hoặc kéo chọn nhiều mục để gộp chung / tách dòng mục tiêu');
+        ? `Duyệt cây chuyên đề & chọn nhiều mục (tối đa ${pickerState.maxSelect} mục)`
+        : 'Bung nhánh ▸/▾ để chọn đề cụ thể · kéo ⋮⋮ để chọn nhiều mục');
     }
 
     const searchInp = document.getElementById('glp-search-input');
@@ -1887,7 +2406,7 @@
     if (clearBtn) clearBtn.classList.add('hidden');
 
     renderPickerFilters();
-    renderPickerList();
+    renderPickerList({ resetScroll: true });
 
     modal.classList.remove('hidden');
     if (root.StudyOSModalStack && typeof root.StudyOSModalStack.bringToFront === 'function') {
@@ -1922,6 +2441,8 @@
       else modal.classList.add('hidden');
     }
     pickerState._lastCandidates = [];
+    pickerState._lastTreeGroups = [];
+    pickerState._lastExpandableKeys = [];
   }
 
   // ================= COMPACT CALENDAR PILL & DAY GOALS POPUP =================
@@ -2373,6 +2894,10 @@
     applyPickedLinksToGoals,
     toggleGoalDone,
     collectLinkCandidates,
+    buildPickerTreeBySubject,
+    flattenVisibleTreeNodes,
+    isItemPendingOrWeak,
+    expandAncestorsForLinks,
     resolveGoalLinkState,
     syncGoalsFromProgress,
     getSmartFeedbackPrompt,
