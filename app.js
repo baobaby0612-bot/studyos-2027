@@ -4131,25 +4131,26 @@ function extractWrongItemsFromExam(exam) {
   if (!exam.scoring || exam.pending) return list;
 
   if (exam.subject === 'hsg') {
-    (exam.scoring.questions || []).forEach(q => {
+    (exam.scoring.questions || []).forEach((q, idx) => {
       if (q.score === null || q.score === undefined || q.score === '') return;
       if (Number(q.score) < Number(q.max)) {
-        const qLabel = q.label || `Câu ${q.num}`;
-        list.push({ label: `${qLabel} (${q.score}/${q.max}đ)`, level: null, note: q.note || '' });
+        const num = Number(q.num) || (idx + 1);
+        const qLabel = q.label || `Câu ${num}`;
+        list.push({ uid: `hsg_${num}`, label: `${qLabel} (${q.score}/${q.max}đ)`, level: null, note: q.note || '' });
       }
     });
   } else if (exam.scoring.parts) {
     const { p1, p2, p3 } = exam.scoring.parts;
     Object.entries(p1.wrongs || {}).forEach(([n, w]) => {
-      list.push({ label: `Phần I - Câu ${n}`, level: w.level || 'TH', note: w.note || '' });
+      list.push({ uid: `p1_${n}`, label: `Phần I - Câu ${n}`, level: w.level || 'TH', note: w.note || '' });
     });
     Object.entries(p2.questions || {}).forEach(([n, q]) => {
       if (q.correctItems < 4) {
-        list.push({ label: `Phần II - Câu ${n} (${q.correctItems}/4 ý)`, level: q.level || 'VDT', note: q.note || '' });
+        list.push({ uid: `p2_${n}`, label: `Phần II - Câu ${n} (${q.correctItems}/4 ý)`, level: q.level || 'VDT', note: q.note || '' });
       }
     });
     Object.entries(p3.wrongs || {}).forEach(([n, w]) => {
-      list.push({ label: `Phần III - Câu ${n}`, level: w.level || 'VDT', note: w.note || '' });
+      list.push({ uid: `p3_${n}`, label: `Phần III - Câu ${n}`, level: w.level || 'VDT', note: w.note || '' });
     });
   }
   return list;
@@ -4514,6 +4515,22 @@ function openExamDetailModal(examOrId, opts = {}) {
     topicChips.length || reasons.length || mistakesText || wrongs.length || flaggedItems.length || commentText || showDistinctNodeNote
   );
 
+  const canCreateFc = typeof window.openFlashcardEditorFromMistake === 'function' || Boolean(window.StudyOSFlashcards);
+  const buildEdFcBtn = (item, kind) => {
+    if (!canCreateFc || !item?.uid) return '';
+    const refKey = `exam:${exam.id}:${item.uid}`;
+    const exists = Boolean(window.StudyOSFlashcards?.findBySourceRef?.(refKey));
+    const lbl = exists ? '🃏 Đã tạo thẻ' : '🃏 Tạo Flashcard';
+    const title = exists
+      ? 'Đã tạo thẻ Flashcard cho câu này — nhấn để mở chỉnh sửa'
+      : 'Tạo thẻ Flashcard Lỗi sai từ câu này';
+    return `<button type="button" class="ed-fc-btn ${exists ? 'is-linked' : ''}" data-ed-create-fc="${escapeHtml(item.uid)}" data-ed-fc-kind="${kind}" data-ed-fc-ref="${escapeHtml(refKey)}" title="${title}">${lbl}</button>`;
+  };
+  if (activeExamDetailContext) {
+    activeExamDetailContext.fcWrongItems = wrongs;
+    activeExamDetailContext.fcFlaggedItems = flaggedItems;
+  }
+
   const reflectionHtml = `
     ${topicChips.length ? `
       <div class="ed-section">
@@ -4544,6 +4561,7 @@ function openExamDetailModal(examOrId, opts = {}) {
                 <strong>${escapeHtml(w.label)}</strong>
                 ${w.note ? `<span class="ed-wrong-note">— ${escapeHtml(w.note)}</span>` : '<span class="ed-wrong-note is-empty">(Chưa ghi chú nguyên nhân câu này)</span>'}
               </div>
+              ${buildEdFcBtn(w, 'wrong')}
             </div>`).join('')}
         </div>
       </div>` : ''}
@@ -4559,6 +4577,7 @@ function openExamDetailModal(examOrId, opts = {}) {
                 <strong>${escapeHtml(fl.label)}</strong>
                 ${fl.note ? `<span class="ed-wrong-note">— ${escapeHtml(fl.note)}</span>` : '<span class="ed-wrong-note is-empty">(Đã gắn sao lưu ý)</span>'}
               </div>
+              ${buildEdFcBtn(fl, 'flagged')}
             </div>`).join('')}
         </div>
       </div>` : ''}
@@ -4648,6 +4667,62 @@ function bindExamDetailModalEvents() {
       if (subId && nodeId && typeof window.scheduleMasteryExamOnCalendar === 'function') {
         window.scheduleMasteryExamOnCalendar(subId, nodeId);
       }
+      return;
+    }
+
+    const edFcBtn = e.target.closest('[data-ed-create-fc]');
+    if (edFcBtn && ctx.examId) {
+      const opener = window.openFlashcardEditorFromMistake || window.StudyOSFlashcardsUI?.openFlashcardEditorFromMistake;
+      if (typeof opener !== 'function') {
+        showToast('Module Flashcard chưa sẵn sàng, hãy tải lại trang.', { type: 'warn' });
+        return;
+      }
+      const qUid = edFcBtn.dataset.edCreateFc || '';
+      const kind = edFcBtn.dataset.edFcKind || 'wrong';
+      const sourceRef = edFcBtn.dataset.edFcRef || `exam:${ctx.examId}:${qUid}`;
+      const exam = (state.exams || []).find(x => x.id === ctx.examId);
+      if (!exam) return;
+      const pool = kind === 'flagged' ? (ctx.fcFlaggedItems || []) : (ctx.fcWrongItems || []);
+      const item = pool.find(it => it && it.uid === qUid);
+      const extractRec = window.StudyOSExamPapers?.getExtract?.(exam.id);
+      const exQ = Array.isArray(extractRec?.questions)
+        ? extractRec.questions.find(q => q && String(q.uid || '') === qUid)
+        : null;
+
+      const label = exQ?.label || item?.label || qUid;
+      const header = `**[${String(exam.name || 'Đề thi').trim()} · ${String(label).trim()}]**`;
+      const optsBlock = exQ && Array.isArray(exQ.options) && exQ.options.length
+        ? '\n' + exQ.options.map(o => String(o || '').trim()).filter(Boolean).join('\n')
+        : '';
+      const front = exQ?.stemLatex
+        ? `${header}\n${String(exQ.stemLatex).trim()}${optsBlock}`.trim()
+        : `${header}\nMô tả bẫy / câu hỏi cần nhớ lại:`.trim();
+
+      const backParts = [];
+      if (exQ?.answerShort) backParts.push(`**Đáp án đúng:** ${String(exQ.answerShort).trim()}`);
+      const reasonNote = String(exQ?.userNote || item?.note || '').trim();
+      if (reasonNote) backParts.push(`**Nguyên nhân / Ghi chú lỗi sai:** ${reasonNote}`);
+      if (!backParts.length && Array.isArray(exam.reasons) && exam.reasons.length) {
+        backParts.push(`**Nguyên nhân mất điểm:** ${exam.reasons.join(', ')}`);
+      }
+      const back = backParts.join('\n\n') || 'Ghi lại cách tránh bẫy và lời giải đúng.';
+      const hint = reasonNote
+        ? reasonNote.slice(0, 120)
+        : (Array.isArray(exam.reasons) && exam.reasons[0] ? String(exam.reasons[0]) : '');
+      const tags = ['loi-sai', exam.subject || 'toan'];
+      if (kind === 'flagged' || exQ?.isFlagged) tags.push('luu-y');
+
+      opener({
+        deckType: 'mistake',
+        subjectKey: exam.masteryRef?.subjectId || exam.subject || 'toan',
+        nodeId: exam.masteryRef?.nodeId || '',
+        front,
+        back,
+        hint,
+        tags,
+        sourceType: 'exam_extract',
+        sourceRef
+      });
       return;
     }
 
@@ -4790,6 +4865,22 @@ function bindExamDetailModalEvents() {
     if (delId && activeExamDetailContext?.examId === delId) {
       closeExamDetailModal();
     }
+  });
+
+  window.addEventListener('studyos:flashcards-changed', () => {
+    if (modal.classList.contains('hidden')) return;
+    const fcStore = window.StudyOSFlashcards;
+    if (!fcStore || typeof fcStore.findBySourceRef !== 'function') return;
+    modal.querySelectorAll('[data-ed-create-fc]').forEach((btn) => {
+      const refKey = btn.dataset.edFcRef || '';
+      if (!refKey) return;
+      const exists = Boolean(fcStore.findBySourceRef(refKey));
+      btn.classList.toggle('is-linked', exists);
+      btn.textContent = exists ? '🃏 Đã tạo thẻ' : '🃏 Tạo Flashcard';
+      btn.title = exists
+        ? 'Đã tạo thẻ Flashcard cho câu này — nhấn để mở chỉnh sửa'
+        : 'Tạo thẻ Flashcard Lỗi sai từ câu này';
+    });
   });
 }
 

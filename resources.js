@@ -1339,7 +1339,9 @@
       const urlView = (qParams.get('view') || '').trim().toLowerCase();
       const urlDate = (qParams.get('date') || '').trim();
       const urlAction = (qParams.get('action') || '').trim().toLowerCase();
-      const validTabs = ['today', 'calendar', 'mastery', 'pomodoro', 'analytics', 'journal'];
+      const urlSubject = (qParams.get('subject') || '').trim();
+      const urlNode = (qParams.get('node') || '').trim();
+      const validTabs = ['today', 'calendar', 'mastery', 'flashcards', 'pomodoro', 'analytics', 'journal'];
       const isValidDate = /^\d{4}-\d{2}-\d{2}$/.test(urlDate);
 
       if (urlTab === 'finance') {
@@ -1363,7 +1365,41 @@
       }
 
       setTimeout(() => {
-        if (urlTab === 'journal') {
+        if (urlTab === 'flashcards') {
+          const openFc = () => {
+            if (typeof window.openFlashcardsForNode === 'function') {
+              window.openFlashcardsForNode(urlSubject, urlNode);
+              return true;
+            }
+            if (typeof window.switchTab === 'function') {
+              window.switchTab('flashcards');
+            }
+            return false;
+          };
+          openFc();
+          if (urlNode) {
+            const M = window.StudyOSMastery;
+            const nodeReady = () => Boolean(M && typeof M.findNode === 'function' && M.findNode(urlNode, urlSubject || undefined));
+            if (!nodeReady()) {
+              let settled = false;
+              let timerId = null;
+              const cleanup = () => {
+                settled = true;
+                if (timerId) clearTimeout(timerId);
+                window.removeEventListener('studyos:synced', onReady);
+                window.removeEventListener('studyos:mastery-changed', onReady);
+              };
+              const onReady = () => {
+                if (settled || !nodeReady()) return;
+                openFc();
+                cleanup();
+              };
+              window.addEventListener('studyos:synced', onReady);
+              window.addEventListener('studyos:mastery-changed', onReady);
+              timerId = setTimeout(cleanup, 6000);
+            }
+          }
+        } else if (urlTab === 'journal') {
           if (typeof window.openJournalForDate === 'function') {
             window.openJournalForDate(isValidDate ? urlDate : undefined);
           } else if (typeof window.switchTab === 'function') {

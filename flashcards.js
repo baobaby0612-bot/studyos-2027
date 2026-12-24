@@ -30,6 +30,9 @@
     editorBackImage: '',
     editorPasteSide: 'front', // 'front' | 'back'
     editorPreviewTimer: null,
+    editorSourceType: 'manual',
+    editorSourceRef: '',
+    editorOnSaved: null,
     moveCardId: null
   };
 
@@ -40,6 +43,7 @@
     mode: 'sm2', // 'sm2' | 'cram'
     subjectKey: 'toan',
     nodeId: '',
+    allSubjects: false,
     branchLabel: '',
     customCardIds: null, // optional Array<string> for "review forgotten" round
     customLabel: '',
@@ -615,6 +619,7 @@
                       <input type="checkbox" id="fc-include-desc" checked />
                       <span>Gộp cả mục con</span>
                     </label>
+                    <button type="button" class="fc-jump-mastery-btn hidden" id="btn-fc-jump-mastery" title="Mở nhánh này bên tab Chuyên đề &amp; Luyện đề">↗ Mở bên Chuyên đề</button>
                   </div>
                 </div>
                 <div class="fc-branch-actions">
@@ -1263,10 +1268,13 @@
       branchTitle = names[names.length - 1];
     }
 
+    const jumpMasteryBtn = document.getElementById('btn-fc-jump-mastery');
+    const canJumpMastery = Boolean(ui.nodeId && ui.nodeId !== ORPHAN_NODE_ID && idx.pathNamesById.has(ui.nodeId));
     if (bcEl) bcEl.innerHTML = crumbs.join('');
     if (titleEl) titleEl.textContent = branchTitle;
     if (descWrap) descWrap.classList.toggle('hidden', !showDescToggle);
     if (descCb) descCb.checked = Boolean(ui.includeDescendants);
+    if (jumpMasteryBtn) jumpMasteryBtn.classList.toggle('hidden', !canJumpMastery);
 
     const stats = store.getBranchStats(sub.id, ui.nodeId, {
       includeDescendants: ui.includeDescendants,
@@ -1637,6 +1645,8 @@
     if (existing) {
       if (titleEl) titleEl.textContent = '✎ Sửa thẻ Flashcard';
       ui.editorDeckType = existing.deckType || 'theory';
+      ui.editorSourceType = existing.sourceType || 'manual';
+      ui.editorSourceRef = existing.sourceRef || '';
       const targetSub = subjects.some((s) => s.id === existing.subjectKey) ? existing.subjectKey : (subjects[0]?.id || 'toan');
       if (subSel) subSel.value = targetSub;
       populateNodeSelectOptions(nodeSel, targetSub, existing.nodeId || '');
@@ -1651,6 +1661,8 @@
       if (titleEl) titleEl.textContent = '+ Thêm thẻ Flashcard';
       const defaultDeck = defaults.deckType || (ui.deckFilter === 'mistake' ? 'mistake' : 'theory');
       ui.editorDeckType = defaultDeck === 'mistake' ? 'mistake' : 'theory';
+      ui.editorSourceType = defaults.sourceType || 'manual';
+      ui.editorSourceRef = typeof defaults.sourceRef === 'string' ? defaults.sourceRef.trim() : '';
       const defaultSub = defaults.subjectKey || ui.subjectKey || (subjects[0]?.id || 'toan');
       const targetSub = subjects.some((s) => s.id === defaultSub) ? defaultSub : (subjects[0]?.id || 'toan');
       const defaultNode = defaults.nodeId !== undefined
@@ -1667,6 +1679,7 @@
       if (delBtn) delBtn.classList.add('hidden');
     }
 
+    ui.editorOnSaved = (defaults && typeof defaults.onSaved === 'function') ? defaults.onSaved : null;
     ui.editorPasteSide = 'front';
     updateEditorDeckLabels();
     renderEditorImageZone('front');
@@ -1681,6 +1694,42 @@
   function closeEditor() {
     closeModalEl(document.getElementById('modal-fc-editor'));
     ui.editorCardId = null;
+    ui.editorSourceType = 'manual';
+    ui.editorSourceRef = '';
+    ui.editorOnSaved = null;
+  }
+
+  function openFlashcardEditorFromMistake(prefill = {}) {
+    if (!ui.initialized) init();
+    const store = getStore();
+    if (!store) return null;
+    const p = (prefill && typeof prefill === 'object') ? prefill : {};
+    const sourceRef = typeof p.sourceRef === 'string' ? p.sourceRef.trim() : '';
+
+    if (sourceRef && typeof store.findBySourceRef === 'function') {
+      const existing = store.findBySourceRef(sourceRef);
+      if (existing) {
+        openEditor(existing.id, { onSaved: p.onSaved });
+        notifyToast('Đã có thẻ Flashcard cho câu này — mở chỉnh sửa để tránh tạo trùng.', { type: 'info' });
+        return existing;
+      }
+    }
+
+    openEditor(null, {
+      deckType: p.deckType === 'theory' ? 'theory' : 'mistake',
+      subjectKey: p.subjectKey || ui.subjectKey,
+      nodeId: p.nodeId !== undefined ? p.nodeId : '',
+      front: p.front || '',
+      back: p.back || '',
+      hint: p.hint || '',
+      tags: Array.isArray(p.tags) ? p.tags : (p.tags || ['loi-sai']),
+      frontImage: p.frontImage || '',
+      backImage: p.backImage || '',
+      sourceType: p.sourceType || 'exam_extract',
+      sourceRef,
+      onSaved: p.onSaved
+    });
+    return null;
   }
 
   function deleteCardWithUndo(cardId) {
@@ -2557,13 +2606,20 @@
     const settings = store.getSettings ? store.getSettings() : { cramShuffle: true, showHintByDefault: false };
 
     study.mode = mode;
-    study.subjectKey = opts.subjectKey !== undefined ? (opts.subjectKey || ui.subjectKey) : ui.subjectKey;
-    study.nodeId = opts.nodeId !== undefined ? (opts.nodeId || '') : ui.nodeId;
+    study.allSubjects = Boolean(opts.allSubjects);
+    study.subjectKey = study.allSubjects
+      ? ''
+      : (opts.subjectKey !== undefined ? (opts.subjectKey || ui.subjectKey) : ui.subjectKey);
+    study.nodeId = study.allSubjects
+      ? ''
+      : (opts.nodeId !== undefined ? (opts.nodeId || '') : ui.nodeId);
     study.customCardIds = Array.isArray(opts.customCardIds) && opts.customCardIds.length
       ? opts.customCardIds.slice()
       : null;
-    study.customLabel = opts.customLabel || '';
-    study.branchLabel = resolveBranchLabel(study.subjectKey, study.nodeId);
+    study.customLabel = opts.customLabel || (study.allSubjects ? 'Tất cả môn học — Đến hạn hôm nay' : '');
+    study.branchLabel = study.allSubjects
+      ? 'Tất cả môn học'
+      : resolveBranchLabel(study.subjectKey, study.nodeId);
 
     study.cramOpts = {
       includeDescendants: typeof opts.includeDescendants === 'boolean' ? opts.includeDescendants : ui.includeDescendants,
@@ -2611,8 +2667,8 @@
       dueIds = study.customCardIds.filter((cid) => Boolean(store.getCard(cid)));
     } else {
       const dueCards = store.getDueQueue({
-        subjectKey: study.subjectKey,
-        nodeId: study.nodeId,
+        subjectKey: study.allSubjects ? '' : study.subjectKey,
+        nodeId: study.allSubjects ? '' : study.nodeId,
         includeDescendants: study.nodeId === ORPHAN_NODE_ID ? false : study.cramOpts.includeDescendants !== false,
         deckType: study.cramOpts.deckType || 'all',
         orphansOnly: study.nodeId === ORPHAN_NODE_ID
@@ -3558,6 +3614,14 @@
       document.getElementById('btn-fc-quick-add-node')?.addEventListener('click', openQuickAddNode);
       document.getElementById('btn-fc-header-add-node')?.addEventListener('click', openQuickAddNode);
       document.getElementById('btn-fc-add-card')?.addEventListener('click', () => openEditor(null));
+      document.getElementById('btn-fc-jump-mastery')?.addEventListener('click', () => {
+        if (!ui.nodeId || ui.nodeId === ORPHAN_NODE_ID) return;
+        if (typeof root.jumpToMasteryNode === 'function') {
+          root.jumpToMasteryNode(ui.subjectKey, ui.nodeId, { expandSelf: true });
+        } else if (typeof root.switchTab === 'function') {
+          root.switchTab('mastery');
+        }
+      });
       document.getElementById('btn-fc-study-due')?.addEventListener('click', () => handleStudyClick('sm2'));
       document.getElementById('btn-fc-study-cram')?.addEventListener('click', () => handleStudyClick('cram'));
       document.getElementById('btn-fc-open-ai')?.addEventListener('click', handleAiHubClick);
@@ -3704,22 +3768,10 @@
         }
         const pathHint = getPathHintForNode(subjectKey, nodeId);
 
+        const savedCb = ui.editorOnSaved;
+        let savedCard = null;
         if (ui.editorCardId) {
-          store.updateCard(ui.editorCardId, {
-            subjectKey,
-            nodeId,
-            nodePathHint: pathHint,
-            deckType: ui.editorDeckType,
-            front,
-            back,
-            hint,
-            tags,
-            frontImage: ui.editorFrontImage,
-            backImage: ui.editorBackImage
-          });
-          notifyToast('Đã cập nhật thẻ Flashcard.', { type: 'success' });
-        } else {
-          store.addCard({
+          savedCard = store.updateCard(ui.editorCardId, {
             subjectKey,
             nodeId,
             nodePathHint: pathHint,
@@ -3730,11 +3782,31 @@
             tags,
             frontImage: ui.editorFrontImage,
             backImage: ui.editorBackImage,
-            sourceType: 'manual'
+            sourceType: ui.editorSourceType || 'manual',
+            sourceRef: ui.editorSourceRef || ''
+          });
+          notifyToast('Đã cập nhật thẻ Flashcard.', { type: 'success' });
+        } else {
+          savedCard = store.addCard({
+            subjectKey,
+            nodeId,
+            nodePathHint: pathHint,
+            deckType: ui.editorDeckType,
+            front,
+            back,
+            hint,
+            tags,
+            frontImage: ui.editorFrontImage,
+            backImage: ui.editorBackImage,
+            sourceType: ui.editorSourceType || 'manual',
+            sourceRef: ui.editorSourceRef || ''
           });
           notifyToast('Đã thêm thẻ Flashcard mới.', { type: 'success' });
         }
         closeEditor();
+        if (typeof savedCb === 'function') {
+          try { savedCb(savedCard); } catch {}
+        }
       });
     }
 
@@ -4354,6 +4426,7 @@
     render,
     refreshDueBadge,
     openEditor,
+    openFlashcardEditorFromMistake,
     closeEditor,
     openQuickAddNode,
     openMoveOrphanModal,
@@ -4416,6 +4489,7 @@
 
   root.StudyOSFlashcardsUI = api;
   root.openFlashcardsForNode = openFlashcardsForNode;
+  root.openFlashcardEditorFromMistake = openFlashcardEditorFromMistake;
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);

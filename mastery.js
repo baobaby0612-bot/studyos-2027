@@ -1655,6 +1655,8 @@
         <div class="today-tl-list">${timelineHtml}</div>
       </div>
 
+      ${renderTodayFlashcardCard()}
+
       ${window.StudyOSJournalUI?.renderTodayJournalCard?.(todayISO) || ''}
 
       ${renderTodayHsgCard()}
@@ -2262,6 +2264,89 @@
     `;
   }
 
+  function renderTodayFlashcardCard() {
+    const FC = window.StudyOSFlashcards;
+    if (!FC || typeof FC.getTotalDueCount !== 'function') return '';
+    const due = FC.getTotalDueCount();
+    const total = typeof FC.listCards === 'function' ? FC.listCards({}).length : 0;
+    const streak = typeof FC.getStreak === 'function' ? (FC.getStreak()?.current || 0) : 0;
+    const isZero = due <= 0;
+
+    const metaText = due > 0
+      ? `<strong>${due}</strong> thẻ đến hạn ôn hôm nay${total > due ? ` · ${total} thẻ` : ''}`
+      : (total > 0 ? `Đã ôn hết hôm nay (${total} thẻ)` : 'Chưa có thẻ nào — tạo từ bài học hoặc đề thi');
+    const streakHtml = streak > 0
+      ? `<span class="today-fc-streak" title="Chuỗi ngày ôn Flashcard liên tiếp">🔥 ${streak}n</span>`
+      : '';
+    const btnHtml = due > 0
+      ? `<button type="button" class="today-fc-btn" id="btn-today-fc-review">Ôn ngay →</button>`
+      : `<button type="button" class="today-fc-btn is-ghost" id="btn-today-fc-open">Mở kho →</button>`;
+
+    return `
+      <div class="today-fc-card ${isZero ? 'is-zero' : ''}" id="today-fc-card">
+        <div class="today-fc-main">
+          <span class="today-fc-title">🃏 Flashcard hôm nay</span>
+          <span class="today-fc-meta">${metaText}</span>
+          ${streakHtml}
+        </div>
+        ${btnHtml}
+      </div>
+    `;
+  }
+
+  function buildFlashcardCountsByNode(sub) {
+    const map = new Map();
+    const FC = window.StudyOSFlashcards;
+    if (!sub || !FC || typeof FC.listCards !== 'function') return map;
+    const today = typeof FC.getTodayISO === 'function' ? FC.getTodayISO() : undefined;
+    const cards = FC.listCards({ subjectKey: sub.id, todayISO: today });
+    if (!cards.length) return map;
+
+    const directMap = new Map();
+    cards.forEach((c) => {
+      if (!c || !c.nodeId) return;
+      let d = directMap.get(c.nodeId);
+      if (!d) {
+        d = { total: 0, due: 0 };
+        directMap.set(c.nodeId, d);
+      }
+      d.total += 1;
+      if (typeof FC.isCardDue === 'function' && FC.isCardDue(c, today)) {
+        d.due += 1;
+      }
+    });
+
+    const walk = (arr) => {
+      let sumTotal = 0;
+      let sumDue = 0;
+      if (!Array.isArray(arr)) return { total: 0, due: 0 };
+      arr.forEach((node) => {
+        if (!node) return;
+        const self = directMap.get(node.id) || { total: 0, due: 0 };
+        const child = walk(node.subtopics);
+        const total = self.total + child.total;
+        const due = self.due + child.due;
+        if (total > 0) {
+          map.set(node.id, { total, due, directTotal: self.total, directDue: self.due });
+        }
+        sumTotal += total;
+        sumDue += due;
+      });
+      return { total: sumTotal, due: sumDue };
+    };
+    walk(sub.topics);
+    return map;
+  }
+
+  function renderNodeFlashcardBadge(subId, nodeId, fcCountsByNode) {
+    const stat = fcCountsByNode?.get?.(nodeId);
+    if (!stat || stat.total <= 0) return '';
+    const isDue = stat.due > 0;
+    const label = isDue ? `🃏 ${stat.due} đến hạn` : `🃏 ${stat.total}`;
+    const title = `${stat.total} thẻ Flashcard${isDue ? ` (${stat.due} đến hạn hôm nay)` : ''} — nhấn để mở đúng nhánh bên tab Flashcard`;
+    return `<button type="button" class="mastery-fc-badge ${isDue ? 'is-due' : ''}" data-mn-open-fc="${nodeId}" data-fc-sub="${escapeHtml(subId)}" title="${escapeHtml(title)}">${label}</button>`;
+  }
+
   function renderMasteryHsgPanel(curSub) {
     const panelWrap = document.getElementById('mastery-hsg-sync-panel');
     if (!panelWrap) return;
@@ -2482,7 +2567,7 @@
     return info;
   }
 
-  function renderNodeMetaBadges(node, m, nodeStats, todayISO) {
+  function renderNodeMetaBadges(node, m, nodeStats, todayISO, subId, fcCountsByNode) {
     const parts = [];
     if (node.priority && PRIORITY_META[node.priority]) {
       const pm = PRIORITY_META[node.priority];
@@ -2499,6 +2584,10 @@
     }
     if (m.totalSeconds > 0) {
       parts.push(`<span class="mastery-focus-time-badge" title="Tổng thời gian đã Focus (bao gồm mục con)">⏱ ${escapeHtml(formatFocusTime(m.totalSeconds))}</span>`);
+    }
+    if (fcCountsByNode && subId) {
+      const fcBadge = renderNodeFlashcardBadge(subId, node.id, fcCountsByNode);
+      if (fcBadge) parts.push(fcBadge);
     }
     const safeLink = node.link ? normalizeUrl(node.link) : '';
     if (safeLink) {
@@ -2727,6 +2816,7 @@
       </div>
     `;
 
+    const fcBadgeHtml = renderNodeFlashcardBadge(sub.id, node.id, ctx.fcCountsByNode);
     const bodyHtml = `
       <div class="mastery-node-main">
         ${renderLeadControlHtml(node.id)}
@@ -2736,6 +2826,7 @@
           <div class="mastery-sub-name-row">
             <span class="${depth === 1 ? 'mastery-topic-name' : 'mastery-sub-name'}">${escapeHtml(node.name)}</span>
             ${epBadgesHtml}
+            ${fcBadgeHtml}
             ${resultMetaHtml}
             ${prioHtml}
             ${schedBadge}
@@ -3017,7 +3108,7 @@
     const statusKey = m.derivedStatus || 'todo';
     const statusSym = (typeof STATUS_SYMBOL !== 'undefined' && STATUS_SYMBOL[statusKey]) || '';
     const statusLabel = (typeof STATUS_LABELS !== 'undefined' && STATUS_LABELS[statusKey]) || statusKey;
-    const badgesHtml = renderNodeMetaBadges(node, m, ctx.nodeStats, ctx.todayISO);
+    const badgesHtml = renderNodeMetaBadges(node, m, ctx.nodeStats, ctx.todayISO, sub.id, ctx.fcCountsByNode);
 
     const catObj = node.examCategoryId ? getExamCategoryObjSafe(node.examCategoryId) : null;
     const catChipHtml = catObj
@@ -4631,6 +4722,7 @@
       hasSearch,
       evalCache,
       nodeStats,
+      fcCountsByNode: buildFlashcardCountsByNode(curSub),
       todayISO: formatDateISO(new Date())
     };
 
@@ -5558,6 +5650,29 @@
         const task = (state.tasks || []).find(x => x.id === tid);
         if (task?.masteryExamRef?.nodeId && typeof window.startExamTimerForMasteryNode === 'function') {
           window.startExamTimerForMasteryNode(task.masteryExamRef.subjectId, task.masteryExamRef.nodeId);
+        }
+        return;
+      }
+
+      const todayFcReviewBtn = e.target.closest('#btn-today-fc-review');
+      if (todayFcReviewBtn) {
+        if (window.StudyOSFlashcardsUI && typeof window.StudyOSFlashcardsUI.openStudySession === 'function') {
+          window.StudyOSFlashcardsUI.openStudySession({
+            mode: 'sm2',
+            allSubjects: true,
+            deckType: 'all',
+            includeDescendants: true
+          });
+        } else if (typeof window.switchTab === 'function') {
+          window.switchTab('flashcards');
+        }
+        return;
+      }
+
+      const todayFcOpenBtn = e.target.closest('#btn-today-fc-open');
+      if (todayFcOpenBtn) {
+        if (typeof window.switchTab === 'function') {
+          window.switchTab('flashcards');
         }
         return;
       }
@@ -7227,6 +7342,20 @@
         return;
       }
 
+      // Mở nhánh tương ứng bên tab Flashcard
+      const fcBtn = e.target.closest('[data-mn-open-fc]');
+      if (fcBtn) {
+        e.stopPropagation();
+        const subId = fcBtn.dataset.fcSub || curSub.id;
+        const nid = fcBtn.dataset.mnOpenFc;
+        if (typeof window.openFlashcardsForNode === 'function') {
+          window.openFlashcardsForNode(subId, nid);
+        } else if (typeof window.switchTab === 'function') {
+          window.switchTab('flashcards');
+        }
+        return;
+      }
+
       // Nhập / Sửa điểm đề thi
       const gradeBtn = e.target.closest('[data-mn-exam-grade]');
       if (gradeBtn) {
@@ -7974,6 +8103,11 @@
     });
 
     window.addEventListener('studyos:exam-extracts-changed', () => {
+      if (isViewMasteryActive()) renderActiveMasterySubView();
+    });
+
+    window.addEventListener('studyos:flashcards-changed', () => {
+      if (document.getElementById('view-today')?.classList.contains('active')) renderTodayDashboard();
       if (isViewMasteryActive()) renderActiveMasterySubView();
     });
 

@@ -3578,6 +3578,45 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   color: var(--text-dim);
   font-style: italic;
 }
+.ed-fc-btn {
+  flex-shrink: 0;
+  align-self: center;
+  margin-left: auto;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(159, 133, 247, 0.34);
+  background: rgba(159, 133, 247, 0.12);
+  color: #d6c8ff;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.ed-fc-btn:hover {
+  background: rgba(159, 133, 247, 0.24);
+  border-color: rgba(159, 133, 247, 0.65);
+  color: #f3efff;
+}
+.ed-fc-btn.is-linked {
+  color: #a9e5bb;
+  border-color: rgba(129, 201, 149, 0.42);
+  background: rgba(129, 201, 149, 0.12);
+}
+.ed-fc-btn.is-linked:hover {
+  background: rgba(129, 201, 149, 0.22);
+  color: #dcf5e3;
+}
+@media (max-width: 520px) {
+  .ed-wrong-item,
+  .ed-flagged-item {
+    flex-wrap: wrap;
+  }
+  .ed-fc-btn {
+    margin-left: 0;
+  }
+}
 .ed-empty-reflection {
   padding: 12px 14px;
   border-radius: 8px;

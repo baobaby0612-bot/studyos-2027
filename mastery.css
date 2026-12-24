@@ -1143,6 +1143,143 @@
   color: var(--sub-hsg, #f28b82);
 }
 
+/* ================= FLASHCARD ECOSYSTEM LINKS (FC PHASE 5) ================= */
+.today-fc-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--bg-card);
+  border: 1px solid rgba(159, 133, 247, 0.36);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+.today-fc-card.is-zero {
+  border-color: var(--border);
+  background: rgba(255, 255, 255, 0.02);
+}
+.today-fc-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+}
+.today-fc-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #d8ccff;
+  white-space: nowrap;
+}
+.today-fc-card.is-zero .today-fc-title {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.today-fc-meta {
+  font-size: 12.2px;
+  color: var(--text-muted);
+  min-width: 0;
+}
+.today-fc-meta strong {
+  color: var(--text-main);
+  font-family: 'JetBrains Mono', monospace;
+}
+.today-fc-card.is-zero .today-fc-meta {
+  color: var(--text-dim);
+}
+.today-fc-streak {
+  font-size: 11px;
+  font-weight: 600;
+  color: #fdd663;
+  background: rgba(253, 214, 99, 0.12);
+  border: 1px solid rgba(253, 214, 99, 0.28);
+  border-radius: 999px;
+  padding: 1px 7px;
+  white-space: nowrap;
+}
+.today-fc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(159, 133, 247, 0.5);
+  background: rgba(159, 133, 247, 0.2);
+  color: #ece6ff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+.today-fc-btn:hover {
+  background: rgba(159, 133, 247, 0.32);
+  border-color: rgba(159, 133, 247, 0.72);
+}
+.today-fc-btn.is-ghost {
+  border-color: var(--border-light);
+  background: transparent;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.today-fc-btn.is-ghost:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+  border-color: var(--accent);
+}
+
+.mastery-fc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(159, 133, 247, 0.28);
+  background: rgba(159, 133, 247, 0.1);
+  color: #c9b8ff;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.mastery-fc-badge:hover {
+  background: rgba(159, 133, 247, 0.24);
+  border-color: rgba(159, 133, 247, 0.62);
+  color: #f3efff;
+}
+.mastery-fc-badge.is-due {
+  background: rgba(197, 138, 249, 0.2);
+  border-color: rgba(197, 138, 249, 0.55);
+  color: #efe2ff;
+}
+
+@media (max-width: 520px) {
+  .today-fc-card {
+    padding: 9px 11px;
+    gap: 8px;
+  }
+  .today-fc-main {
+    gap: 3px 6px;
+  }
+  .today-fc-title {
+    font-size: 12.2px;
+  }
+  .today-fc-meta {
+    font-size: 11.4px;
+  }
+  .today-fc-btn {
+    padding: 5px 10px;
+    font-size: 11.5px;
+  }
+}
+
 .mastery-hsg-panel {
   background: var(--bg-card);
   border: 1px solid rgba(242, 139, 130, 0.34);
