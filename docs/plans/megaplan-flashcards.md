@@ -1,6 +1,6 @@
 # Megaplan: Hệ thống Flashcard Thông minh (`studyos-2027`)
 
-> **Trạng thái**: 🟢 **Đã hoàn tất 1/6 Phase — sẵn sàng triển khai Phase 2** (`fc-phase-1` đã kiểm thử xanh 9/9 unit test & push `main`).
+> **Trạng thái**: 🟢 **Đã hoàn tất 2/6 Phase — sẵn sàng triển khai Phase 3** (`fc-phase-1` & `fc-phase-2` đã kiểm thử xanh & push `main`).
 > **Phạm vi**: Duy nhất repo `studyos-2027` (không sửa đổi schema của `hsg_toan_tphcm`, bảo toàn tương thích ngược `state`/`studyos_2027_v1`, `widget-bridge.js`, Android App).
 
 ---
@@ -148,8 +148,8 @@ Xây dựng tab **`🃏 Flashcard`** trong StudyOS 2027 theo đúng kiến trúc
 | Phase | File kế hoạch | Nội dung chính | Trạng thái |
 |---|---|---|---|
 | **Phase 1** | [`fc-phase-1-store-sm2-sync.md`](./fc-phase-1-store-sm2-sync.md) | Lõi `flashcards-store.js`, SM-2, Parser JSON AI + sửa backslash, dedupe, sync Firestore chia mảnh `<= 700 KB`, export/import `.json`, unit test `test-flashcards.mjs`. | ✅ Hoàn tất |
-| **Phase 2** | [`fc-phase-2-workspace-tree-crud.md`](./fc-phase-2-workspace-tree-crud.md) | Tab `🃏 Flashcard`, cây 4 tầng dùng chung `StudyOSMastery`, nhóm thẻ chưa gắn mục, lọc 2 bộ Lý thuyết/Lỗi sai, `#modal-fc-editor` + dán ảnh nén `<= 800px` + KaTeX live preview. | 🟡 Sẵn sàng triển khai |
-| **Phase 3** | [`fc-phase-3-study-session.md`](./fc-phase-3-study-session.md) | Trình học `#modal-fc-study`: lật 3D, SM-2 (`1-4`), Ôn tự do/Nhồi (Cram), gộp nhánh con, đảo mặt, phím tắt PC, tổng kết phiên & confetti pastel. | ⚪ Chưa bắt đầu |
+| **Phase 2** | [`fc-phase-2-workspace-tree-crud.md`](./fc-phase-2-workspace-tree-crud.md) | Tab `🃏 Flashcard`, cây 4 tầng dùng chung `StudyOSMastery`, nhóm thẻ chưa gắn mục, lọc 2 bộ Lý thuyết/Lỗi sai, `#modal-fc-editor` + dán ảnh nén `<= 800px` + KaTeX live preview. | ✅ Hoàn tất |
+| **Phase 3** | [`fc-phase-3-study-session.md`](./fc-phase-3-study-session.md) | Trình học `#modal-fc-study`: lật 3D, SM-2 (`1-4`), Ôn tự do/Nhồi (Cram), gộp nhánh con, đảo mặt, phím tắt PC, tổng kết phiên & confetti pastel. | 🟡 Sẵn sàng triển khai |
 | **Phase 4** | [`fc-phase-4-ai-prompt-import.md`](./fc-phase-4-ai-prompt-import.md) | Modal `#modal-fc-ai-hub` 2 tab: Bộ tạo Prompt tùy biến (3 nguồn × 3 loại bộ × 3 mức chi tiết + 1 chạm Copy) & Trình dán JSON AI + xem trước KaTeX + gắn cờ trùng + tự tạo `subtopic`. | ⚪ Chưa bắt đầu |
 | **Phase 5** | [`fc-phase-5-ecosystem-links.md`](./fc-phase-5-ecosystem-links.md) | Kết nối 2 chiều `Chuyên đề & Luyện đề` ↔ `Flashcard`, nút 1 chạm tạo Flashcard Lỗi sai từ `#modal-exam-detail`/`exam_extracts`, thẻ nhắc nhanh trên Tab `Hôm nay`, deep-link URL. | ⚪ Chưa bắt đầu |
 | **Phase 6** | [`fc-phase-6-full-qa-stabilization.md`](./fc-phase-6-full-qa-stabilization.md) | Kiểm thử tổng toàn diện E2E 10 hạng mục trên Desktop `1280×800` & Mobile `360×800`, kiểm chứng Cloud chunking & hồi quy toàn app, sửa triệt để lỗi phát sinh. | ⚪ Chưa bắt đầu |
