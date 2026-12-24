@@ -69,11 +69,42 @@
     isAdvancing: false
   };
 
+  // AI Hub state (RAM — Phase 4: Prompt Builder + JSON Import Preview)
+  const aiHub = {
+    open: false,
+    activeTab: 'prompt', // 'prompt' | 'import'
+    // Tab 1: Prompt Builder
+    ctxSubject: '',
+    ctxTopic: '',
+    ctxChapter: '',
+    ctxLesson: '',
+    ctxSubtopic: '',
+    sourceType: 'image', // 'image' | 'video' | 'mistake'
+    deckMode: 'both', // 'theory' | 'mistake' | 'both'
+    detailLevel: 'standard', // 'concise' | 'standard' | 'deep'
+    cardCountPreset: 'auto', // 'auto' | '5' | '10' | '15' | '20' | 'custom'
+    cardCountCustom: 12,
+    autoSubtopic: true,
+    extraNote: '',
+    // Tab 2: Import JSON & Preview
+    impSubjectKey: 'toan',
+    impNodeId: '',
+    impAutoSubtopic: true,
+    impParsed: false,
+    impRepaired: false,
+    impWarnings: [],
+    impErrors: [],
+    impContext: null,
+    items: [] // Array<{ uid, selected, deckType, subtopic, front, back, hint, tags, sourceRef, isDuplicate, isStrongDup, dupInBatch, similarity, matchedFront, editing }>
+  };
+
   let fallbackKatexPromise = null;
   let searchDebounceElBound = false;
   let mathRenderToken = 0;
   let editorPreviewToken = 0;
   let studyMathToken = 0;
+  let aiPreviewMathToken = 0;
+  let aiCtxUidSeq = 1;
 
   // ================= HELPERS =================
   function getStore() {
@@ -631,6 +662,7 @@
     }
     if (root.StudyOSMotion && typeof root.StudyOSMotion.initSlidingPills === 'function') {
       root.StudyOSMotion.initSlidingPills('#fc-deck-switch', '.fc-deck-btn');
+      root.StudyOSMotion.initSlidingPills('#fc-ai-tab-switch', '.fc-ai-tab-btn');
     }
     return true;
   }
@@ -857,6 +889,217 @@
           <div class="fc-cram-inline-bar hidden" id="fc-study-cram-bar"></div>
 
           <div class="modal-body fc-study-body" id="fc-study-stage"></div>
+        </div>
+      `;
+      document.body.appendChild(m);
+    }
+
+    if (!document.getElementById('modal-fc-ai-hub')) {
+      const m = document.createElement('div');
+      m.className = 'modal-backdrop hidden';
+      m.id = 'modal-fc-ai-hub';
+      m.innerHTML = `
+        <div class="modal-box fc-ai-box" role="dialog" aria-modal="true" aria-labelledby="fc-ai-title">
+          <header class="fc-ai-header">
+            <div class="fc-ai-head-left">
+              <h2 id="fc-ai-title">✨ Trợ lý AI &amp; Nhập JSON Flashcard</h2>
+              <div class="fc-ai-tab-switch" id="fc-ai-tab-switch" role="tablist" aria-label="Chọn chế độ AI Flashcard">
+                <button type="button" class="fc-ai-tab-btn active" data-ai-tab="prompt" role="tab" aria-selected="true">✨ Tạo Prompt cho AI Agent</button>
+                <button type="button" class="fc-ai-tab-btn" data-ai-tab="import" role="tab" aria-selected="false">📥 Dán JSON từ AI &amp; Xem trước</button>
+              </div>
+            </div>
+            <button type="button" class="btn-icon" id="btn-fc-ai-close" data-close-modal="modal-fc-ai-hub" aria-label="Đóng">✕</button>
+          </header>
+
+          <div class="modal-body fc-ai-body">
+            <!-- TAB 1: PROMPT BUILDER -->
+            <section class="fc-ai-pane" id="fc-ai-pane-prompt" role="tabpanel">
+              <div class="fc-ai-section">
+                <div class="fc-ai-sec-head">
+                  <span class="fc-ai-sec-title">1. Ngữ cảnh bài học (tự điền từ cây 4 tầng, có thể sửa tay)</span>
+                </div>
+                <div class="fc-ai-ctx-grid">
+                  <div class="fc-field">
+                    <label for="fc-ai-ctx-subject">Môn học</label>
+                    <input type="text" id="fc-ai-ctx-subject" placeholder="VD: Toán TN" />
+                  </div>
+                  <div class="fc-field">
+                    <label for="fc-ai-ctx-topic">Chuyên đề (Tầng 1)</label>
+                    <input type="text" id="fc-ai-ctx-topic" placeholder="VD: Ứng dụng đạo hàm" />
+                  </div>
+                  <div class="fc-field">
+                    <label for="fc-ai-ctx-chapter">Chương / Phần (Tầng 2)</label>
+                    <input type="text" id="fc-ai-ctx-chapter" placeholder="VD: Cực trị hàm số" />
+                  </div>
+                  <div class="fc-field">
+                    <label for="fc-ai-ctx-lesson">Bài học (Tầng 3)</label>
+                    <input type="text" id="fc-ai-ctx-lesson" placeholder="VD: Điều kiện cần &amp; đủ" />
+                  </div>
+                  <div class="fc-field fc-ai-ctx-span">
+                    <label for="fc-ai-ctx-subtopic">Mục nhỏ (Tầng 4 — tùy chọn)</label>
+                    <input type="text" id="fc-ai-ctx-subtopic" placeholder="Để trống nếu muốn AI tự chia mục nhỏ" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="fc-ai-section">
+                <div class="fc-ai-sec-head">
+                  <span class="fc-ai-sec-title">2. Nguồn tài liệu đầu vào</span>
+                </div>
+                <div class="fc-ai-source-grid" id="fc-ai-source-grid">
+                  <button type="button" class="fc-ai-source-card active" data-ai-source="image">
+                    <span class="fc-ai-src-ico">📸</span>
+                    <span class="fc-ai-src-body">
+                      <strong>Ảnh chụp vở / SGK / Slide</strong>
+                      <small>OCR kỹ công thức, BBT, ĐKXĐ, chú thích viết tay / bôi đỏ bên lề.</small>
+                    </span>
+                  </button>
+                  <button type="button" class="fc-ai-source-card" data-ai-source="video">
+                    <span class="fc-ai-src-ico">🎬</span>
+                    <span class="fc-ai-src-body">
+                      <strong>Video bài giảng / Transcript / Ghi chú dài</strong>
+                      <small>Lọc ý cốt lõi, bỏ lời dẫn thừa, tách câu "hay sai / lưu ý" thành thẻ lỗi sai.</small>
+                    </span>
+                  </button>
+                  <button type="button" class="fc-ai-source-card" data-ai-source="mistake">
+                    <span class="fc-ai-src-ico">📝</span>
+                    <span class="fc-ai-src-body">
+                      <strong>Ảnh bài làm bị sai / Đề kiểm tra</strong>
+                      <small>Bắt đúng nguyên nhân sai và lập cặp Bẫy dễ sai → Cách tránh &amp; làm đúng.</small>
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="fc-ai-opts-split">
+                <div class="fc-ai-section">
+                  <div class="fc-ai-sec-head">
+                    <span class="fc-ai-sec-title">3. Loại bộ thẻ cần tạo</span>
+                  </div>
+                  <div class="fc-ai-seg-row" id="fc-ai-deck-mode-row">
+                    <button type="button" class="fc-ai-seg-btn" data-ai-deck-mode="theory">📘 Chỉ Lý thuyết</button>
+                    <button type="button" class="fc-ai-seg-btn" data-ai-deck-mode="mistake">⚠️ Chỉ Lỗi sai</button>
+                    <button type="button" class="fc-ai-seg-btn active" data-ai-deck-mode="both">✨ Cả 2 bộ</button>
+                  </div>
+                </div>
+
+                <div class="fc-ai-section">
+                  <div class="fc-ai-sec-head">
+                    <span class="fc-ai-sec-title">4. Mức độ chi tiết</span>
+                  </div>
+                  <div class="fc-ai-seg-row" id="fc-ai-detail-row">
+                    <button type="button" class="fc-ai-seg-btn" data-ai-detail="concise">Cô đọng công thức</button>
+                    <button type="button" class="fc-ai-seg-btn active" data-ai-detail="standard">Chuẩn HSG / TN</button>
+                    <button type="button" class="fc-ai-seg-btn" data-ai-detail="deep">Phân tích sâu bẫy</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="fc-ai-section">
+                <div class="fc-ai-sec-head">
+                  <span class="fc-ai-sec-title">5. Tùy chọn nâng cao</span>
+                </div>
+                <div class="fc-ai-adv-row">
+                  <div class="fc-ai-count-group">
+                    <span class="fc-ai-mini-lbl">Số thẻ gợi ý</span>
+                    <div class="fc-ai-count-chips" id="fc-ai-count-chips">
+                      <button type="button" class="fc-ai-chip active" data-ai-count="auto">Tự động</button>
+                      <button type="button" class="fc-ai-chip" data-ai-count="5">5</button>
+                      <button type="button" class="fc-ai-chip" data-ai-count="10">10</button>
+                      <button type="button" class="fc-ai-chip" data-ai-count="15">15</button>
+                      <button type="button" class="fc-ai-chip" data-ai-count="20">20</button>
+                      <input type="number" id="fc-ai-count-custom" class="fc-ai-count-input" min="1" max="50" placeholder="Số khác" aria-label="Số thẻ tùy chỉnh" />
+                    </div>
+                  </div>
+                  <label class="fc-ai-check">
+                    <input type="checkbox" id="fc-ai-auto-subtopic" checked />
+                    <span>Cho phép AI tự chia mục nhỏ (<code>subtopic</code>)</span>
+                  </label>
+                </div>
+                <div class="fc-field" style="margin-top:8px;">
+                  <label for="fc-ai-extra-note">Ghi chú thêm cho AI (tùy chọn)</label>
+                  <textarea id="fc-ai-extra-note" rows="2" placeholder="VD: Tập trung phần tham số m, nhấn mạnh lỗi quên kiểm tra điều kiện xác định..."></textarea>
+                </div>
+              </div>
+
+              <div class="fc-ai-section fc-ai-prompt-wrap">
+                <div class="fc-ai-sec-head">
+                  <span class="fc-ai-sec-title">👁 Xem trước Prompt (cập nhật trực tiếp)</span>
+                  <div class="fc-ai-preview-actions">
+                    <span class="fc-ai-char-cnt" id="fc-ai-prompt-chars">0 ký tự</span>
+                    <button type="button" class="fc-mini-btn" id="btn-fc-ai-go-import">Đã có JSON → Tab Nhập</button>
+                    <button type="button" class="fc-act-btn is-ai" id="btn-fc-ai-copy-prompt">📋 Copy Prompt (1 chạm)</button>
+                  </div>
+                </div>
+                <textarea id="fc-ai-prompt-preview" class="fc-ai-prompt-pre" readonly rows="11" spellcheck="false" aria-label="Nội dung Prompt sinh ra"></textarea>
+              </div>
+            </section>
+
+            <!-- TAB 2: IMPORT JSON & PREVIEW -->
+            <section class="fc-ai-pane hidden" id="fc-ai-pane-import" role="tabpanel">
+              <div class="fc-ai-section">
+                <div class="fc-ai-sec-head">
+                  <span class="fc-ai-sec-title">1. Vị trí lưu vào cây Chuyên đề 4 tầng</span>
+                </div>
+                <div class="fc-form-grid-2">
+                  <div class="fc-field">
+                    <label for="fc-ai-imp-subject">Môn học đích</label>
+                    <select id="fc-ai-imp-subject"></select>
+                  </div>
+                  <div class="fc-field">
+                    <label for="fc-ai-imp-node">Nhánh mặc định</label>
+                    <select id="fc-ai-imp-node"></select>
+                  </div>
+                </div>
+                <label class="fc-ai-check" style="margin-top:8px;">
+                  <input type="checkbox" id="fc-ai-imp-auto-subtopic" checked />
+                  <span>Tự tạo <strong>Mục nhỏ (subtopic)</strong> con bên Chuyên đề nếu chưa có (tối đa Tầng 4)</span>
+                </label>
+                <div class="fc-ai-depth-note hidden" id="fc-ai-imp-depth-note"></div>
+              </div>
+
+              <div class="fc-ai-section">
+                <div class="fc-ai-sec-head">
+                  <span class="fc-ai-sec-title">2. Dán kết quả JSON từ AI (chịu được văn bản thừa &amp; lỗi backslash LaTeX đơn)</span>
+                  <div class="fc-ai-tool-row">
+                    <button type="button" class="fc-mini-btn" id="btn-fc-ai-paste">📋 Dán nhanh</button>
+                    <button type="button" class="fc-mini-btn is-accent" id="btn-fc-ai-sample">🧪 Nạp mẫu thử</button>
+                    <button type="button" class="fc-mini-btn" id="btn-fc-ai-clear">✕ Xóa ô</button>
+                  </div>
+                </div>
+                <textarea id="fc-ai-json-input" class="fc-ai-json-input" rows="6" spellcheck="false" placeholder='Dán nguyên văn câu trả lời của AI (có thể kèm chữ thừa hoặc khối \`\`\`json ... \`\`\`) rồi bấm Phân tích & Xem trước...'></textarea>
+                <div class="fc-ai-parse-bar">
+                  <button type="button" class="fc-act-btn is-study" id="btn-fc-ai-parse">🔍 Phân tích &amp; Xem trước</button>
+                  <span class="fc-ai-parse-hint">Tự động nhận diện công thức KaTeX và cảnh báo thẻ trùng lặp trong môn học.</span>
+                </div>
+              </div>
+
+              <div id="fc-ai-parse-banners" class="fc-ai-banners"></div>
+
+              <div id="fc-ai-preview-wrap" class="fc-ai-section hidden">
+                <div class="fc-ai-preview-toolbar">
+                  <div class="fc-ai-preview-stats" id="fc-ai-preview-stats"></div>
+                  <div class="fc-ai-tool-row">
+                    <button type="button" class="fc-mini-btn" id="btn-fc-ai-sel-all">Chọn tất cả</button>
+                    <button type="button" class="fc-mini-btn" id="btn-fc-ai-sel-none">Bỏ chọn</button>
+                    <button type="button" class="fc-mini-btn" id="btn-fc-ai-desel-dup">Bỏ chọn thẻ trùng</button>
+                  </div>
+                </div>
+                <div id="fc-ai-preview-list" class="fc-ai-preview-list"></div>
+              </div>
+            </section>
+          </div>
+
+          <footer class="fc-ai-footer">
+            <div class="fc-ai-footer-left" id="fc-ai-footer-info">
+              Sẵn sàng tạo Prompt chuẩn JSON + KaTeX.
+            </div>
+            <div class="fc-ai-footer-right">
+              <button type="button" class="btn-ghost" id="btn-fc-ai-cancel">Đóng</button>
+              <button type="button" class="fc-act-btn is-ai" id="btn-fc-ai-footer-copy">📋 Copy Prompt</button>
+              <button type="button" class="fc-act-btn is-add hidden" id="btn-fc-ai-save-batch" disabled>💾 Lưu 0 thẻ vào Kho Flashcard</button>
+            </div>
+          </footer>
         </div>
       `;
       document.body.appendChild(m);
@@ -2412,17 +2655,822 @@
     });
   }
 
-  function handleAiHubClick() {
-    const api = root.StudyOSFlashcardsUI;
-    if (api && typeof api.openAiHub === 'function') {
-      api.openAiHub({
-        subjectKey: ui.subjectKey,
-        nodeId: ui.nodeId === ORPHAN_NODE_ID ? '' : ui.nodeId,
-        deckType: ui.deckFilter
+  // ================= PHASE 4: AI HUB (#modal-fc-ai-hub) =================
+  function getEffectiveAiCardCount(opts) {
+    const preset = opts.cardCountPreset || 'auto';
+    if (preset === 'auto') return null;
+    if (preset === 'custom') {
+      const n = Math.round(Number(opts.cardCountCustom) || 0);
+      return n >= 1 && n <= 50 ? n : null;
+    }
+    const n = Math.round(Number(preset) || 0);
+    return n >= 1 && n <= 50 ? n : null;
+  }
+
+  function buildAiFlashcardPrompt(options = {}) {
+    const o = Object.assign({
+      subject: aiHub.ctxSubject || 'Toán TN THPT',
+      topic: aiHub.ctxTopic || '',
+      chapter: aiHub.ctxChapter || '',
+      lesson: aiHub.ctxLesson || '',
+      subtopic: aiHub.ctxSubtopic || '',
+      sourceType: aiHub.sourceType || 'image',
+      deckMode: aiHub.deckMode || 'both',
+      detailLevel: aiHub.detailLevel || 'standard',
+      cardCountPreset: aiHub.cardCountPreset || 'auto',
+      cardCountCustom: aiHub.cardCountCustom || 12,
+      autoSubtopic: aiHub.autoSubtopic !== false,
+      extraNote: aiHub.extraNote || ''
+    }, options || {});
+
+    const subjectLabel = String(o.subject || 'Toán / Vật lí / Hóa học').trim() || 'Toán / Vật lí / Hóa học';
+    const ctxLines = [
+      `- Môn học: ${subjectLabel}`,
+      `- Chuyên đề (Tầng 1): ${String(o.topic || '').trim() || '(theo tài liệu đính kèm)'}`,
+      `- Chương / Phần (Tầng 2): ${String(o.chapter || '').trim() || '(theo tài liệu đính kèm)'}`,
+      `- Bài học (Tầng 3): ${String(o.lesson || '').trim() || '(theo tài liệu đính kèm)'}`
+    ];
+    if (String(o.subtopic || '').trim()) {
+      ctxLines.push(`- Mục nhỏ (Tầng 4): ${String(o.subtopic).trim()}`);
+    }
+
+    let sourceTitle = '';
+    let sourceBlock = '';
+    if (o.sourceType === 'video') {
+      sourceTitle = 'Video bài giảng / Transcript / Ghi chú dài';
+      sourceBlock = [
+        '### HƯỚNG DẪN XỬ LÝ NGUỒN (VIDEO / TRANSCRIPT / GHI CHÚ DÀI):',
+        '- Lọc đúng các ý cốt lõi theo trình tự mạch giảng; **bỏ qua toàn bộ** lời chào, dẫn nhập, lặp lại, ví dụ lan man không cần thiết.',
+        '- Tách định nghĩa, công thức, định lý, dấu hiệu nhận biết và quy trình giải nhanh thành thẻ `theory`.',
+        '- Bất kỳ chỗ nào giáo viên nhấn mạnh *"chỗ này hay sai"*, *"lưu ý"*, *"cẩn thận bẫy"*, *"quên điều kiện"* đều phải tách riêng thành thẻ `mistake` theo cặp *Bẫy / Tình huống dễ sai* → *Cách tránh & Cách làm đúng*.',
+        '- Nếu transcript bị lỗi nghe nhầm ký hiệu toán/lí/hóa, hãy tự đối chiếu ngữ cảnh và chuẩn hóa lại chính xác bằng LaTeX.'
+      ].join('\n');
+    } else if (o.sourceType === 'mistake') {
+      sourceTitle = 'Ảnh bài làm bị sai / Đề kiểm tra';
+      sourceBlock = [
+        '### HƯỚNG DẪN XỬ LÝ NGUỒN (ẢNH BÀI LÀM SAI / ĐỀ KIỂM TRA):',
+        '- Đọc kỹ cả đề bài gốc lẫn phần bài làm sai / chỗ giáo viên gạch đỏ, chấm sai của học sinh.',
+        '- Xác định **chính xác nguyên nhân gốc rễ gây sai** (thiếu điều kiện xác định, nhầm dấu, sai đơn vị, quên trường hợp biên, đọc nhầm đề, chọn nhầm công thức, hoặc biến đổi sai).',
+        '- Tạo thẻ `mistake` theo cấu trúc bắt buộc: Mặt trước mô tả **bẫy / tình huống sai cụ thể** (ngắn gọn, kích hoạt phản xạ phát hiện lỗi), Mặt sau chỉ rõ **vì sao sai + cách tránh + công thức/bước làm đúng** (có thể kèm 1 ví dụ cực ngắn minh họa).',
+        '- Chỉ tạo thêm thẻ `theory` nếu người dùng chọn chế độ có lý thuyết (nhắc lại đúng phần công thức/định lý nền đang bị hổng).'
+      ].join('\n');
+    } else {
+      sourceTitle = 'Ảnh chụp vở / SGK / Slide bài giảng';
+      sourceBlock = [
+        '### HƯỚNG DẪN XỬ LÝ NGUỒN (ẢNH CHỤP VỞ / SGK / SLIDE):',
+        '- OCR cực kỹ mọi ký hiệu toán/lí/hóa, **bảng biến thiên / bảng xét dấu**, phân số, căn thức, tích phân, giới hạn, chỉ số trên/dưới, mũi tên phản ứng và **điều kiện xác định / điều kiện có nghiệm**.',
+        '- Đọc cả **chú thích viết tay, phần đóng khung, gạch chân, bôi đỏ bên lề** — đây thường là mẹo giải nhanh hoặc lỗi hay mắc rất quan trọng.',
+        '- Tuyệt đối không bỏ sót điều kiện áp dụng công thức (miền xác định, đơn vị chuẩn SI, điều kiện xảy ra phản ứng, dấu `=`).',
+        '- Tự chuyển các bảng / sơ đồ / dòng ghi chép rời rạc thành câu hỏi gợi nhớ súc tích theo nguyên tắc Active Recall.'
+      ].join('\n');
+    }
+
+    let deckBlock = '';
+    if (o.deckMode === 'theory') {
+      deckBlock = 'CHỈ tạo thẻ thuộc bộ **`"theory"`** (định nghĩa, công thức, định lý, phương pháp giải, dấu hiệu nhận biết, điều kiện áp dụng). Không tạo thẻ `"mistake"`.';
+    } else if (o.deckMode === 'mistake') {
+      deckBlock = 'CHỈ tạo thẻ thuộc bộ **`"mistake"`** (bẫy trắc nghiệm, lỗi điều kiện, nhầm dấu/đơn vị, trường hợp đặc biệt dễ quên). Không tạo thẻ `"theory"`. Mỗi thẻ phải nêu rõ *Bẫy / Tình huống dễ sai* ở `front` và *Tại sao sai + Cách tránh & Cách làm đúng* ở `back`.';
+    } else {
+      deckBlock = 'Tạo **CẢ 2 bộ thẻ** (`"theory"` và `"mistake"`): khoảng 60–70% thẻ `"theory"` (kiến thức nền, công thức, quy trình giải) và 30–40% thẻ `"mistake"` (bẫy hay gặp, lỗi điều kiện, trường hợp biên, phản ví dụ).';
+    }
+
+    let detailBlock = '';
+    if (o.detailLevel === 'concise') {
+      detailBlock = '**Cô đọng công thức**: Siêu ngắn gọn để ôn cấp tốc; tập trung công thức cốt lõi, dấu hiệu nhận biết 1–2 dòng, không giải thích dài dòng.';
+    } else if (o.detailLevel === 'deep') {
+      detailBlock = '**Phân tích sâu bẫy & mẹo**: Đào sâu bản chất, kèm điều kiện biên, phản ví dụ ngắn, mẹo kiểm tra nhanh bằng CASIO/thử số và phân biệt với dạng dễ nhầm (vẫn giữ mỗi thẻ 1 ý nguyên tử, không viết thành bài luận dài).';
+    } else {
+      detailBlock = '**Chuẩn thi HSG TP.HCM / TN THPT**: Cân bằng giữa công thức chính xác, điều kiện áp dụng và các bẫy/lưu ý thực chiến hay xuất hiện trong đề thi.';
+    }
+
+    const explicitCount = typeof o.cardCount === 'number' && o.cardCount > 0
+      ? Math.min(50, Math.round(o.cardCount))
+      : getEffectiveAiCardCount(o);
+    const countLine = explicitCount
+      ? `Tạo đúng khoảng **${explicitCount} thẻ** chất lượng cao nhất, không nhồi thẻ trùng ý.`
+      : 'Số lượng thẻ: **Tự động** chọn hợp lý theo mật độ kiến thức trong tài liệu (thường 8–18 thẻ), ưu tiên chất lượng hơn số lượng.';
+
+    const subtopicRule = o.autoSubtopic
+      ? 'ĐƯỢC PHÉP tự chia nhóm kiến thức vào trường `"subtopic"` (tên ngắn 3–7 từ, rõ ràng, nhất quán giữa các thẻ cùng mục — ví dụ `"Điều kiện cần cực trị"`, `"Dấu hiệu 2 tìm cực trị"`).'
+      : `KHÔNG tự chia mục nhỏ mới: để \`"subtopic": "${String(o.subtopic || '').replace(/"/g, '\\"').trim()}"\` (hoặc chuỗi rỗng \`""\` nếu không có).`;
+
+    const extraNote = String(o.extraNote || '').trim();
+    const extraNoteBlock = extraNote
+      ? `\n### GHI CHÚ RIÊNG TỪ HỌC SINH:\n- ${extraNote}\n`
+      : '';
+
+    const exampleCards = [];
+    if (o.deckMode === 'theory' || o.deckMode === 'both') {
+      exampleCards.push({
+        deckType: 'theory',
+        subtopic: String(o.subtopic || 'Dấu hiệu 2 tìm cực trị').trim() || 'Dấu hiệu 2 tìm cực trị',
+        front: 'Nêu **dấu hiệu 2** để tìm cực trị của hàm số $y = f(x)$ tại điểm $x_0$?',
+        back: "Giả sử $f$ có đạo hàm cấp hai liên tục quanh $x_0$ và $f'(x_0) = 0$:\n- Nếu $f''(x_0) > 0 \\Rightarrow$ $x_0$ là **điểm cực tiểu**.\n- Nếu $f''(x_0) < 0 \\Rightarrow$ $x_0$ là **điểm cực đại**.\n- Nếu $f''(x_0) = 0 \\Rightarrow$ **chưa kết luận được** (phải quay về dấu hiệu 1).",
+        hint: 'Nhớ điều kiện $f\'\'(x_0) \\neq 0$ để kết luận.',
+        tags: ['cuc-tri', 'dao-ham']
       });
+    }
+    if (o.deckMode === 'mistake' || o.deckMode === 'both') {
+      exampleCards.push({
+        deckType: 'mistake',
+        subtopic: String(o.subtopic || 'Điều kiện cần cực trị').trim() || 'Điều kiện cần cực trị',
+        front: "Bẫy: Nếu $f'(x_0) = 0$ thì kết luận $x_0$ là điểm cực trị của hàm số đúng không?",
+        back: "**SAI!** Điều kiện cần chưa phải điều kiện đủ.\n- Phản ví dụ: $f(x) = x^3$ có $f'(0) = 0$ nhưng không có cực trị tại $0$.\n- **Cách tránh**: Phải kiểm tra $f'(x)$ **đổi dấu** qua $x_0$ (hoặc $f''(x_0) \\neq 0$).",
+        hint: 'Kiểm tra sự đổi dấu của $f\'(x)$ qua $x_0$.',
+        tags: ['bay-thuong-gap', 'dieu-kien-du']
+      });
+    }
+
+    const exampleJson = JSON.stringify({
+      format: 'studyos_flashcards_v1',
+      context: {
+        subject: subjectLabel,
+        topic: String(o.topic || 'Ứng dụng đạo hàm').trim() || 'Ứng dụng đạo hàm',
+        lesson: String(o.lesson || o.chapter || 'Cực trị của hàm số').trim() || 'Cực trị của hàm số'
+      },
+      cards: exampleCards
+    }, null, 2);
+
+    return [
+      `Bạn là **Chuyên gia sư phạm ${subjectLabel}** luyện thi **Học sinh giỏi TP.HCM** và **Tốt nghiệp THPT 2027**, chuyên thiết kế Flashcard Active Recall & Spaced Repetition (SM-2) chất lượng cao.`,
+      '',
+      '### NGỮ CẢNH BÀI HỌC:',
+      ...ctxLines,
+      `- Nguồn đầu vào: ${sourceTitle}`,
+      '',
+      sourceBlock,
+      '',
+      '### YÊU CẦU BỘ THẺ, MỨC ĐỘ & SỐ LƯỢNG:',
+      `- **Loại bộ thẻ**: ${deckBlock}`,
+      `- **Mức độ chi tiết**: ${detailBlock}`,
+      `- **Số lượng thẻ**: ${countLine}`,
+      `- **Quy tắc \`subtopic\`**: ${subtopicRule}`,
+      extraNoteBlock.trimEnd(),
+      '',
+      '### QUY TẮC SƯ PHẠM BẮT BUỘC (ATOMIC CARD):',
+      '1. **1 thẻ = 1 ý nguyên tử (Atomic Card)**: Không nhồi 3–4 định lý hoặc cả một bài dài vào 1 thẻ. Nếu kiến thức lớn, hãy tách thành nhiều thẻ nhỏ.',
+      '2. **Mặt trước (`front`)** phải hỏi trúng trọng tâm, rõ ràng, buộc não phải tự truy xuất kiến thức (không viết mơ hồ kiểu "Nói về phần A").',
+      '3. **Mặt sau (`back`)** ngắn gọn, chuẩn xác, dễ quét mắt (dùng gạch đầu dòng ngắn, `**in đậm**` từ khóa quan trọng), không chép nguyên đoạn văn dài.',
+      '4. **Gợi ý (`hint`)** ngắn gọn (1 cụm định hướng tư duy, không lộ đáp án) hoặc để chuỗi rỗng `""`.',
+      '5. Không tạo các thẻ trùng ý hoặc chỉ đổi cách diễn đạt.',
+      '',
+      '### QUY TẮC ĐỊNH DẠNG JSON & KATEX NGHIÊM NGẶT:',
+      '1. **CHỈ xuất DUY NHẤT 1 khối JSON hợp lệ** đặt trong ```` ```json ... ``` ```` — **không** viết thêm giải thích ngoài khối JSON.',
+      '2. Trường gốc bắt buộc có `"format": "studyos_flashcards_v1"`, `"context": { "subject", "topic", "lesson" }`, và `"cards": [...]`.',
+      '3. **BẮT BUỘC dùng double-backslash trong JSON cho MỌI lệnh LaTeX**: viết `\\\\frac{a}{b}`, `\\\\sqrt{x}`, `\\\\Rightarrow`, `\\\\int`, `\\\\sum`, `\\\\lim`, `\\\\alpha`, `\\\\le`, `\\\\ge`, `\\\\neq`, `\\\\vec{u}`, `\\\\text{...}`. Tuyệt đối **KHÔNG** dùng single backslash (`\\frac`) vì sẽ làm hỏng `JSON.parse`.',
+      '4. Bọc mọi công thức toán/lí/hóa trong `$...$` (inline) hoặc `$$...$$` (block). Không dùng ký tự Unicode lỗi thay cho công thức LaTeX.',
+      '5. Giải thích các trường bắt buộc trong mỗi phần tử của `"cards"`:',
+      '   - `"deckType"`: chỉ nhận `"theory"` (Lý thuyết) hoặc `"mistake"` (Lỗi sai hay mắc).',
+      '   - `"subtopic"`: tên mục nhỏ ngắn gọn (hoặc `""`).',
+      '   - `"front"`: câu hỏi / tình huống gợi nhớ (bắt buộc, hỗ trợ `$...$` và `**đậm**`).',
+      '   - `"back"`: câu trả lời cô đọng / cách tránh & làm đúng (bắt buộc, hỗ trợ `$...$`, `$$...$$`, xuống dòng `\\n`).',
+      '   - `"hint"`: gợi ý ngắn (có thể `""`).',
+      '   - `"tags"`: mảng 1–4 từ khóa không dấu/viết thường nối gạch ngang (VD: `["cuc-tri", "bay-thuong-gap"]`).',
+      '',
+      '### VÍ DỤ MẪU ĐÚNG CHUẨN JSON:',
+      '```json',
+      exampleJson,
+      '```',
+      '',
+      'Bây giờ hãy đọc kỹ tài liệu tôi cung cấp ngay bên dưới / đính kèm và xuất ra **duy nhất 1 khối JSON** đúng chuẩn trên.'
+    ].filter((line, idx, arr) => !(line === '' && arr[idx - 1] === '')).join('\n');
+  }
+
+  async function copyTextWithFallback(text) {
+    const val = String(text || '');
+    if (!val) return false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(val);
+        return true;
+      }
+    } catch {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = val;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return Boolean(ok);
+    } catch {
+      return false;
+    }
+  }
+
+  function buildSampleAiResponseJson() {
+    // Intentionally includes explanatory text around ```json and single-backslash LaTeX
+    // to verify resilient extraction + automatic LaTeX backslash repair + dedupe + subtopic creation.
+    const subjectName = aiHub.ctxSubject || getSubjectById(aiHub.impSubjectKey || ui.subjectKey)?.name || 'Toán TN';
+    const topicName = aiHub.ctxTopic || 'Ứng dụng đạo hàm';
+    const lessonName = aiHub.ctxLesson || aiHub.ctxChapter || 'Cực trị của hàm số';
+    return [
+      'Dưới đây là bộ thẻ Flashcard gợi ý dựa trên nội dung bài học:',
+      '',
+      '```json',
+      '{',
+      '  "format": "studyos_flashcards_v1",',
+      '  "context": {',
+      `    "subject": ${JSON.stringify(subjectName)},`,
+      `    "topic": ${JSON.stringify(topicName)},`,
+      `    "lesson": ${JSON.stringify(lessonName)}`,
+      '  },',
+      '  "cards": [',
+      '    {',
+      '      "deckType": "theory",',
+      '      "subtopic": "Dấu hiệu 2 tìm cực trị",',
+      '      "front": "Nêu công thức **dấu hiệu 2** tìm cực trị tại $x_0$ với $f\'(x_0) = 0$?",',
+      '      "back": "Nếu $f\'\'(x_0) > 0 \\Rightarrow$ **cực tiểu**; nếu $f\'\'(x_0) < 0 \\Rightarrow$ **cực đại**. Ví dụ với phân thức $y = \\frac{a}{b} x^2 + c$ thì $y\'\' = \\frac{2a}{b}$.",',
+      '      "hint": "Dấu của $f\'\'(x_0)$ ngược với tên gọi (dương = tiểu, âm = đại).",',
+      '      "tags": ["cuc-tri", "dau-hieu-2"]',
+      '    },',
+      '    {',
+      '      "deckType": "mistake",',
+      '      "subtopic": "Điều kiện cần cực trị",',
+      '      "front": "Bẫy: Giải phương trình $f\'(x) = 0$ ra nghiệm $x_0$ thì có được kết luận ngay $x_0$ là cực trị?",',
+      '      "back": "**SAI!** Ví dụ $f(x) = x^3$ có $f\'(0) = 0$ nhưng $f\'(x) = 3x^2 \\ge 0$ không đổi dấu qua $0$ nên không có cực trị.",',
+      '      "hint": "Kiểm tra điều kiện đổi dấu hoặc nghiệm bội lẻ của $f\'(x)$.",',
+      '      "tags": ["bay-thuong-gap", "dieu-kien-du"]',
+      '    },',
+      '    {',
+      '      "deckType": "theory",',
+      '      "subtopic": "Dấu hiệu 2 tìm cực trị",',
+      '      "front": "Công thức tìm giá trị cực trị của hàm bậc ba $y = \\frac{1}{3}x^3 - x + 2$ tại $x = 1$?",',
+      '      "back": "Ta có $y\' = x^2 - 1 = 0 \\Leftrightarrow x = \\pm 1$ và $y\'\'(1) = 2 > 0$ nên $x=1$ là điểm cực tiểu với $y_{\\text{CT}} = \\frac{4}{3}$.",',
+      '      "hint": "Thay $x_0$ vào hàm gốc $y$, không phải $y\'$.",',
+      '      "tags": ["ham-bac-ba", "gia-tri-cuc-tri"]',
+      '    }',
+      '  ]',
+      '}',
+      '```',
+      '',
+      'Chúc bạn ôn tập hiệu quả!'
+    ].join('\n');
+  }
+
+  function resolveParentDepthInfo(subjectKey, parentNodeId) {
+    const sub = getSubjectById(subjectKey);
+    if (!sub || !parentNodeId || parentNodeId === ORPHAN_NODE_ID) {
+      return { subject: sub, parentNode: null, depth: 0, children: Array.isArray(sub?.topics) ? sub.topics : [] };
+    }
+    const idx = buildSubjectIndex(sub);
+    const parentNode = idx.nodeById.get(parentNodeId) || null;
+    if (!parentNode) {
+      return { subject: sub, parentNode: null, depth: 0, children: Array.isArray(sub?.topics) ? sub.topics : [] };
+    }
+    return {
+      subject: sub,
+      parentNode,
+      depth: idx.depthById.get(parentNodeId) || 1,
+      children: Array.isArray(parentNode.subtopics) ? parentNode.subtopics : []
+    };
+  }
+
+  function getSubtopicStatus(subtopicName) {
+    const clean = String(subtopicName || '').trim();
+    if (!clean || !aiHub.impAutoSubtopic) return { kind: 'none', label: '' };
+    const info = resolveParentDepthInfo(aiHub.impSubjectKey, aiHub.impNodeId);
+    const norm = normalizeText(clean);
+    const existing = info.children.find((c) => c && normalizeText(c.name || '') === norm);
+    if (existing) {
+      return { kind: 'existing', label: '✓ Mục đã có', existingId: existing.id };
+    }
+    if (info.depth >= MAX_TREE_DEPTH) {
+      return { kind: 'max_depth', label: '⚠ Tầng 4 — gắn mục hiện tại' };
+    }
+    return { kind: 'new', label: `✨ Sẽ tạo Tầng ${info.depth + 1}` };
+  }
+
+  function syncAiPromptInputsFromState() {
+    const map = [
+      ['fc-ai-ctx-subject', aiHub.ctxSubject],
+      ['fc-ai-ctx-topic', aiHub.ctxTopic],
+      ['fc-ai-ctx-chapter', aiHub.ctxChapter],
+      ['fc-ai-ctx-lesson', aiHub.ctxLesson],
+      ['fc-ai-ctx-subtopic', aiHub.ctxSubtopic],
+      ['fc-ai-extra-note', aiHub.extraNote]
+    ];
+    map.forEach(([id, val]) => {
+      const el = document.getElementById(id);
+      if (el) el.value = val || '';
+    });
+    const autoSub = document.getElementById('fc-ai-auto-subtopic');
+    if (autoSub) autoSub.checked = Boolean(aiHub.autoSubtopic);
+
+    document.querySelectorAll('#fc-ai-source-grid .fc-ai-source-card').forEach((b) => {
+      b.classList.toggle('active', b.dataset.aiSource === aiHub.sourceType);
+    });
+    document.querySelectorAll('#fc-ai-deck-mode-row .fc-ai-seg-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.aiDeckMode === aiHub.deckMode);
+    });
+    document.querySelectorAll('#fc-ai-detail-row .fc-ai-seg-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.aiDetail === aiHub.detailLevel);
+    });
+    document.querySelectorAll('#fc-ai-count-chips .fc-ai-chip').forEach((b) => {
+      b.classList.toggle('active', b.dataset.aiCount === aiHub.cardCountPreset);
+    });
+    const customCnt = document.getElementById('fc-ai-count-custom');
+    if (customCnt) {
+      customCnt.value = aiHub.cardCountPreset === 'custom' ? String(aiHub.cardCountCustom || '') : '';
+    }
+  }
+
+  function updateAiPromptPreview() {
+    const prompt = buildAiFlashcardPrompt();
+    const ta = document.getElementById('fc-ai-prompt-preview');
+    const charEl = document.getElementById('fc-ai-prompt-chars');
+    if (ta) ta.value = prompt;
+    if (charEl) charEl.textContent = `${prompt.length.toLocaleString('vi-VN')} ký tự`;
+    if (aiHub.activeTab === 'prompt') {
+      const infoEl = document.getElementById('fc-ai-footer-info');
+      if (infoEl) infoEl.textContent = 'Sẵn sàng Copy Prompt gửi cho AI Agent (ChatGPT / Gemini / Claude...).';
+    }
+  }
+
+  function syncAiTabUI() {
+    const isPrompt = aiHub.activeTab !== 'import';
+    document.querySelectorAll('#fc-ai-tab-switch .fc-ai-tab-btn').forEach((b) => {
+      const active = b.dataset.aiTab === (isPrompt ? 'prompt' : 'import');
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    document.getElementById('fc-ai-pane-prompt')?.classList.toggle('hidden', !isPrompt);
+    document.getElementById('fc-ai-pane-import')?.classList.toggle('hidden', isPrompt);
+    document.getElementById('btn-fc-ai-footer-copy')?.classList.toggle('hidden', !isPrompt);
+    document.getElementById('btn-fc-ai-save-batch')?.classList.toggle('hidden', isPrompt);
+
+    if (root.StudyOSMotion && typeof root.StudyOSMotion.initSlidingPills === 'function') {
+      requestAnimationFrame(() => {
+        root.StudyOSMotion.initSlidingPills('#fc-ai-tab-switch', '.fc-ai-tab-btn');
+        if (typeof root.StudyOSMotion.refreshAllSlidingPills === 'function') {
+          root.StudyOSMotion.refreshAllSlidingPills(false);
+        }
+      });
+    }
+
+    if (isPrompt) {
+      updateAiPromptPreview();
+    } else {
+      syncAiImportTargetUI();
+      updateAiSaveFooter();
+    }
+  }
+
+  function syncAiImportTargetUI() {
+    const subSel = document.getElementById('fc-ai-imp-subject');
+    const nodeSel = document.getElementById('fc-ai-imp-node');
+    const autoCb = document.getElementById('fc-ai-imp-auto-subtopic');
+    const noteEl = document.getElementById('fc-ai-imp-depth-note');
+    const subjects = getSubjectsList();
+
+    if (subSel && !subSel.options.length) {
+      subSel.innerHTML = subjects.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+    }
+    if (subSel) {
+      if (!subjects.some((s) => s.id === aiHub.impSubjectKey) && subjects[0]) {
+        aiHub.impSubjectKey = subjects[0].id;
+      }
+      subSel.value = aiHub.impSubjectKey;
+    }
+    if (nodeSel) {
+      populateNodeSelectOptions(nodeSel, aiHub.impSubjectKey, aiHub.impNodeId || '');
+    }
+    if (autoCb) autoCb.checked = Boolean(aiHub.impAutoSubtopic);
+
+    if (noteEl) {
+      const info = resolveParentDepthInfo(aiHub.impSubjectKey, aiHub.impNodeId);
+      if (aiHub.impAutoSubtopic && info.depth >= MAX_TREE_DEPTH) {
+        noteEl.classList.remove('hidden');
+        noteEl.textContent = '⚠ Nhánh đích đang ở Tầng 4 (độ sâu tối đa). Các thẻ mới vẫn lưu đầy đủ vào nhánh này và không tạo thêm tầng 5.';
+      } else {
+        noteEl.classList.add('hidden');
+        noteEl.textContent = '';
+      }
+    }
+  }
+
+  function parseAiJsonIntoHub(rawText, opts = {}) {
+    const store = getStore();
+    if (!store) return;
+    const raw = rawText !== undefined ? String(rawText) : (document.getElementById('fc-ai-json-input')?.value || '');
+    const res = store.parseAiFlashcardsJson(raw);
+
+    aiHub.impParsed = true;
+    aiHub.impRepaired = Boolean(res.repaired);
+    aiHub.impWarnings = Array.isArray(res.warnings) ? res.warnings.slice() : [];
+    aiHub.impErrors = Array.isArray(res.errors) ? res.errors.slice() : [];
+    aiHub.impContext = res.context || null;
+
+    if (!res.ok) {
+      aiHub.items = [];
+      renderAiImportPreview();
       return;
     }
-    notifyToast('Bộ tạo Prompt AI & nhập JSON xem trước sẽ sẵn sàng ngay ở Phase 4!', { type: 'info' });
+
+    // Detect duplicates against all existing cards in the target subject
+    const existingCards = store.listCards({ subjectKey: aiHub.impSubjectKey, includeDescendants: false, deckType: 'all' });
+    const deduped = store.detectDuplicates(res.cards, {
+      existingCards,
+      threshold: 0.65
+    });
+
+    // Also flag intra-batch duplicates so user doesn't import identical cards twice in one paste
+    const seenBatch = [];
+    aiHub.items = deduped.map((c) => {
+      let dupInBatch = false;
+      let batchSim = 0;
+      for (let i = 0; i < seenBatch.length; i++) {
+        const sim = store.computeTextSimilarity(c.front || '', seenBatch[i].front || '');
+        if (sim >= 0.85) {
+          dupInBatch = true;
+          batchSim = Math.max(batchSim, sim);
+          break;
+        }
+      }
+      seenBatch.push(c);
+
+      const storeSim = Number(c.similarity || 0);
+      const isStrongDup = Boolean(c.isDuplicate && storeSim >= 0.85);
+      const shouldAutoUncheck = isStrongDup || dupInBatch;
+
+      return {
+        uid: 'aic_' + (aiCtxUidSeq++),
+        selected: !shouldAutoUncheck,
+        deckType: c.deckType === 'mistake' ? 'mistake' : 'theory',
+        subtopic: String(c.subtopic || '').trim(),
+        front: String(c.front || ''),
+        back: String(c.back || ''),
+        hint: String(c.hint || ''),
+        tags: Array.isArray(c.tags) ? c.tags.slice() : [],
+        sourceRef: String(c.sourceRef || ''),
+        isDuplicate: Boolean(c.isDuplicate),
+        isStrongDup,
+        dupInBatch,
+        similarity: Math.max(storeSim, Math.round(batchSim * 100) / 100),
+        matchedFront: String(c.matchedFront || ''),
+        editing: false
+      };
+    });
+
+    renderAiImportPreview();
+
+    if (!opts.silentToast) {
+      const dupCnt = aiHub.items.filter((it) => it.isStrongDup || it.dupInBatch).length;
+      if (dupCnt > 0) {
+        notifyToast(`Đã phân tích ${aiHub.items.length} thẻ (tự bỏ tích ${dupCnt} thẻ trùng lặp).`, { type: 'warn' });
+      } else {
+        notifyToast(`Đã phân tích ${aiHub.items.length} thẻ sẵn sàng xem trước!`, { type: 'success' });
+      }
+    }
+  }
+
+  function refreshAiPreviewStats() {
+    const statsEl = document.getElementById('fc-ai-preview-stats');
+    if (statsEl) {
+      const total = aiHub.items.length;
+      const selected = aiHub.items.filter((it) => it.selected).length;
+      const dupCnt = aiHub.items.filter((it) => it.isDuplicate || it.dupInBatch).length;
+      const newSubSet = new Set();
+      if (aiHub.impAutoSubtopic) {
+        aiHub.items.forEach((it) => {
+          if (!it.selected || !it.subtopic.trim()) return;
+          const st = getSubtopicStatus(it.subtopic);
+          if (st.kind === 'new') newSubSet.add(normalizeText(it.subtopic));
+        });
+      }
+      statsEl.innerHTML = [
+        `<span class="fc-pill is-due">Đã chọn: <strong>${selected}</strong>/${total}</span>`,
+        dupCnt > 0 ? `<span class="fc-pill is-mistake">⚠ Trùng / gần giống: ${dupCnt}</span>` : '',
+        newSubSet.size > 0 ? `<span class="fc-pill is-mastered">✨ Tạo mới ${newSubSet.size} mục nhỏ</span>` : ''
+      ].filter(Boolean).join('');
+    }
+    updateAiSaveFooter();
+  }
+
+  function updateAiSaveFooter() {
+    const saveBtn = document.getElementById('btn-fc-ai-save-batch');
+    const infoEl = document.getElementById('fc-ai-footer-info');
+    const selected = aiHub.items.filter((it) => it.selected).length;
+    if (saveBtn) {
+      saveBtn.disabled = selected <= 0;
+      saveBtn.textContent = `💾 Lưu ${selected} thẻ vào Kho Flashcard`;
+    }
+    if (aiHub.activeTab === 'import' && infoEl) {
+      if (!aiHub.impParsed) {
+        infoEl.textContent = 'Dán JSON từ AI và bấm "Phân tích & Xem trước".';
+      } else if (aiHub.impErrors.length) {
+        infoEl.textContent = 'Không đọc được JSON — hãy kiểm tra thông báo lỗi ở trên.';
+      } else {
+        infoEl.textContent = `Sẵn sàng lưu ${selected}/${aiHub.items.length} thẻ vào ${getSubjectById(aiHub.impSubjectKey)?.name || 'môn đã chọn'}.`;
+      }
+    }
+  }
+
+  function renderAiImportPreview() {
+    const bannersEl = document.getElementById('fc-ai-parse-banners');
+    const wrapEl = document.getElementById('fc-ai-preview-wrap');
+    const listEl = document.getElementById('fc-ai-preview-list');
+
+    if (bannersEl) {
+      const bHtml = [];
+      if (aiHub.impErrors.length) {
+        bHtml.push(`
+          <div class="fc-ai-banner is-error">
+            <strong>✕ Chưa đọc được JSON:</strong>
+            <ul>${aiHub.impErrors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>
+          </div>
+        `);
+      }
+      if (aiHub.impRepaired && !aiHub.impErrors.length) {
+        bHtml.push(`
+          <div class="fc-ai-banner is-repaired">
+            ✨ <strong>Đã tự động sửa lỗi backslash LaTeX</strong> để đọc JSON sạch sẽ và hiển thị KaTeX chính xác.
+          </div>
+        `);
+      }
+      if (aiHub.impWarnings.length) {
+        bHtml.push(`
+          <div class="fc-ai-banner is-warn">
+            <strong>⚠ Lưu ý khi phân tích:</strong>
+            <ul>${aiHub.impWarnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>
+          </div>
+        `);
+      }
+      bannersEl.innerHTML = bHtml.join('');
+    }
+
+    if (!wrapEl || !listEl) return;
+    if (!aiHub.items.length) {
+      wrapEl.classList.add('hidden');
+      listEl.innerHTML = '';
+      updateAiSaveFooter();
+      return;
+    }
+
+    wrapEl.classList.remove('hidden');
+    listEl.innerHTML = aiHub.items.map((item, idx) => {
+      const isMistake = item.deckType === 'mistake';
+      const pct = Math.round((item.similarity || 0) * 100);
+      let dupBadge = '';
+      if (item.dupInBatch) {
+        dupBadge = `<span class="fc-ai-dup-badge is-strong" title="Trùng với thẻ phía trên trong cùng lần dán">⚠ Trùng trong bản dán (${pct}%)</span>`;
+      } else if (item.isStrongDup) {
+        dupBadge = `<span class="fc-ai-dup-badge is-strong" title="${esc('Trùng với: ' + item.matchedFront)}">⚠ Có thể trùng (${pct}%)</span>`;
+      } else if (item.isDuplicate) {
+        dupBadge = `<span class="fc-ai-dup-badge is-soft" title="${esc('Gần giống: ' + item.matchedFront)}">⚠ Gần giống (${pct}%)</span>`;
+      }
+
+      const subStatus = getSubtopicStatus(item.subtopic);
+      const subBadgeHtml = subStatus.kind !== 'none'
+        ? `<span class="fc-ai-sub-pill is-${subStatus.kind}">${esc(subStatus.label)}</span>`
+        : '';
+
+      const bodyHtml = item.editing
+        ? `
+          <div class="fc-ai-inline-edit">
+            <div class="fc-form-grid-2">
+              <div class="fc-field">
+                <label>Mặt trước (hỗ trợ $...$)</label>
+                <textarea rows="3" data-ai-edit-field="front" data-ai-uid="${esc(item.uid)}">${esc(item.front)}</textarea>
+              </div>
+              <div class="fc-field">
+                <label>Mặt sau (hỗ trợ $...$, $$...$$)</label>
+                <textarea rows="3" data-ai-edit-field="back" data-ai-uid="${esc(item.uid)}">${esc(item.back)}</textarea>
+              </div>
+            </div>
+            <div class="fc-form-grid-2">
+              <div class="fc-field">
+                <label>Gợi ý</label>
+                <input type="text" data-ai-edit-field="hint" data-ai-uid="${esc(item.uid)}" value="${esc(item.hint)}" />
+              </div>
+              <div class="fc-field">
+                <label>Tags (cách nhau bởi dấu phẩy)</label>
+                <input type="text" data-ai-edit-field="tags" data-ai-uid="${esc(item.uid)}" value="${esc((item.tags || []).join(', '))}" />
+              </div>
+            </div>
+          </div>
+        `
+        : `
+          <div class="fc-ai-prev-faces">
+            <div class="fc-face-box is-front">
+              <div class="fc-face-label">${isMistake ? '⚠️ Bẫy / Tình huống sai' : 'Mặt trước'}</div>
+              <div class="fc-face-text">${formatCardContentHtml(item.front)}</div>
+            </div>
+            <div class="fc-face-box is-back">
+              <div class="fc-face-label">${isMistake ? '✓ Cách tránh & Làm đúng' : 'Mặt sau'}</div>
+              <div class="fc-face-text">${formatCardContentHtml(item.back)}</div>
+            </div>
+          </div>
+          ${(item.hint || (item.tags && item.tags.length)) ? `
+            <div class="fc-ai-prev-foot">
+              ${item.hint ? `<span class="fc-hint-line">💡 ${formatCardContentHtml(item.hint)}</span>` : '<span></span>'}
+              <div class="fc-tags-wrap">${(item.tags || []).map((t) => `<span class="fc-tag">#${esc(t)}</span>`).join('')}</div>
+            </div>
+          ` : ''}
+        `;
+
+      return `
+        <article class="fc-ai-prev-card ${isMistake ? 'is-mistake' : ''} ${item.selected ? '' : 'is-unselected'} ${(item.isStrongDup || item.dupInBatch) ? 'is-dup' : ''}" data-ai-card-uid="${esc(item.uid)}">
+          <div class="fc-ai-prev-head">
+            <label class="fc-ai-sel-label">
+              <input type="checkbox" class="fc-ai-item-cb" data-ai-sel="${esc(item.uid)}" ${item.selected ? 'checked' : ''} />
+              <span class="fc-ai-idx">#${idx + 1}</span>
+            </label>
+            <button type="button" class="fc-ai-deck-toggle ${isMistake ? 'is-mistake' : 'is-theory'}" data-ai-toggle-deck="${esc(item.uid)}" title="Bấm để đổi giữa Lý thuyết và Lỗi sai">
+              ${isMistake ? '⚠️ Lỗi sai' : '📘 Lý thuyết'} ⇄
+            </button>
+            <div class="fc-ai-sub-edit-wrap">
+              <input type="text" class="fc-ai-sub-input" data-ai-subtopic="${esc(item.uid)}" value="${esc(item.subtopic)}" placeholder="Mục nhỏ (tùy chọn)..." aria-label="Mục nhỏ" />
+              ${subBadgeHtml}
+            </div>
+            ${dupBadge}
+            <button type="button" class="fc-mini-btn ${item.editing ? 'is-accent' : ''}" data-ai-edit-toggle="${esc(item.uid)}">
+              ${item.editing ? '✓ Xong' : '✎ Sửa nhanh'}
+            </button>
+          </div>
+          ${item.isDuplicate && item.matchedFront ? `<div class="fc-ai-dup-hint">Trùng với thẻ đã có: “${esc(item.matchedFront.slice(0, 110))}${item.matchedFront.length > 110 ? '…' : ''}”</div>` : ''}
+          ${bodyHtml}
+        </article>
+      `;
+    }).join('');
+
+    if (typeof root.hardenVietnameseTextInputs === 'function') {
+      root.hardenVietnameseTextInputs(listEl);
+    }
+
+    refreshAiPreviewStats();
+
+    const token = ++aiPreviewMathToken;
+    requestAnimationFrame(() => {
+      if (token !== aiPreviewMathToken) return;
+      renderMathInScope(listEl);
+    });
+  }
+
+  function saveSelectedAiCards() {
+    const store = getStore();
+    if (!store) return false;
+    const selected = aiHub.items.filter((it) => it.selected && it.front.trim() && it.back.trim());
+    if (!selected.length) {
+      notifyToast('Chưa có thẻ nào được chọn để lưu.', { type: 'warn' });
+      return false;
+    }
+
+    const mastery = getMastery();
+    const targetSub = aiHub.impSubjectKey || ui.subjectKey;
+    const baseParentId = aiHub.impNodeId && aiHub.impNodeId !== ORPHAN_NODE_ID ? aiHub.impNodeId : '';
+    const autoCreate = Boolean(aiHub.impAutoSubtopic);
+    const parentInfo = resolveParentDepthInfo(targetSub, baseParentId);
+
+    const createdSubMap = new Map();
+    const existingChildMap = new Map();
+    parentInfo.children.forEach((c) => {
+      if (c && c.id && c.name) {
+        existingChildMap.set(normalizeText(c.name), c.id);
+      }
+    });
+
+    let createdNodeCount = 0;
+    const sourceTypeMap = {
+      image: 'ai_image',
+      video: 'ai_video',
+      mistake: 'ai_mistake'
+    };
+    const resolvedSourceType = sourceTypeMap[aiHub.sourceType] || 'ai_image';
+
+    const batchPayload = selected.map((item) => {
+      let finalNodeId = baseParentId;
+      const subName = String(item.subtopic || '').trim();
+
+      if (autoCreate && subName) {
+        const normName = normalizeText(subName);
+        if (existingChildMap.has(normName)) {
+          finalNodeId = existingChildMap.get(normName);
+        } else if (createdSubMap.has(normName)) {
+          finalNodeId = createdSubMap.get(normName);
+        } else if (parentInfo.depth < MAX_TREE_DEPTH && mastery && typeof mastery.addNode === 'function') {
+          const addRes = mastery.addNode(targetSub, baseParentId || null, { name: subName, nodeKind: 'topic' });
+          if (addRes && addRes.ok && addRes.node?.id) {
+            finalNodeId = addRes.node.id;
+            createdSubMap.set(normName, addRes.node.id);
+            existingChildMap.set(normName, addRes.node.id);
+            createdNodeCount += 1;
+          }
+        }
+      }
+
+      const pathHint = getPathHintForNode(targetSub, finalNodeId);
+      return {
+        subjectKey: targetSub,
+        nodeId: finalNodeId,
+        nodePathHint: pathHint,
+        deckType: item.deckType === 'mistake' ? 'mistake' : 'theory',
+        front: item.front.trim(),
+        back: item.back.trim(),
+        hint: String(item.hint || '').trim(),
+        tags: Array.isArray(item.tags) ? item.tags : [],
+        sourceType: resolvedSourceType,
+        sourceRef: String(item.sourceRef || '').trim()
+      };
+    });
+
+    const created = store.addCardsBatch(batchPayload);
+    if (!created.length) {
+      notifyToast('Không thể lưu thẻ. Vui lòng thử lại.', { type: 'error' });
+      return false;
+    }
+
+    // Update workspace view so user immediately sees newly imported cards & created subtopics
+    ui.subjectKey = targetSub;
+    ui.nodeId = baseParentId;
+    if (baseParentId) {
+      ui.expandedNodeIds.add(baseParentId);
+      expandAncestors(targetSub, baseParentId);
+    }
+    if (createdNodeCount > 0) {
+      ui.includeDescendants = true;
+    }
+    if (typeof store.updateSettings === 'function') {
+      store.updateSettings({ lastSubjectKey: ui.subjectKey, lastNodeId: ui.nodeId });
+    }
+
+    // Reset import buffer
+    aiHub.items = [];
+    aiHub.impParsed = false;
+    aiHub.impRepaired = false;
+    aiHub.impWarnings = [];
+    aiHub.impErrors = [];
+    const jsonTa = document.getElementById('fc-ai-json-input');
+    if (jsonTa) jsonTa.value = '';
+    renderAiImportPreview();
+    closeAiHub();
+
+    const subNote = createdNodeCount > 0 ? ` (tự tạo mới ${createdNodeCount} mục nhỏ bên Chuyên đề)` : '';
+    notifyToast(`Đã lưu ${created.length} thẻ Flashcard${subNote}!`, { type: 'success', duration: 4200 });
+    render();
+    return true;
+  }
+
+  function openAiHub(options = {}) {
+    if (!ui.initialized) init();
+    const opts = options && typeof options === 'object' ? options : {};
+    const targetSub = opts.subjectKey || ui.subjectKey || (getSubjectsList()[0]?.id || 'toan');
+    const targetNode = opts.nodeId !== undefined
+      ? (opts.nodeId === ORPHAN_NODE_ID ? '' : opts.nodeId)
+      : (ui.nodeId === ORPHAN_NODE_ID ? '' : ui.nodeId);
+
+    const sub = getSubjectById(targetSub);
+    const idx = sub ? buildSubjectIndex(sub) : { pathNamesById: new Map(), depthById: new Map() };
+    const names = targetNode ? (idx.pathNamesById.get(targetNode) || []) : [];
+
+    aiHub.ctxSubject = sub ? sub.name : 'Toán TN';
+    aiHub.ctxTopic = names[0] || '';
+    aiHub.ctxChapter = names[1] || '';
+    aiHub.ctxLesson = names[2] || '';
+    aiHub.ctxSubtopic = names[3] || '';
+    aiHub.autoSubtopic = names.length < 4;
+
+    if (opts.deckType === 'mistake') aiHub.deckMode = 'mistake';
+    else if (opts.deckType === 'theory') aiHub.deckMode = 'theory';
+    else aiHub.deckMode = 'both';
+
+    if (opts.sourceType === 'image' || opts.sourceType === 'video' || opts.sourceType === 'mistake') {
+      aiHub.sourceType = opts.sourceType;
+    }
+
+    aiHub.impSubjectKey = sub ? sub.id : targetSub;
+    aiHub.impNodeId = targetNode || '';
+    aiHub.impAutoSubtopic = names.length < 4;
+    aiHub.activeTab = opts.tab === 'import' ? 'import' : 'prompt';
+    aiHub.open = true;
+
+    syncAiPromptInputsFromState();
+    syncAiImportTargetUI();
+    updateAiPromptPreview();
+    renderAiImportPreview();
+
+    const modal = document.getElementById('modal-fc-ai-hub');
+    openModalEl(modal);
+    syncAiTabUI();
+    return true;
+  }
+
+  function closeAiHub() {
+    aiHub.open = false;
+    closeModalEl(document.getElementById('modal-fc-ai-hub'));
+  }
+
+  function handleAiHubClick() {
+    openAiHub({
+      subjectKey: ui.subjectKey,
+      nodeId: ui.nodeId === ORPHAN_NODE_ID ? '' : ui.nodeId,
+      deckType: ui.deckFilter
+    });
   }
 
   // ================= EVENT BINDING =================
@@ -2946,6 +3994,289 @@
       });
     }
 
+    // AI Hub modal (#modal-fc-ai-hub — Phase 4)
+    const aiModal = document.getElementById('modal-fc-ai-hub');
+    if (aiModal && !aiModal.dataset.fcBound) {
+      aiModal.dataset.fcBound = '1';
+
+      document.getElementById('btn-fc-ai-close')?.addEventListener('click', closeAiHub);
+      document.getElementById('btn-fc-ai-cancel')?.addEventListener('click', closeAiHub);
+
+      // Tab switch (Sliding Pill)
+      document.getElementById('fc-ai-tab-switch')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-ai-tab]');
+        if (!btn) return;
+        aiHub.activeTab = btn.dataset.aiTab === 'import' ? 'import' : 'prompt';
+        syncAiTabUI();
+      });
+
+      document.getElementById('btn-fc-ai-go-import')?.addEventListener('click', () => {
+        aiHub.activeTab = 'import';
+        syncAiTabUI();
+        setTimeout(() => document.getElementById('fc-ai-json-input')?.focus(), 60);
+      });
+
+      // Tab 1: Context & extra note inputs (IME-safe)
+      const bindPromptField = (id, key) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const onUpdate = () => {
+          aiHub[key] = el.value || '';
+          updateAiPromptPreview();
+        };
+        if (typeof root.bindImeSafeInput === 'function') {
+          root.bindImeSafeInput(el, onUpdate, 80);
+        } else {
+          el.addEventListener('input', onUpdate);
+        }
+      };
+      bindPromptField('fc-ai-ctx-subject', 'ctxSubject');
+      bindPromptField('fc-ai-ctx-topic', 'ctxTopic');
+      bindPromptField('fc-ai-ctx-chapter', 'ctxChapter');
+      bindPromptField('fc-ai-ctx-lesson', 'ctxLesson');
+      bindPromptField('fc-ai-ctx-subtopic', 'ctxSubtopic');
+      bindPromptField('fc-ai-extra-note', 'extraNote');
+
+      document.getElementById('fc-ai-auto-subtopic')?.addEventListener('change', (e) => {
+        aiHub.autoSubtopic = Boolean(e.target.checked);
+        updateAiPromptPreview();
+      });
+
+      document.getElementById('fc-ai-source-grid')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-ai-source]');
+        if (!btn) return;
+        aiHub.sourceType = btn.dataset.aiSource || 'image';
+        document.querySelectorAll('#fc-ai-source-grid .fc-ai-source-card').forEach((c) => {
+          c.classList.toggle('active', c === btn);
+        });
+        updateAiPromptPreview();
+      });
+
+      document.getElementById('fc-ai-deck-mode-row')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-ai-deck-mode]');
+        if (!btn) return;
+        aiHub.deckMode = btn.dataset.aiDeckMode || 'both';
+        document.querySelectorAll('#fc-ai-deck-mode-row .fc-ai-seg-btn').forEach((c) => {
+          c.classList.toggle('active', c === btn);
+        });
+        updateAiPromptPreview();
+      });
+
+      document.getElementById('fc-ai-detail-row')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-ai-detail]');
+        if (!btn) return;
+        aiHub.detailLevel = btn.dataset.aiDetail || 'standard';
+        document.querySelectorAll('#fc-ai-detail-row .fc-ai-seg-btn').forEach((c) => {
+          c.classList.toggle('active', c === btn);
+        });
+        updateAiPromptPreview();
+      });
+
+      document.getElementById('fc-ai-count-chips')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-ai-count]');
+        if (!btn) return;
+        aiHub.cardCountPreset = btn.dataset.aiCount || 'auto';
+        document.querySelectorAll('#fc-ai-count-chips .fc-ai-chip').forEach((c) => {
+          c.classList.toggle('active', c === btn);
+        });
+        const customInput = document.getElementById('fc-ai-count-custom');
+        if (customInput) customInput.value = '';
+        updateAiPromptPreview();
+      });
+
+      document.getElementById('fc-ai-count-custom')?.addEventListener('input', (e) => {
+        const v = Math.round(Number(e.target.value) || 0);
+        if (v >= 1 && v <= 50) {
+          aiHub.cardCountPreset = 'custom';
+          aiHub.cardCountCustom = v;
+          document.querySelectorAll('#fc-ai-count-chips .fc-ai-chip').forEach((c) => c.classList.remove('active'));
+        } else if (!e.target.value.trim()) {
+          aiHub.cardCountPreset = 'auto';
+          document.querySelectorAll('#fc-ai-count-chips .fc-ai-chip').forEach((c) => {
+            c.classList.toggle('active', c.dataset.aiCount === 'auto');
+          });
+        }
+        updateAiPromptPreview();
+      });
+
+      const doCopyPrompt = async () => {
+        const prompt = buildAiFlashcardPrompt();
+        const ok = await copyTextWithFallback(prompt);
+        if (ok) {
+          notifyToast('📋 Đã Copy Prompt chuẩn JSON + KaTeX! Hãy dán vào AI Agent kèm tài liệu.', { type: 'success' });
+        } else {
+          const ta = document.getElementById('fc-ai-prompt-preview');
+          if (ta) { ta.focus(); ta.select(); }
+          notifyToast('Trình duyệt chặn tự động copy — đã bôi đen toàn bộ Prompt, hãy bấm Ctrl+C.', { type: 'warn' });
+        }
+      };
+      document.getElementById('btn-fc-ai-copy-prompt')?.addEventListener('click', doCopyPrompt);
+      document.getElementById('btn-fc-ai-footer-copy')?.addEventListener('click', doCopyPrompt);
+
+      // Tab 2: Import target selectors
+      document.getElementById('fc-ai-imp-subject')?.addEventListener('change', (e) => {
+        aiHub.impSubjectKey = e.target.value || ui.subjectKey;
+        aiHub.impNodeId = '';
+        syncAiImportTargetUI();
+        if (aiHub.items.length) {
+          // Re-run duplicate detection against newly selected subject
+          const raw = document.getElementById('fc-ai-json-input')?.value || '';
+          if (raw.trim()) parseAiJsonIntoHub(raw, { silentToast: true });
+          else renderAiImportPreview();
+        }
+      });
+
+      document.getElementById('fc-ai-imp-node')?.addEventListener('change', (e) => {
+        aiHub.impNodeId = e.target.value || '';
+        syncAiImportTargetUI();
+        if (aiHub.items.length) renderAiImportPreview();
+      });
+
+      document.getElementById('fc-ai-imp-auto-subtopic')?.addEventListener('change', (e) => {
+        aiHub.impAutoSubtopic = Boolean(e.target.checked);
+        syncAiImportTargetUI();
+        if (aiHub.items.length) renderAiImportPreview();
+      });
+
+      // Tab 2: Parse / Paste / Sample / Clear
+      document.getElementById('btn-fc-ai-parse')?.addEventListener('click', () => {
+        parseAiJsonIntoHub();
+      });
+
+      document.getElementById('btn-fc-ai-paste')?.addEventListener('click', async () => {
+        try {
+          if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+            const text = await navigator.clipboard.readText();
+            const ta = document.getElementById('fc-ai-json-input');
+            if (ta && text) {
+              ta.value = text;
+              parseAiJsonIntoHub(text);
+              return;
+            }
+            if (!text) {
+              notifyToast('Bộ nhớ tạm đang trống.', { type: 'info' });
+              return;
+            }
+          }
+        } catch {}
+        const ta = document.getElementById('fc-ai-json-input');
+        if (ta) ta.focus();
+        notifyToast('Trình duyệt chặn đọc clipboard — hãy bấm Ctrl+V vào ô JSON.', { type: 'warn' });
+      });
+
+      document.getElementById('btn-fc-ai-sample')?.addEventListener('click', () => {
+        const sample = buildSampleAiResponseJson();
+        const ta = document.getElementById('fc-ai-json-input');
+        if (ta) ta.value = sample;
+        parseAiJsonIntoHub(sample, { silentToast: true });
+        notifyToast('Đã nạp mẫu thử (kèm chữ thừa + lỗi backslash đơn) để kiểm tra Parser & KaTeX.', { type: 'info' });
+      });
+
+      document.getElementById('btn-fc-ai-clear')?.addEventListener('click', () => {
+        const ta = document.getElementById('fc-ai-json-input');
+        if (ta) ta.value = '';
+        aiHub.impParsed = false;
+        aiHub.impRepaired = false;
+        aiHub.impWarnings = [];
+        aiHub.impErrors = [];
+        aiHub.items = [];
+        renderAiImportPreview();
+      });
+
+      // Tab 2: Bulk selection toolbar
+      document.getElementById('btn-fc-ai-sel-all')?.addEventListener('click', () => {
+        aiHub.items.forEach((it) => { it.selected = true; });
+        renderAiImportPreview();
+      });
+      document.getElementById('btn-fc-ai-sel-none')?.addEventListener('click', () => {
+        aiHub.items.forEach((it) => { it.selected = false; });
+        renderAiImportPreview();
+      });
+      document.getElementById('btn-fc-ai-desel-dup')?.addEventListener('click', () => {
+        aiHub.items.forEach((it) => {
+          if (it.isDuplicate || it.dupInBatch) it.selected = false;
+        });
+        renderAiImportPreview();
+      });
+
+      // Tab 2: Preview list delegation
+      const prevList = document.getElementById('fc-ai-preview-list');
+      if (prevList) {
+        prevList.addEventListener('change', (e) => {
+          const cb = e.target.closest('[data-ai-sel]');
+          if (!cb) return;
+          const uid = cb.dataset.aiSel;
+          const item = aiHub.items.find((it) => it.uid === uid);
+          if (!item) return;
+          item.selected = Boolean(cb.checked);
+          const cardEl = cb.closest('.fc-ai-prev-card');
+          if (cardEl) cardEl.classList.toggle('is-unselected', !item.selected);
+          refreshAiPreviewStats();
+        });
+
+        prevList.addEventListener('click', (e) => {
+          const toggleDeckBtn = e.target.closest('[data-ai-toggle-deck]');
+          if (toggleDeckBtn) {
+            const uid = toggleDeckBtn.dataset.aiToggleDeck;
+            const item = aiHub.items.find((it) => it.uid === uid);
+            if (!item) return;
+            item.deckType = item.deckType === 'mistake' ? 'theory' : 'mistake';
+            renderAiImportPreview();
+            return;
+          }
+
+          const editBtn = e.target.closest('[data-ai-edit-toggle]');
+          if (editBtn) {
+            const uid = editBtn.dataset.aiEditToggle;
+            const item = aiHub.items.find((it) => it.uid === uid);
+            if (!item) return;
+            item.editing = !item.editing;
+            renderAiImportPreview();
+          }
+        });
+
+        prevList.addEventListener('input', (e) => {
+          const subInput = e.target.closest('[data-ai-subtopic]');
+          if (subInput) {
+            const uid = subInput.dataset.aiSubtopic;
+            const item = aiHub.items.find((it) => it.uid === uid);
+            if (!item) return;
+            item.subtopic = subInput.value || '';
+            const wrap = subInput.closest('.fc-ai-sub-edit-wrap');
+            if (wrap) {
+              const oldPill = wrap.querySelector('.fc-ai-sub-pill');
+              const st = getSubtopicStatus(item.subtopic);
+              if (st.kind === 'none') {
+                if (oldPill) oldPill.remove();
+              } else {
+                const pill = oldPill || document.createElement('span');
+                pill.className = `fc-ai-sub-pill is-${st.kind}`;
+                pill.textContent = st.label;
+                if (!oldPill) wrap.appendChild(pill);
+              }
+            }
+            refreshAiPreviewStats();
+            return;
+          }
+
+          const editField = e.target.closest('[data-ai-edit-field]');
+          if (editField) {
+            const uid = editField.dataset.aiUid;
+            const field = editField.dataset.aiEditField;
+            const item = aiHub.items.find((it) => it.uid === uid);
+            if (!item || !field) return;
+            if (field === 'tags') {
+              item.tags = String(editField.value || '').split(/[,;]+/).map((t) => t.trim()).filter(Boolean);
+            } else {
+              item[field] = editField.value || '';
+            }
+          }
+        });
+      }
+
+      document.getElementById('btn-fc-ai-save-batch')?.addEventListener('click', saveSelectedAiCards);
+    }
+
     // Cross-module reactive events
     root.addEventListener('studyos:flashcards-changed', () => {
       refreshDueBadge();
@@ -3034,6 +4365,10 @@
     toggleStudyHint,
     cramPassCard,
     cramRequeueCard,
+    openAiHub,
+    closeAiHub,
+    buildAiFlashcardPrompt,
+    parseAiJsonIntoHub,
     setSubject,
     selectNode,
     openFlashcardsForNode,
@@ -3047,6 +4382,22 @@
       deckFilter: ui.deckFilter,
       statusFilter: ui.statusFilter,
       searchQuery: ui.searchQuery
+    }),
+    getAiHubState: () => ({
+      open: aiHub.open,
+      activeTab: aiHub.activeTab,
+      sourceType: aiHub.sourceType,
+      deckMode: aiHub.deckMode,
+      detailLevel: aiHub.detailLevel,
+      cardCountPreset: aiHub.cardCountPreset,
+      autoSubtopic: aiHub.autoSubtopic,
+      impSubjectKey: aiHub.impSubjectKey,
+      impNodeId: aiHub.impNodeId,
+      impAutoSubtopic: aiHub.impAutoSubtopic,
+      impRepaired: aiHub.impRepaired,
+      itemCount: aiHub.items.length,
+      selectedCount: aiHub.items.filter((it) => it.selected).length,
+      duplicateCount: aiHub.items.filter((it) => it.isDuplicate || it.dupInBatch).length
     }),
     getStudyState: () => ({
       open: study.open,
