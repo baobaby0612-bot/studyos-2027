@@ -26,7 +26,8 @@
       showHintByDefault: false,
       cramShuffle: true,
       lastSubjectKey: 'toan',
-      lastNodeId: ''
+      lastNodeId: '',
+      hiddenNodeIds: []
     };
   }
 
@@ -154,6 +155,20 @@
   }
 
   // ================= NORMALIZATION =================
+  function normalizeHiddenNodeIds(raw) {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const out = [];
+    for (let i = 0; i < raw.length; i++) {
+      const id = typeof raw[i] === 'string' ? raw[i].trim() : '';
+      if (!id || id === ORPHAN_NODE_ID || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+      if (out.length >= 2000) break;
+    }
+    return out;
+  }
+
   function normalizeSettings(raw) {
     const def = defaultSettings();
     if (!raw || typeof raw !== 'object') return def;
@@ -165,7 +180,8 @@
       lastSubjectKey: typeof raw.lastSubjectKey === 'string' && raw.lastSubjectKey.trim()
         ? raw.lastSubjectKey.trim()
         : def.lastSubjectKey,
-      lastNodeId: typeof raw.lastNodeId === 'string' ? raw.lastNodeId.trim() : ''
+      lastNodeId: typeof raw.lastNodeId === 'string' ? raw.lastNodeId.trim() : '',
+      hiddenNodeIds: normalizeHiddenNodeIds(raw.hiddenNodeIds)
     };
   }
 
@@ -352,6 +368,60 @@
     st.updatedAt = Math.max(st.updatedAt, now);
     persist('settings');
     return clone(st.settings);
+  }
+
+  function getHiddenNodeIds() {
+    return clone(ensureState().settings.hiddenNodeIds || []);
+  }
+
+  function isNodeHidden(nodeId) {
+    const id = typeof nodeId === 'string' ? nodeId.trim() : '';
+    if (!id) return false;
+    const list = ensureState().settings.hiddenNodeIds;
+    return Array.isArray(list) && list.includes(id);
+  }
+
+  function hideNodes(nodeIds) {
+    const incoming = normalizeHiddenNodeIds(Array.isArray(nodeIds) ? nodeIds : [nodeIds]);
+    if (!incoming.length) return getHiddenNodeIds();
+    const st = ensureState();
+    const cur = normalizeHiddenNodeIds(st.settings.hiddenNodeIds);
+    const merged = normalizeHiddenNodeIds(cur.concat(incoming));
+    if (merged.length === cur.length) return clone(cur);
+    const now = Date.now();
+    st.settings.hiddenNodeIds = merged;
+    st.settingsUpdatedAt = now;
+    st.updatedAt = Math.max(st.updatedAt, now);
+    persist('settings');
+    return clone(merged);
+  }
+
+  function unhideNodes(nodeIds) {
+    const targetArr = normalizeHiddenNodeIds(Array.isArray(nodeIds) ? nodeIds : [nodeIds]);
+    if (!targetArr.length) return getHiddenNodeIds();
+    const targetSet = new Set(targetArr);
+    const st = ensureState();
+    const cur = normalizeHiddenNodeIds(st.settings.hiddenNodeIds);
+    const next = cur.filter((id) => !targetSet.has(id));
+    if (next.length === cur.length) return clone(cur);
+    const now = Date.now();
+    st.settings.hiddenNodeIds = next;
+    st.settingsUpdatedAt = now;
+    st.updatedAt = Math.max(st.updatedAt, now);
+    persist('settings');
+    return clone(next);
+  }
+
+  function clearHiddenNodes() {
+    const st = ensureState();
+    const cur = normalizeHiddenNodeIds(st.settings.hiddenNodeIds);
+    if (!cur.length) return [];
+    const now = Date.now();
+    st.settings.hiddenNodeIds = [];
+    st.settingsUpdatedAt = now;
+    st.updatedAt = Math.max(st.updatedAt, now);
+    persist('settings');
+    return [];
   }
 
   // ================= CRUD & TOMBSTONES =================
@@ -1626,6 +1696,11 @@
     reloadFromStorage,
     getSettings,
     updateSettings,
+    getHiddenNodeIds,
+    isNodeHidden,
+    hideNodes,
+    unhideNodes,
+    clearHiddenNodes,
     // CRUD & Tombstones
     normalizeCard,
     getCard,

@@ -494,4 +494,39 @@ test('exportData / importData round-trip preserves cards, settings, tombstones &
   assert.equal(fc.getDailyReviews('2026-12-24').easy, 1);
 });
 
+// 9. hiddenNodeIds (Manage Flashcard Decks without modifying Mastery)
+test('hiddenNodeIds hide/unhide/clear, dedupe, export/import & mergeRemote', () => {
+  assert.deepEqual(fc.getHiddenNodeIds(), []);
+  fc.hideNodes(['node_exam_1', 'node_exam_2', 'node_exam_1', fc.ORPHAN_NODE_ID, '  ']);
+  assert.deepEqual(fc.getHiddenNodeIds(), ['node_exam_1', 'node_exam_2']);
+  assert.equal(fc.isNodeHidden('node_exam_1'), true);
+  assert.equal(fc.isNodeHidden('node_other'), false);
+  assert.equal(fc.isNodeHidden(fc.ORPHAN_NODE_ID), false);
+
+  // Round-trip export/import preserves hiddenNodeIds
+  const exported = fc.exportData();
+  assert.deepEqual(exported.settings.hiddenNodeIds, ['node_exam_1', 'node_exam_2']);
+  resetStore();
+  assert.deepEqual(fc.getHiddenNodeIds(), []);
+  fc.importData(exported);
+  assert.deepEqual(fc.getHiddenNodeIds(), ['node_exam_1', 'node_exam_2']);
+
+  // Unhide subset
+  fc.unhideNodes(['node_exam_1']);
+  assert.deepEqual(fc.getHiddenNodeIds(), ['node_exam_2']);
+
+  // Newer remote settings override hiddenNodeIds cleanly
+  const changed = fc.mergeRemote({
+    updatedAt: Date.now() + 5000,
+    settingsUpdatedAt: Date.now() + 5000,
+    settings: { dailyNewLimit: 20, hiddenNodeIds: ['node_remote_only', 'node_remote_only'] }
+  });
+  assert.equal(changed, true);
+  assert.deepEqual(fc.getHiddenNodeIds(), ['node_remote_only']);
+
+  // Clear all
+  fc.clearHiddenNodes();
+  assert.deepEqual(fc.getHiddenNodeIds(), []);
+});
+
 console.log(`\nALL ${passed} FLASHCARD UNIT TESTS PASSED!`);

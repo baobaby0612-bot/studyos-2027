@@ -33,7 +33,10 @@
     editorSourceType: 'manual',
     editorSourceRef: '',
     editorOnSaved: null,
-    moveCardId: null
+    moveCardId: null,
+    mdSubjectKey: 'toan',
+    mdFilter: 'all', // 'all' | 'visible' | 'hidden'
+    mdSearch: ''
   };
 
   // Study Session state (RAM)
@@ -486,13 +489,132 @@
     return { statsById, rootStats, orphanCount };
   }
 
-  function collectFlattenedOptions(nodes, depth, out) {
+  function getHiddenNodeSet() {
+    const store = getStore();
+    if (!store || typeof store.getHiddenNodeIds !== 'function') return new Set();
+    return new Set(store.getHiddenNodeIds());
+  }
+
+  function isNodeOrAncestorHidden(nodeId, idx, hiddenSet) {
+    if (!nodeId || !idx || !hiddenSet || !hiddenSet.size) return false;
+    let cur = nodeId;
+    let guard = 0;
+    while (cur && guard < 12) {
+      if (hiddenSet.has(cur)) return true;
+      cur = idx.parentById.get(cur) || '';
+      guard += 1;
+    }
+    return false;
+  }
+
+  function getHiddenAncestorsAndSelf(nodeId, idx, hiddenSet) {
+    const out = [];
+    if (!nodeId || !idx || !hiddenSet || !hiddenSet.size) return out;
+    let cur = nodeId;
+    let guard = 0;
+    while (cur && guard < 12) {
+      if (hiddenSet.has(cur)) out.push(cur);
+      cur = idx.parentById.get(cur) || '';
+      guard += 1;
+    }
+    return out;
+  }
+
+  function countHiddenInSubject(subject, hiddenSet) {
+    let directHidden = 0;
+    let totalNodes = 0;
+    if (!subject || !Array.isArray(subject.topics)) return { directHidden, totalNodes };
+    function walk(nodes) {
+      if (!Array.isArray(nodes)) return;
+      nodes.forEach((n) => {
+        if (!n || !n.id) return;
+        totalNodes += 1;
+        if (hiddenSet.has(n.id)) directHidden += 1;
+        if (Array.isArray(n.subtopics) && n.subtopics.length) walk(n.subtopics);
+      });
+    }
+    walk(subject.topics);
+    return { directHidden, totalNodes };
+  }
+
+  function collectExamSetIdsToHide(subject, hiddenSet) {
+    const ids = [];
+    if (!subject || !Array.isArray(subject.topics)) return ids;
+    function walk(nodes, ancestorHidden, ancestorIsExam) {
+      if (!Array.isArray(nodes)) return;
+      nodes.forEach((n) => {
+        if (!n || !n.id) return;
+        const isSelfHidden = hiddenSet.has(n.id);
+        const isExamKind = n.nodeKind === 'exam_set' || n.nodeKind === 'exam';
+        if (!ancestorHidden && !isSelfHidden && isExamKind && !ancestorIsExam) {
+          ids.push(n.id);
+        }
+        if (Array.isArray(n.subtopics) && n.subtopics.length) {
+          walk(n.subtopics, ancestorHidden || isSelfHidden, ancestorIsExam || isExamKind);
+        }
+      });
+    }
+    walk(subject.topics, false, false);
+    return ids;
+  }
+
+  function hideNodeWithUndo(nodeId) {
+    const store = getStore();
+    if (!store || typeof store.hideNodes !== 'function' || !nodeId || nodeId === ORPHAN_NODE_ID) return;
+    const sub = getSubjectById(ui.subjectKey);
+    if (!sub) return;
+    const idx = buildSubjectIndex(sub);
+    const node = idx.nodeById.get(nodeId);
+    const nodeName = node ? String(node.name || 'Mục này') : 'Mục này';
+    const { statsById } = computeTreeCountsForSubject(sub, idx);
+    const st = statsById.get(nodeId) || { total: 0 };
+
+    store.hideNodes([nodeId]);
+    const updatedHidden = getHiddenNodeSet();
+    if (ui.nodeId && ui.nodeId !== ORPHAN_NODE_ID && isNodeOrAncestorHidden(ui.nodeId, idx, updatedHidden)) {
+      ui.nodeId = '';
+      if (typeof store.updateSettings === 'function') {
+        store.updateSettings({ lastSubjectKey: ui.subjectKey, lastNodeId: '' });
+      }
+    }
+    render();
+    if (document.getElementById('modal-fc-manage-decks') && !document.getElementById('modal-fc-manage-decks').classList.contains('hidden')) {
+      renderManageDecksModal();
+    }
+
+    const cardNote = st.total > 0 ? ` (${st.total} thẻ vẫn giữ trong Tất cả ${sub.name})` : '';
+    notifyToast(`Đã ẩn "${nodeName}" khỏi Flashcard${cardNote}. Vẫn giữ nguyên bên Chuyên đề.`, {
+      type: 'info',
+      duration: 5000,
+      undoLabel: 'Hoàn tác',
+      onUndo: () => {
+        store.unhideNodes([nodeId]);
+        render();
+        if (document.getElementById('modal-fc-manage-decks') && !document.getElementById('modal-fc-manage-decks').classList.contains('hidden')) {
+          renderManageDecksModal();
+        }
+        notifyToast(`Đã hiện lại "${nodeName}" trong Flashcard.`, { type: 'success' });
+      }
+    });
+  }
+
+  function collectFlattenedOptions(nodes, depth, out, hiddenSet, includeHidden, ancestorHidden, selectedNodeId) {
     if (!Array.isArray(nodes)) return;
     nodes.forEach((n) => {
       if (!n || !n.id) return;
-      out.push({ id: n.id, name: String(n.name || 'Không tên'), depth, hasChildren: Boolean(n.subtopics && n.subtopics.length) });
+      const selfHidden = Boolean(hiddenSet && hiddenSet.has(n.id));
+      const isHiddenEff = Boolean(ancestorHidden || selfHidden);
+      if (includeHidden || !isHiddenEff || n.id === selectedNodeId) {
+        out.push({
+          id: n.id,
+          name: String(n.name || 'Không tên'),
+          depth,
+          hasChildren: Boolean(n.subtopics && n.subtopics.length),
+          isHidden: isHiddenEff
+        });
+      }
       if (Array.isArray(n.subtopics) && n.subtopics.length) {
-        collectFlattenedOptions(n.subtopics, depth + 1, out);
+        collectFlattenedOptions(n.subtopics, depth + 1, out, hiddenSet, includeHidden, isHiddenEff, selectedNodeId);
       }
     });
   }
@@ -502,9 +624,11 @@
     const sub = getSubjectById(subjectKey);
     const maxDepth = opts.maxDepth || MAX_TREE_DEPTH;
     const rootLabel = opts.rootLabel || '— Gắn ở cấp Môn (chung) —';
+    const includeHidden = Boolean(opts.includeHidden);
+    const hiddenSet = includeHidden ? null : getHiddenNodeSet();
     const items = [];
     if (sub && Array.isArray(sub.topics)) {
-      collectFlattenedOptions(sub.topics, 1, items);
+      collectFlattenedOptions(sub.topics, 1, items, hiddenSet, includeHidden, false, selectedNodeId);
     }
     const filtered = items.filter((it) => it.depth <= maxDepth);
     const html = [
@@ -512,7 +636,8 @@
       ...filtered.map((it) => {
         const indent = '\u00A0\u00A0'.repeat(Math.max(0, it.depth - 1));
         const prefix = it.depth > 1 ? '└ ' : '';
-        return `<option value="${esc(it.id)}">${indent}${prefix}${esc(it.name)} (Tầng ${it.depth})</option>`;
+        const hiddenTag = it.isHidden ? ' (đang ẩn)' : '';
+        return `<option value="${esc(it.id)}">${indent}${prefix}${esc(it.name)} (Tầng ${it.depth})${hiddenTag}</option>`;
       })
     ];
     selectEl.innerHTML = html.join('');
@@ -586,6 +711,7 @@
             <span class="fc-due-dot-pill is-zero" id="fc-header-due-pill">✓ Đã xong hôm nay</span>
           </div>
           <div class="header-right">
+            <button type="button" class="btn-ghost btn-sm" id="btn-fc-header-manage-decks" title="Ẩn/hiện các chuyên đề &amp; bộ đề hiển thị trong Flashcard (không ảnh hưởng bên Chuyên đề)">⚙ Quản lý bộ</button>
             <button type="button" class="btn-ghost btn-sm" id="btn-fc-header-add-node" title="Thêm nhanh bài học / mục nhỏ vào cây Chuyên đề">+ Mục mới</button>
           </div>
         </header>
@@ -603,7 +729,10 @@
                 <button type="button" class="fc-mini-btn" id="btn-fc-expand-all" title="Mở rộng toàn bộ cây">Mở hết</button>
                 <button type="button" class="fc-mini-btn" id="btn-fc-collapse-all" title="Thu gọn cây">Thu gọn</button>
               </div>
-              <button type="button" class="fc-mini-btn is-accent" id="btn-fc-quick-add-node" title="Thêm nhanh mục con vào StudyOSMastery">+ Thêm mục nhanh</button>
+              <div class="fc-tree-tools-right">
+                <button type="button" class="fc-mini-btn" id="btn-fc-manage-decks" title="Quản lý &amp; ẩn các chuyên đề không cần thiết trong Flashcard">⚙ Quản lý bộ</button>
+                <button type="button" class="fc-mini-btn is-accent" id="btn-fc-quick-add-node" title="Thêm nhanh mục con vào StudyOSMastery">+ Thêm mục</button>
+              </div>
             </div>
             <div class="fc-tree-scroll" id="fc-tree-scroll"></div>
           </aside>
@@ -1109,6 +1238,50 @@
       `;
       document.body.appendChild(m);
     }
+
+    if (!document.getElementById('modal-fc-manage-decks')) {
+      const m = document.createElement('div');
+      m.className = 'modal-backdrop hidden';
+      m.id = 'modal-fc-manage-decks';
+      m.innerHTML = `
+        <div class="modal-box fc-md-box" role="dialog" aria-modal="true" aria-labelledby="fc-md-title">
+          <div class="modal-header">
+            <h2 id="fc-md-title">⚙ Quản lý bộ Flashcard</h2>
+            <button type="button" class="btn-icon" id="btn-fc-md-close" data-close-modal="modal-fc-manage-decks" aria-label="Đóng">✕</button>
+          </div>
+          <div class="modal-body fc-md-body">
+            <div class="fc-md-note">
+              Ẩn / bỏ chọn chuyên đề ở đây chỉ <strong>lọc gọn tab Flashcard</strong> — toàn bộ dữ liệu bên tab <strong>Chuyên đề &amp; Luyện đề</strong> (và các thẻ đã tạo) đều được giữ nguyên an toàn.
+            </div>
+            <div class="fc-md-subjects" id="fc-md-subjects" role="tablist" aria-label="Chọn môn học"></div>
+            <div class="fc-md-toolbar">
+              <div class="fc-md-filters" id="fc-md-filters">
+                <button type="button" class="fc-chip active" data-md-filter="all">Tất cả</button>
+                <button type="button" class="fc-chip" data-md-filter="visible">Đang hiện</button>
+                <button type="button" class="fc-chip" data-md-filter="hidden">Đã ẩn <span id="fc-md-hidden-cnt">0</span></button>
+              </div>
+              <div class="fc-search-wrap fc-md-search-wrap">
+                <span class="fc-search-ico" aria-hidden="true">🔍</span>
+                <input type="text" id="fc-md-search" class="fc-search-input" placeholder="Tìm chuyên đề / bộ đề..." />
+              </div>
+            </div>
+            <div class="fc-md-quick-bar">
+              <button type="button" class="fc-mini-btn" id="btn-fc-md-hide-exams" title="Ẩn nhanh mọi Bộ đề thi / Đề lẻ của môn này khỏi Flashcard">🙈 Ẩn bộ đề thi</button>
+              <button type="button" class="fc-mini-btn" id="btn-fc-md-unhide-all" title="Hiện lại tất cả chuyên đề đang ẩn của môn này">👁 Hiện lại tất cả</button>
+              <button type="button" class="fc-mini-btn is-accent" id="btn-fc-md-add-node">+ Thêm mục mới</button>
+            </div>
+            <div class="fc-md-list" id="fc-md-list" role="group" aria-label="Danh sách chuyên đề"></div>
+          </div>
+          <div class="modal-footer fc-md-footer">
+            <span class="fc-md-summary" id="fc-md-summary">Đang tải...</span>
+            <div class="modal-footer-right">
+              <button type="button" class="btn-primary" id="btn-fc-md-done">Xong</button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(m);
+    }
   }
 
   // ================= RENDER: SUBJECT TABS & 4-LEVEL TREE =================
@@ -1149,8 +1322,11 @@
       return;
     }
     const idx = buildSubjectIndex(sub);
-    // If selected node no longer exists (e.g. deleted from Mastery), switch to orphan view or root gracefully
-    if (ui.nodeId && ui.nodeId !== ORPHAN_NODE_ID && !idx.allIds.has(ui.nodeId)) {
+    const hiddenSet = getHiddenNodeSet();
+    const { directHidden } = countHiddenInSubject(sub, hiddenSet);
+
+    // If selected node no longer exists or is hidden, fall back to root gracefully
+    if (ui.nodeId && ui.nodeId !== ORPHAN_NODE_ID && (!idx.allIds.has(ui.nodeId) || isNodeOrAncestorHidden(ui.nodeId, idx, hiddenSet))) {
       ui.nodeId = '';
     }
 
@@ -1170,9 +1346,13 @@
       </div>
     `);
 
+    let visibleTopCount = 0;
     function renderNode(node, depth) {
-      if (!node || !node.id) return;
-      const children = Array.isArray(node.subtopics) ? node.subtopics : [];
+      if (!node || !node.id || hiddenSet.has(node.id)) return;
+      if (depth === 1) visibleTopCount += 1;
+      const children = Array.isArray(node.subtopics)
+        ? node.subtopics.filter((c) => c && c.id && !hiddenSet.has(c.id))
+        : [];
       const hasChildren = children.length > 0;
       const isExpanded = hasChildren && ui.expandedNodeIds.has(node.id);
       const isActive = ui.nodeId === node.id;
@@ -1197,6 +1377,7 @@
           ${caretHtml}
           <span class="fc-tree-label">${esc(node.name)}</span>
           <span class="fc-tree-badges">${buildTreeBadgesHtml(st.theory, st.mistake, st.due)}</span>
+          <button type="button" class="fc-tree-hide-btn" data-fc-hide-node="${esc(node.id)}" title="Ẩn khỏi Flashcard (vẫn giữ bên Chuyên đề)" aria-label="Ẩn ${esc(node.name)} khỏi Flashcard">×</button>
         </div>
       `);
 
@@ -1207,8 +1388,11 @@
 
     if (Array.isArray(sub.topics) && sub.topics.length) {
       sub.topics.forEach((t) => renderNode(t, 1));
+      if (visibleTopCount === 0) {
+        rows.push('<div class="fc-tree-empty">Tất cả chuyên đề của môn này đang được ẩn khỏi Flashcard. Bấm <strong>⚙ Quản lý bộ</strong> để hiện lại.</div>');
+      }
     } else {
-      rows.push('<div class="fc-tree-empty">Môn này chưa có chuyên đề nào. Bấm <strong>+ Thêm mục nhanh</strong> để tạo.</div>');
+      rows.push('<div class="fc-tree-empty">Môn này chưa có chuyên đề nào. Bấm <strong>+ Thêm mục</strong> để tạo.</div>');
     }
 
     // Special orphan row (only shown when orphan cards exist in this subject)
@@ -1226,6 +1410,15 @@
       `);
     } else if (ui.nodeId === ORPHAN_NODE_ID) {
       ui.nodeId = '';
+    }
+
+    if (directHidden > 0) {
+      rows.push(`
+        <button type="button" class="fc-tree-hidden-note" id="btn-fc-tree-manage-hidden" title="Mở Quản lý bộ Flashcard để xem hoặc hiện lại">
+          <span>🙈 Đang ẩn ${directHidden} mục (giữ nguyên bên Chuyên đề)</span>
+          <strong>Quản lý</strong>
+        </button>
+      `);
     }
 
     scroll.innerHTML = rows.join('');
@@ -1797,6 +1990,164 @@
     openModalEl(modal);
   }
 
+  // ================= MANAGE DECKS MODAL (#modal-fc-manage-decks) =================
+  function openManageDecksModal(subjectKey) {
+    if (!ui.initialized) init();
+    const subjects = getSubjectsList();
+    const targetSub = subjectKey && subjects.some((s) => s.id === subjectKey)
+      ? subjectKey
+      : (subjects.some((s) => s.id === ui.subjectKey) ? ui.subjectKey : (subjects[0]?.id || 'toan'));
+    ui.mdSubjectKey = targetSub;
+    ui.mdFilter = 'all';
+    ui.mdSearch = '';
+    const searchEl = document.getElementById('fc-md-search');
+    if (searchEl) searchEl.value = '';
+    renderManageDecksModal();
+    openModalEl(document.getElementById('modal-fc-manage-decks'));
+  }
+
+  function renderManageDecksModal() {
+    const subjectsWrap = document.getElementById('fc-md-subjects');
+    const listEl = document.getElementById('fc-md-list');
+    const summaryEl = document.getElementById('fc-md-summary');
+    const hiddenCntEl = document.getElementById('fc-md-hidden-cnt');
+    const unhideAllBtn = document.getElementById('btn-fc-md-unhide-all');
+    const hideExamsBtn = document.getElementById('btn-fc-md-hide-exams');
+    if (!listEl) return;
+
+    const subjects = getSubjectsList();
+    if (!subjects.some((s) => s.id === ui.mdSubjectKey) && subjects[0]) {
+      ui.mdSubjectKey = subjects[0].id;
+    }
+    const sub = getSubjectById(ui.mdSubjectKey);
+    const hiddenSet = getHiddenNodeSet();
+
+    if (subjectsWrap) {
+      subjectsWrap.innerHTML = subjects.map((s) => {
+        const active = s.id === ui.mdSubjectKey;
+        const { directHidden } = countHiddenInSubject(s, hiddenSet);
+        const color = s.color || '#9f85f7';
+        return `
+          <button type="button"
+                  class="fc-sub-tab ${active ? 'active' : ''}"
+                  style="--fc-sub-color:${esc(color)};"
+                  data-md-sub="${esc(s.id)}"
+                  role="tab"
+                  aria-selected="${active ? 'true' : 'false'}">
+            <span class="fc-sub-dot"></span>
+            <span class="fc-sub-name">${esc(s.name)}</span>
+            ${directHidden > 0 ? `<span class="fc-md-sub-hidden" title="${directHidden} mục đang ẩn">-${directHidden}</span>` : ''}
+          </button>
+        `;
+      }).join('');
+    }
+
+    document.querySelectorAll('#fc-md-filters .fc-chip').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mdFilter === ui.mdFilter);
+    });
+
+    if (!sub) {
+      listEl.innerHTML = '<div class="fc-tree-empty">Chưa có dữ liệu môn học.</div>';
+      return;
+    }
+
+    const idx = buildSubjectIndex(sub);
+    const { statsById } = computeTreeCountsForSubject(sub, idx);
+    const { directHidden, totalNodes } = countHiddenInSubject(sub, hiddenSet);
+    const examIdsToHide = collectExamSetIdsToHide(sub, hiddenSet);
+
+    if (hiddenCntEl) hiddenCntEl.textContent = String(directHidden);
+    if (unhideAllBtn) {
+      unhideAllBtn.disabled = directHidden <= 0;
+      unhideAllBtn.textContent = directHidden > 0 ? `👁 Hiện lại tất cả (${directHidden})` : '👁 Hiện lại tất cả';
+    }
+    if (hideExamsBtn) {
+      hideExamsBtn.disabled = examIdsToHide.length <= 0;
+      hideExamsBtn.textContent = examIdsToHide.length > 0 ? `🙈 Ẩn bộ đề thi (${examIdsToHide.length})` : '🙈 Ẩn bộ đề thi';
+    }
+
+    const flatRows = [];
+    function walk(nodes, depth, ancestorHidden, pathNames) {
+      if (!Array.isArray(nodes)) return;
+      nodes.forEach((n) => {
+        if (!n || !n.id) return;
+        const selfHidden = hiddenSet.has(n.id);
+        const effHidden = Boolean(ancestorHidden || selfHidden);
+        const nextPath = pathNames.concat([String(n.name || 'Không tên')]);
+        flatRows.push({
+          id: n.id,
+          name: String(n.name || 'Không tên'),
+          nodeKind: n.nodeKind || 'topic',
+          depth,
+          selfHidden,
+          ancestorHidden,
+          effHidden,
+          pathText: nextPath.join(' › '),
+          cards: (statsById.get(n.id) || { total: 0 }).total
+        });
+        if (Array.isArray(n.subtopics) && n.subtopics.length) {
+          walk(n.subtopics, depth + 1, effHidden, nextPath);
+        }
+      });
+    }
+    walk(sub.topics || [], 1, false, []);
+
+    const qNorm = normalizeText(ui.mdSearch || '');
+    const filtered = flatRows.filter((row) => {
+      if (ui.mdFilter === 'visible' && row.effHidden) return false;
+      if (ui.mdFilter === 'hidden' && !row.effHidden) return false;
+      if (qNorm && !normalizeText(row.pathText).includes(qNorm)) return false;
+      return true;
+    });
+
+    const visibleCount = flatRows.filter((r) => !r.effHidden).length;
+    if (summaryEl) {
+      summaryEl.textContent = `Đang hiện ${visibleCount} / ${totalNodes} mục · Đang ẩn trực tiếp ${directHidden} mục`;
+    }
+
+    if (!filtered.length) {
+      const msg = ui.mdFilter === 'hidden'
+        ? 'Chưa có chuyên đề nào bị ẩn trong môn này.'
+        : (qNorm ? 'Không tìm thấy chuyên đề / bộ đề khớp từ khóa.' : 'Môn này chưa có chuyên đề nào.');
+      listEl.innerHTML = `<div class="fc-tree-empty">${msg}</div>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered.map((row) => {
+      const indentPx = qNorm ? 0 : Math.max(0, row.depth - 1) * 18;
+      const kindBadge = row.nodeKind === 'exam_set'
+        ? '<span class="fc-md-kind is-exam-set">Bộ đề</span>'
+        : (row.nodeKind === 'exam' ? '<span class="fc-md-kind is-exam">Đề lẻ</span>' : '');
+      const cardBadge = row.cards > 0
+        ? `<span class="fc-md-cards has-cards" title="Vẫn giữ nguyên thẻ trong Tất cả ${esc(sub.name)}">${row.cards} thẻ</span>`
+        : '<span class="fc-md-cards">0</span>';
+      const parentHint = row.ancestorHidden && !row.selfHidden
+        ? '<span class="fc-md-parent-hint">(ẩn theo mục cha)</span>'
+        : '';
+
+      return `
+        <label class="fc-md-row depth-${row.depth} ${row.effHidden ? 'is-hidden' : ''} ${row.ancestorHidden ? 'is-parent-hidden' : ''}"
+               style="padding-left:${10 + indentPx}px;"
+               title="${esc(row.pathText)}">
+          <input type="checkbox"
+                 class="fc-md-check"
+                 data-md-toggle-node="${esc(row.id)}"
+                 ${row.effHidden ? '' : 'checked'}
+                 ${row.ancestorHidden ? 'disabled' : ''} />
+          <span class="fc-md-name-wrap">
+            <span class="fc-md-name">${esc(qNorm ? row.pathText : row.name)}</span>
+            ${kindBadge}
+            ${parentHint}
+          </span>
+          <span class="fc-md-right">
+            ${cardBadge}
+            <span class="fc-md-depth">T${row.depth}</span>
+          </span>
+        </label>
+      `;
+    }).join('');
+  }
+
   function openImagePreview(src, title = 'Ảnh minh họa') {
     if (!src) return;
     const modal = document.getElementById('modal-fc-img-preview');
@@ -1841,6 +2192,21 @@
     }
     ui.nodeId = nodeId || '';
     if (ui.nodeId && ui.nodeId !== ORPHAN_NODE_ID) {
+      const sub = getSubjectById(ui.subjectKey);
+      const idx = sub ? buildSubjectIndex(sub) : null;
+      const hiddenSet = getHiddenNodeSet();
+      if (idx && hiddenSet.size) {
+        const toUnhide = getHiddenAncestorsAndSelf(ui.nodeId, idx, hiddenSet);
+        if (toUnhide.length) {
+          const store = getStore();
+          if (store && typeof store.unhideNodes === 'function') {
+            store.unhideNodes(toUnhide);
+            const names = idx.pathNamesById.get(ui.nodeId);
+            const label = names ? names[names.length - 1] : 'mục này';
+            notifyToast(`Đã hiện lại "${label}" trong Flashcard.`, { type: 'info' });
+          }
+        }
+      }
       expandAncestors(ui.subjectKey, ui.nodeId);
     }
     if (opts && (opts.deckType === 'theory' || opts.deckType === 'mistake' || opts.deckType === 'all')) {
@@ -3550,6 +3916,16 @@
           renderTreeSidebar();
           return;
         }
+        const hideBtn = e.target.closest('[data-fc-hide-node]');
+        if (hideBtn) {
+          e.stopPropagation();
+          hideNodeWithUndo(hideBtn.dataset.fcHideNode);
+          return;
+        }
+        if (e.target.closest('#btn-fc-tree-manage-hidden')) {
+          openManageDecksModal(ui.subjectKey);
+          return;
+        }
         const row = e.target.closest('[data-fc-node-id]');
         if (row) {
           selectNode(row.dataset.fcNodeId);
@@ -3611,6 +3987,8 @@
       document.getElementById('btn-fc-open-tree')?.addEventListener('click', () => setMobileDrawerOpen(true));
       document.getElementById('btn-fc-close-tree')?.addEventListener('click', () => setMobileDrawerOpen(false));
       document.getElementById('fc-tree-backdrop')?.addEventListener('click', () => setMobileDrawerOpen(false));
+      document.getElementById('btn-fc-manage-decks')?.addEventListener('click', () => openManageDecksModal(ui.subjectKey));
+      document.getElementById('btn-fc-header-manage-decks')?.addEventListener('click', () => openManageDecksModal(ui.subjectKey));
       document.getElementById('btn-fc-quick-add-node')?.addEventListener('click', openQuickAddNode);
       document.getElementById('btn-fc-header-add-node')?.addEventListener('click', openQuickAddNode);
       document.getElementById('btn-fc-add-card')?.addEventListener('click', () => openEditor(null));
@@ -3881,6 +4259,112 @@
     if (imgModal && !imgModal.dataset.fcBound) {
       imgModal.dataset.fcBound = '1';
       document.getElementById('btn-fc-img-preview-close')?.addEventListener('click', () => closeModalEl(imgModal));
+    }
+
+    // Manage Decks modal (#modal-fc-manage-decks)
+    const mdModal = document.getElementById('modal-fc-manage-decks');
+    if (mdModal && !mdModal.dataset.fcBound) {
+      mdModal.dataset.fcBound = '1';
+      const closeMd = () => closeModalEl(mdModal);
+      document.getElementById('btn-fc-md-close')?.addEventListener('click', closeMd);
+      document.getElementById('btn-fc-md-done')?.addEventListener('click', closeMd);
+
+      document.getElementById('fc-md-subjects')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-md-sub]');
+        if (!btn) return;
+        ui.mdSubjectKey = btn.dataset.mdSub;
+        renderManageDecksModal();
+      });
+
+      document.getElementById('fc-md-filters')?.addEventListener('click', (e) => {
+        const chip = e.target.closest('[data-md-filter]');
+        if (!chip) return;
+        ui.mdFilter = chip.dataset.mdFilter || 'all';
+        renderManageDecksModal();
+      });
+
+      const mdSearch = document.getElementById('fc-md-search');
+      if (mdSearch) {
+        const applyMdSearch = () => {
+          ui.mdSearch = mdSearch.value || '';
+          renderManageDecksModal();
+        };
+        if (typeof root.bindImeSafeInput === 'function') {
+          root.bindImeSafeInput(mdSearch, applyMdSearch, 140);
+        } else {
+          let t = null;
+          mdSearch.addEventListener('input', () => {
+            clearTimeout(t);
+            t = setTimeout(applyMdSearch, 140);
+          });
+        }
+      }
+
+      document.getElementById('fc-md-list')?.addEventListener('change', (e) => {
+        const cb = e.target.closest('[data-md-toggle-node]');
+        if (!cb) return;
+        const nid = cb.dataset.mdToggleNode;
+        const store = getStore();
+        if (!store || !nid) return;
+        if (cb.checked) {
+          store.unhideNodes([nid]);
+        } else {
+          store.hideNodes([nid]);
+          const sub = getSubjectById(ui.subjectKey);
+          const idx = sub ? buildSubjectIndex(sub) : null;
+          const hiddenSet = getHiddenNodeSet();
+          if (idx && ui.nodeId && ui.nodeId !== ORPHAN_NODE_ID && isNodeOrAncestorHidden(ui.nodeId, idx, hiddenSet)) {
+            ui.nodeId = '';
+          }
+        }
+        renderManageDecksModal();
+        render();
+      });
+
+      document.getElementById('btn-fc-md-hide-exams')?.addEventListener('click', () => {
+        const store = getStore();
+        const sub = getSubjectById(ui.mdSubjectKey);
+        if (!store || !sub) return;
+        const hiddenSet = getHiddenNodeSet();
+        const ids = collectExamSetIdsToHide(sub, hiddenSet);
+        if (!ids.length) return;
+        store.hideNodes(ids);
+        renderManageDecksModal();
+        render();
+        notifyToast(`Đã ẩn ${ids.length} bộ đề / đề lẻ khỏi Flashcard (vẫn giữ nguyên bên Chuyên đề).`, {
+          type: 'info',
+          duration: 5000,
+          undoLabel: 'Hoàn tác',
+          onUndo: () => {
+            store.unhideNodes(ids);
+            renderManageDecksModal();
+            render();
+            notifyToast('Đã hiện lại các bộ đề thi trong Flashcard.', { type: 'success' });
+          }
+        });
+      });
+
+      document.getElementById('btn-fc-md-unhide-all')?.addEventListener('click', () => {
+        const store = getStore();
+        const sub = getSubjectById(ui.mdSubjectKey);
+        if (!store || !sub) return;
+        const idx = buildSubjectIndex(sub);
+        const hiddenSet = getHiddenNodeSet();
+        const toUnhide = [];
+        idx.allIds.forEach((id) => {
+          if (hiddenSet.has(id)) toUnhide.push(id);
+        });
+        if (!toUnhide.length) return;
+        store.unhideNodes(toUnhide);
+        renderManageDecksModal();
+        render();
+        notifyToast(`Đã hiện lại toàn bộ ${toUnhide.length} mục của ${sub.name} trong Flashcard.`, { type: 'success' });
+      });
+
+      document.getElementById('btn-fc-md-add-node')?.addEventListener('click', () => {
+        ui.subjectKey = ui.mdSubjectKey || ui.subjectKey;
+        openQuickAddNode();
+      });
     }
 
     // Study session modal (#modal-fc-study)
@@ -4378,6 +4862,10 @@
         renderBranchHeaderAndKpis();
         renderCardList();
       }
+      const mdModalEl = document.getElementById('modal-fc-manage-decks');
+      if (mdModalEl && !mdModalEl.classList.contains('hidden')) {
+        renderManageDecksModal();
+      }
     });
 
     root.addEventListener('studyos:synced', () => {
@@ -4385,6 +4873,10 @@
       const viewEl = document.getElementById('view-flashcards');
       if (viewEl && viewEl.classList.contains('active')) {
         render();
+      }
+      const mdModalEl = document.getElementById('modal-fc-manage-decks');
+      if (mdModalEl && !mdModalEl.classList.contains('hidden')) {
+        renderManageDecksModal();
       }
     });
   }
@@ -4409,7 +4901,8 @@
       if (s.lastNodeId) {
         const sub = getSubjectById(ui.subjectKey);
         const idx = sub ? buildSubjectIndex(sub) : null;
-        if (idx && idx.allIds.has(s.lastNodeId)) {
+        const hiddenSet = getHiddenNodeSet();
+        if (idx && idx.allIds.has(s.lastNodeId) && !isNodeOrAncestorHidden(s.lastNodeId, idx, hiddenSet)) {
           ui.nodeId = s.lastNodeId;
           expandAncestors(ui.subjectKey, ui.nodeId);
         }
@@ -4429,6 +4922,8 @@
     openFlashcardEditorFromMistake,
     closeEditor,
     openQuickAddNode,
+    openManageDecksModal,
+    hideNodeWithUndo,
     openMoveOrphanModal,
     openImagePreview,
     openStudySession,
