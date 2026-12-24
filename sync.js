@@ -169,11 +169,17 @@ function injectSyncPanel() {
         jrnPushTimer = null;
         await pushJournalToCloud();
       }
+      if (flashcardsPushTimer) {
+        clearTimeout(flashcardsPushTimer);
+        flashcardsPushTimer = null;
+        await pushFlashcardsToCloud();
+      }
       await nativePullAllDocs(true);
       return;
     }
     pushAllToCloud(true);
     pushJournalToCloud();
+    pushFlashcardsToCloud();
     pushWidgetSnapshotToCloud(false);
   });
 }
@@ -500,6 +506,10 @@ function refreshAllViewsAfterRemote() {
 function stopCloudListeners() {
   unsubscribers.forEach(fn => { try { fn(); } catch {} });
   unsubscribers = [];
+  if (flashcardsPushTimer) {
+    clearTimeout(flashcardsPushTimer);
+    flashcardsPushTimer = null;
+  }
 }
 
 let lastAppliedHsgMetaStamp = 0;
@@ -606,6 +616,30 @@ async function nativePullAllDocs(showDoneToast = false) {
       const hasLocalEx = Boolean(exSnap && (Object.keys(exSnap.itemsByExamId || {}).length || Object.keys(exSnap.tombstones || {}).length));
       if (res.ok && hasLocalEx && !docs.exam_extracts) {
         pushExamExtractsToCloud();
+      }
+    }
+
+    if (window.StudyOSFlashcards && typeof window.StudyOSFlashcards.mergeRemote === 'function') {
+      if (docs.flashcards) {
+        const extraChunks = [];
+        const cCount = Math.min(Number(docs.flashcards.chunkCount) || 1, 200);
+        for (let i = 1; i < cCount; i++) {
+          if (docs[`flashcards_c${i}`]) extraChunks.push(docs[`flashcards_c${i}`]);
+        }
+        const unpacked = window.StudyOSFlashcards.unpackChunks(docs.flashcards, extraChunks);
+        await applyRemoteFlashcards(unpacked);
+      }
+      const fcSnap = window.StudyOSFlashcards.getSyncSnapshot?.();
+      const hasLocalFc = Boolean(
+        fcSnap && (
+          (Array.isArray(fcSnap.cards) && fcSnap.cards.length > 0) ||
+          Object.keys(fcSnap.tombstones || {}).length > 0 ||
+          Object.keys(fcSnap.dailyReviews || {}).length > 0 ||
+          (Number(fcSnap.settingsUpdatedAt) || 0) > 0
+        )
+      );
+      if (res.ok && hasLocalFc && !docs.flashcards) {
+        pushFlashcardsToCloud();
       }
     }
 
@@ -797,6 +831,12 @@ async function startCloudSync() {
       await startExamExtractsSync();
     } catch (err) {
       console.error('Exam extracts sync start error:', err);
+    }
+
+    try {
+      await startFlashcardsSync();
+    } catch (err) {
+      console.error('Flashcards sync start error:', err);
     }
 
     scheduleWidgetSnapshotPush();
@@ -1242,6 +1282,117 @@ async function startExamExtractsSync() {
 window.addEventListener('studyos:exam-extracts-changed', (e) => {
   if (e?.detail?.kind === 'remote') return;
   scheduleExamExtractsPush();
+});
+
+// ================= ĐỒNG BỘ FLASHCARD THÔNG MINH (flashcards*) =================
+let flashcardsPushTimer = null;
+let flashcardsApplying = false;
+let flashcardsLastStamp = 0;
+
+async function pushFlashcardsToCloud() {
+  const fc = window.StudyOSFlashcards;
+  if (!canSyncToCloud() || !fc || typeof fc.getSyncSnapshot !== 'function') return;
+  const snap = fc.getSyncSnapshot();
+  const stamp = Date.now();
+  const chunks = fc.packIntoChunks({ ...snap, updatedAt: stamp }, fc.MAX_CHUNK_BYTES);
+  flashcardsLastStamp = stamp;
+  try {
+    if (isNativeBridgeMode()) {
+      const ops = chunks.map((ch, idx) => nativePushDoc(
+        idx === 0 ? 'flashcards' : `flashcards_c${idx}`,
+        sanitizeBridgePayload({ ...ch, updatedAt: stamp, clientId: CLIENT_ID })
+      ));
+      await Promise.all(ops);
+      return;
+    }
+    const ops = chunks.map((ch, idx) => fbSdk.setDoc(
+      getUserDocRef(idx === 0 ? 'flashcards' : `flashcards_c${idx}`),
+      sanitizeBridgePayload({ ...ch, updatedAt: stamp, clientId: CLIENT_ID })
+    ));
+    await Promise.all(ops);
+  } catch (err) {
+    console.error('Flashcards push error:', err);
+  }
+}
+
+function scheduleFlashcardsPush() {
+  if (!canSyncToCloud() || flashcardsApplying) return;
+  clearTimeout(flashcardsPushTimer);
+  flashcardsPushTimer = setTimeout(pushFlashcardsToCloud, 900);
+}
+
+async function readFlashcardsDoc(mainData) {
+  const fc = window.StudyOSFlashcards;
+  if (!fc || !mainData) return null;
+  const count = Math.min(Number(mainData?.chunkCount) || 1, 200);
+  const extraDocs = [];
+  if (count > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: count - 1 }, (_, i) => fbSdk.getDoc(getUserDocRef(`flashcards_c${i + 1}`)))
+    );
+    rest.forEach((sn) => {
+      if (sn.exists()) extraDocs.push(sn.data());
+    });
+  }
+  return fc.unpackChunks(mainData, extraDocs);
+}
+
+async function applyRemoteFlashcards(unpacked) {
+  const fc = window.StudyOSFlashcards;
+  if (!fc || typeof fc.mergeRemote !== 'function' || !unpacked) return false;
+  flashcardsApplying = true;
+  try {
+    return fc.mergeRemote(unpacked);
+  } finally {
+    flashcardsApplying = false;
+  }
+}
+
+async function startFlashcardsSync() {
+  const fc = window.StudyOSFlashcards;
+  if (!fc || typeof fc.mergeRemote !== 'function') return;
+  const mainSnap = await fbSdk.getDoc(getUserDocRef('flashcards'));
+  if (mainSnap.exists()) {
+    const d = mainSnap.data();
+    flashcardsLastStamp = Number(d.updatedAt) || 0;
+    const unpacked = await readFlashcardsDoc(d);
+    await applyRemoteFlashcards(unpacked);
+  }
+
+  const snap = fc.getSyncSnapshot();
+  const hasLocal = Boolean(
+    snap && (
+      (Array.isArray(snap.cards) && snap.cards.length > 0) ||
+      Object.keys(snap.tombstones || {}).length > 0 ||
+      Object.keys(snap.dailyReviews || {}).length > 0 ||
+      (Number(snap.settingsUpdatedAt) || 0) > 0
+    )
+  );
+  if (hasLocal) {
+    pushFlashcardsToCloud();
+  }
+
+  const unsub = fbSdk.onSnapshot(getUserDocRef('flashcards'), async (sn) => {
+    if (!sn.exists()) return;
+    const d = sn.data();
+    if (!d || d.clientId === CLIENT_ID) return;
+    const stamp = Number(d.updatedAt) || 0;
+    if (stamp > 0 && stamp <= flashcardsLastStamp) return;
+    flashcardsLastStamp = stamp || Date.now();
+    try {
+      const unpacked = await readFlashcardsDoc(d);
+      await applyRemoteFlashcards(unpacked);
+      setSyncStatus('● Đã đồng bộ', 'ok');
+    } catch (err) {
+      console.error('Flashcards listen error:', err);
+    }
+  });
+  unsubscribers.push(unsub);
+}
+
+window.addEventListener('studyos:flashcards-changed', (e) => {
+  if (e?.detail?.kind === 'remote' || e?.detail?.reason === 'remote') return;
+  scheduleFlashcardsPush();
 });
 
 window.addEventListener('studyos:mastery-changed', () => {

@@ -7118,6 +7118,9 @@ function bindEvents() {
         : {}),
       ...(window.StudyOSExamPapers && typeof window.StudyOSExamPapers.exportExtractsData === 'function'
         ? { examExtracts: window.StudyOSExamPapers.exportExtractsData() }
+        : {}),
+      ...(window.StudyOSFlashcards && typeof window.StudyOSFlashcards.exportData === 'function'
+        ? { flashcards: window.StudyOSFlashcards.exportData() }
         : {})
     };
     const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
@@ -7151,7 +7154,12 @@ function bindEvents() {
           danger: true
         });
         if (ok) {
-          const { journal: importedJournal, examExtracts: importedExamExtracts, ...importedState } = imported;
+          const {
+            journal: importedJournal,
+            examExtracts: importedExamExtracts,
+            flashcards: importedFlashcards,
+            ...importedState
+          } = imported;
           const def = defaultState();
           const cats = (Array.isArray(importedState.examCategories) && importedState.examCategories.length)
             ? importedState.examCategories
@@ -7178,6 +7186,7 @@ function bindEvents() {
           };
           delete state.journal;
           delete state.examExtracts;
+          delete state.flashcards;
           state.exams.forEach(ex => {
             if (!ex.categoryId) ex.categoryId = getDefaultCategoryIdForSubject(ex.subject, cats);
           });
@@ -7196,6 +7205,14 @@ function bindEvents() {
             typeof window.StudyOSExamPapers.importExtractsData === 'function'
           ) {
             window.StudyOSExamPapers.importExtractsData(importedExamExtracts, { bumpTimestamps: true });
+          }
+          if (
+            importedFlashcards &&
+            typeof importedFlashcards === 'object' &&
+            window.StudyOSFlashcards &&
+            typeof window.StudyOSFlashcards.importData === 'function'
+          ) {
+            window.StudyOSFlashcards.importData(importedFlashcards, { bumpTimestamps: true });
           }
           saveState();
           refreshCategorySelects();
