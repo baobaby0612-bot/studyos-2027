@@ -1,6 +1,6 @@
 # Megaplan: Hệ thống Flashcard Thông minh (`studyos-2027`)
 
-> **Trạng thái**: 🟢 **Đã hoàn tất 5/6 Phase — sẵn sàng triển khai Phase 6** (`fc-phase-1..5` đã kiểm thử xanh & push `main`).
+> **Trạng thái**: ✅ **Đã hoàn tất 6/6 Phase** (`fc-phase-1..6` đã kiểm thử xanh Desktop `1280×800` & Mobile `360×800`, 0 lỗi Console, 0 404, 0 tràn ngang & push `main`).
 > **Phạm vi**: Duy nhất repo `studyos-2027` (không sửa đổi schema của `hsg_toan_tphcm`, bảo toàn tương thích ngược `state`/`studyos_2027_v1`, `widget-bridge.js`, Android App).
 
 ---
@@ -152,7 +152,7 @@ Xây dựng tab **`🃏 Flashcard`** trong StudyOS 2027 theo đúng kiến trúc
 | **Phase 3** | [`fc-phase-3-study-session.md`](./fc-phase-3-study-session.md) | Trình học `#modal-fc-study`: lật 3D, SM-2 (`1-4`), Ôn tự do/Nhồi (Cram), gộp nhánh con, đảo mặt, phím tắt PC, tổng kết phiên & confetti pastel. | ✅ Hoàn tất |
 | **Phase 4** | [`fc-phase-4-ai-prompt-import.md`](./fc-phase-4-ai-prompt-import.md) | Modal `#modal-fc-ai-hub` 2 tab: Bộ tạo Prompt tùy biến (3 nguồn × 3 loại bộ × 3 mức chi tiết + 1 chạm Copy) & Trình dán JSON AI + xem trước KaTeX + gắn cờ trùng + tự tạo `subtopic`. | ✅ Hoàn tất |
 | **Phase 5** | [`fc-phase-5-ecosystem-links.md`](./fc-phase-5-ecosystem-links.md) | Kết nối 2 chiều `Chuyên đề & Luyện đề` ↔ `Flashcard`, nút 1 chạm tạo Flashcard Lỗi sai từ `#modal-exam-detail`/`exam_extracts`, thẻ nhắc nhanh trên Tab `Hôm nay`, deep-link URL. | ✅ Hoàn tất |
-| **Phase 6** | [`fc-phase-6-full-qa-stabilization.md`](./fc-phase-6-full-qa-stabilization.md) | Kiểm thử tổng toàn diện E2E 10 hạng mục trên Desktop `1280×800` & Mobile `360×800`, kiểm chứng Cloud chunking & hồi quy toàn app, sửa triệt để lỗi phát sinh. | 🟡 Sẵn sàng triển khai |
+| **Phase 6** | [`fc-phase-6-full-qa-stabilization.md`](./fc-phase-6-full-qa-stabilization.md) | Kiểm thử tổng toàn diện E2E 10 hạng mục trên Desktop `1280×800` & Mobile `360×800`, kiểm chứng Cloud chunking & hồi quy toàn app, sửa triệt để lỗi phát sinh. | ✅ Hoàn tất |
 
 ---
 
