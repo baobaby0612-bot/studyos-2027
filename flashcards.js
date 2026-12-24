@@ -1,5 +1,5 @@
 /* ============================================================================
-   StudyOS 2027 — Smart Flashcards UI (Phase 2: Workspace, 4-Level Tree & CRUD)
+   StudyOS 2027 — Smart Flashcards UI (Phase 2–3: Workspace, Tree, CRUD & Study)
    Exposes: window.StudyOSFlashcardsUI, window.openFlashcardsForNode
    ============================================================================ */
 (function (root) {
@@ -33,10 +33,47 @@
     moveCardId: null
   };
 
+  // Study Session state (RAM)
+  const study = {
+    open: false,
+    stage: 'study', // 'cram-setup' | 'study' | 'summary' | 'empty-due'
+    mode: 'sm2', // 'sm2' | 'cram'
+    subjectKey: 'toan',
+    nodeId: '',
+    branchLabel: '',
+    customCardIds: null, // optional Array<string> for "review forgotten" round
+    customLabel: '',
+    cramOpts: {
+      includeDescendants: true,
+      deckType: 'all', // 'all' | 'theory' | 'mistake'
+      levelFilter: 'all', // 'all' | 'weak'
+      shuffle: true,
+      reverse: false
+    },
+    cramBarOpen: false,
+    queue: [], // Array<cardId>
+    cursor: 0,
+    initialCount: 0,
+    doneIds: new Set(),
+    forgottenIds: new Set(),
+    cramPassedIds: new Set(),
+    cramRequeuedIds: new Set(),
+    counts: { 1: 0, 2: 0, 3: 0, 4: 0 },
+    totalActions: 0,
+    startedAt: 0,
+    endedAt: 0,
+    flipped: false,
+    hintVisible: false,
+    celebrated: false,
+    internalUpdate: false,
+    isAdvancing: false
+  };
+
   let fallbackKatexPromise = null;
   let searchDebounceElBound = false;
   let mathRenderToken = 0;
   let editorPreviewToken = 0;
+  let studyMathToken = 0;
 
   // ================= HELPERS =================
   function getStore() {
@@ -607,7 +644,7 @@
         <div class="modal-box fc-editor-box" role="dialog" aria-modal="true" aria-labelledby="fc-editor-title">
           <div class="modal-header">
             <h2 id="fc-editor-title">+ Thêm thẻ Flashcard</h2>
-            <button type="button" class="btn-icon" id="btn-fc-editor-close" aria-label="Đóng">✕</button>
+            <button type="button" class="btn-icon" id="btn-fc-editor-close" data-close-modal="modal-fc-editor" aria-label="Đóng">✕</button>
           </div>
           <form id="form-fc-editor" class="modal-body fc-editor-body">
             <div class="fc-field">
@@ -712,7 +749,7 @@
         <div class="modal-box fc-small-modal-box" role="dialog" aria-modal="true" aria-labelledby="fc-qn-title">
           <div class="modal-header">
             <h2 id="fc-qn-title">+ Thêm nhanh mục học</h2>
-            <button type="button" class="btn-icon" id="btn-fc-qn-close" aria-label="Đóng">✕</button>
+            <button type="button" class="btn-icon" id="btn-fc-qn-close" data-close-modal="modal-fc-quick-node" aria-label="Đóng">✕</button>
           </div>
           <form id="form-fc-quick-node" class="modal-body" style="display:flex;flex-direction:column;gap:11px;">
             <p style="font-size:12px;color:var(--text-muted);line-height:1.45;">
@@ -750,7 +787,7 @@
         <div class="modal-box fc-small-modal-box" role="dialog" aria-modal="true" aria-labelledby="fc-mv-title">
           <div class="modal-header">
             <h2 id="fc-mv-title">↗ Dời thẻ sang nhánh khác</h2>
-            <button type="button" class="btn-icon" id="btn-fc-mv-close" aria-label="Đóng">✕</button>
+            <button type="button" class="btn-icon" id="btn-fc-mv-close" data-close-modal="modal-fc-move-orphan" aria-label="Đóng">✕</button>
           </div>
           <form id="form-fc-move-orphan" class="modal-body" style="display:flex;flex-direction:column;gap:11px;">
             <div id="fc-mv-card-preview" style="font-size:12.5px;color:var(--text-muted);background:var(--bg-root);border:1px solid var(--border);border-radius:9px;padding:8px 10px;line-height:1.45;overflow-wrap:anywhere;"></div>
@@ -782,11 +819,44 @@
         <div class="modal-box fc-img-modal-box" role="dialog" aria-modal="true" aria-label="Xem ảnh phóng to">
           <div class="modal-header">
             <h2 id="fc-img-preview-title">Ảnh minh họa</h2>
-            <button type="button" class="btn-icon" id="btn-fc-img-preview-close" aria-label="Đóng">✕</button>
+            <button type="button" class="btn-icon" id="btn-fc-img-preview-close" data-close-modal="modal-fc-img-preview" aria-label="Đóng">✕</button>
           </div>
           <div class="modal-body fc-img-modal-body">
             <img id="fc-img-preview-el" alt="Ảnh minh họa Flashcard" />
           </div>
+        </div>
+      `;
+      document.body.appendChild(m);
+    }
+
+    if (!document.getElementById('modal-fc-study')) {
+      const m = document.createElement('div');
+      m.className = 'modal-backdrop hidden';
+      m.id = 'modal-fc-study';
+      m.innerHTML = `
+        <div class="modal-box fc-study-box" tabindex="-1" role="dialog" aria-modal="true" aria-label="Phiên học Flashcard">
+          <header class="fc-study-header">
+            <div class="fc-study-head-left">
+              <span class="fc-study-mode-pill is-sm2" id="fc-study-mode-pill">SM-2</span>
+              <div class="fc-study-title-wrap">
+                <h2 class="fc-study-branch" id="fc-study-branch">Đang ôn</h2>
+              </div>
+            </div>
+            <div class="fc-study-head-right">
+              <span class="fc-study-counter" id="fc-study-counter">0 / 0</span>
+              <button type="button" class="fc-mini-btn hidden" id="btn-fc-study-cram-toggle" title="Tùy chọn Ôn tự do / Nhồi">⚙ Tùy chọn</button>
+              <button type="button" class="fc-mini-btn hidden" id="btn-fc-study-edit" title="Sửa thẻ hiện tại (E)">✎ Sửa</button>
+              <button type="button" class="btn-icon" id="btn-fc-study-close" data-close-modal="modal-fc-study" title="Đóng phiên học (Esc)" aria-label="Đóng">✕</button>
+            </div>
+          </header>
+
+          <div class="fc-study-progress-track" aria-hidden="true">
+            <div class="fc-study-progress-fill" id="fc-study-progress-fill" style="width:0%;"></div>
+          </div>
+
+          <div class="fc-cram-inline-bar hidden" id="fc-study-cram-bar"></div>
+
+          <div class="modal-body fc-study-body" id="fc-study-stage"></div>
         </div>
       `;
       document.body.appendChild(m);
@@ -1494,25 +1564,852 @@
     }
   }
 
-  // Extensible hooks for Phase 3 & Phase 4
-  function handleStudyClick(mode) {
-    const api = root.StudyOSFlashcardsUI;
-    if (api && typeof api.openStudySession === 'function') {
-      api.openStudySession({
-        mode,
-        subjectKey: ui.subjectKey,
-        nodeId: ui.nodeId,
-        includeDescendants: ui.includeDescendants,
-        deckType: ui.deckFilter
+  // ================= STUDY SESSION ENGINE (#modal-fc-study) =================
+  function shuffleArray(arr) {
+    const out = arr.slice();
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = out[i];
+      out[i] = out[j];
+      out[j] = tmp;
+    }
+    return out;
+  }
+
+  function formatDurationVi(ms) {
+    const totalSec = Math.max(0, Math.round((ms || 0) / 1000));
+    if (totalSec < 60) return `${totalSec}s`;
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    if (mins < 60) return secs > 0 ? `${mins}p ${secs}s` : `${mins}p`;
+    const hrs = Math.floor(mins / 60);
+    const remM = mins % 60;
+    return remM > 0 ? `${hrs}g ${remM}p` : `${hrs}g`;
+  }
+
+  function resolveBranchLabel(subjectKey, nodeId) {
+    const sub = getSubjectById(subjectKey);
+    const subName = sub ? sub.name : 'Tất cả';
+    if (nodeId === ORPHAN_NODE_ID) return `${subName} › Thẻ chưa gắn mục`;
+    if (!nodeId || !sub) return `Tất cả ${subName}`;
+    const idx = buildSubjectIndex(sub);
+    const names = idx.pathNamesById.get(nodeId);
+    if (!names || !names.length) return `Tất cả ${subName}`;
+    return names.length > 1 ? `${names[names.length - 2]} › ${names[names.length - 1]}` : names[0];
+  }
+
+  function getActiveStudyCard() {
+    const store = getStore();
+    if (!store || study.stage !== 'study') return null;
+    while (study.cursor < study.queue.length) {
+      const cid = study.queue[study.cursor];
+      const card = store.getCard(cid);
+      if (card) return card;
+      study.cursor += 1;
+    }
+    return null;
+  }
+
+  function getCramCandidateCards(opts = study.cramOpts) {
+    const store = getStore();
+    if (!store) return [];
+    const o = opts || {};
+    if (Array.isArray(study.customCardIds) && study.customCardIds.length) {
+      const out = [];
+      study.customCardIds.forEach((cid) => {
+        const c = store.getCard(cid);
+        if (!c) return;
+        if (o.deckType && o.deckType !== 'all' && c.deckType !== o.deckType) return;
+        if (o.levelFilter === 'weak' && store.isCardMastered(c) && (c.srs?.lapses || 0) <= 0) return;
+        out.push(c);
       });
+      return out;
+    }
+    const list = store.listCards({
+      subjectKey: study.subjectKey,
+      nodeId: study.nodeId,
+      includeDescendants: study.nodeId === ORPHAN_NODE_ID ? false : o.includeDescendants !== false,
+      deckType: o.deckType || 'all',
+      orphansOnly: study.nodeId === ORPHAN_NODE_ID
+    });
+    if (o.levelFilter === 'weak') {
+      return list.filter((c) => !store.isCardMastered(c) || (c.srs?.lapses || 0) > 0);
+    }
+    return list;
+  }
+
+  function isStudyModalTop() {
+    const modal = document.getElementById('modal-fc-study');
+    if (!modal || modal.classList.contains('hidden')) return false;
+    const confirmModal = document.getElementById('modal-confirm');
+    if (confirmModal && !confirmModal.classList.contains('hidden')) return false;
+    if (root.StudyOSModalStack && typeof root.StudyOSModalStack.getTopModal === 'function') {
+      return root.StudyOSModalStack.getTopModal() === modal;
+    }
+    return true;
+  }
+
+  function syncStudyHeader() {
+    const modePill = document.getElementById('fc-study-mode-pill');
+    const branchEl = document.getElementById('fc-study-branch');
+    const counterEl = document.getElementById('fc-study-counter');
+    const fillEl = document.getElementById('fc-study-progress-fill');
+    const cramToggleBtn = document.getElementById('btn-fc-study-cram-toggle');
+    const editBtn = document.getElementById('btn-fc-study-edit');
+
+    const isCram = study.mode === 'cram';
+    if (modePill) {
+      modePill.textContent = isCram ? '🔥 Ôn tự do' : 'SM-2';
+      modePill.className = `fc-study-mode-pill ${isCram ? 'is-cram' : 'is-sm2'}`;
+    }
+    const label = study.customLabel || study.branchLabel || resolveBranchLabel(study.subjectKey, study.nodeId);
+    if (branchEl) {
+      branchEl.textContent = label;
+      branchEl.title = label;
+    }
+
+    if (cramToggleBtn) {
+      cramToggleBtn.classList.toggle('hidden', !isCram || study.stage === 'cram-setup' || study.stage === 'summary');
+      cramToggleBtn.classList.toggle('is-accent', Boolean(study.cramBarOpen));
+    }
+    if (editBtn) {
+      editBtn.classList.toggle('hidden', study.stage !== 'study');
+    }
+
+    if (study.stage === 'cram-setup') {
+      const cnt = getCramCandidateCards().length;
+      if (counterEl) counterEl.textContent = `${cnt} thẻ`;
+      if (fillEl) fillEl.style.width = '0%';
       return;
     }
-    notifyToast(
-      mode === 'cram'
-        ? 'Chế độ Ôn tự do / Nhồi trước thi sẽ sẵn sàng ngay ở Phase 3!'
-        : 'Trình học 3D Flip + SM-2 sẽ sẵn sàng ngay ở Phase 3!',
-      { type: 'info' }
-    );
+
+    if (study.stage === 'empty-due') {
+      if (counterEl) counterEl.textContent = '0 đến hạn';
+      if (fillEl) fillEl.style.width = '100%';
+      return;
+    }
+
+    if (study.stage === 'summary') {
+      const total = Math.max(study.initialCount, isCram ? study.cramPassedIds.size : study.doneIds.size);
+      if (counterEl) counterEl.textContent = `${total} / ${total}`;
+      if (fillEl) fillEl.style.width = '100%';
+      return;
+    }
+
+    const total = Math.max(1, study.initialCount);
+    const done = isCram ? study.cramPassedIds.size : study.doneIds.size;
+    const remainingRequeued = Math.max(0, (study.queue.length - study.cursor) - (total - done));
+    if (counterEl) {
+      const displayIdx = Math.min(total, done + 1);
+      counterEl.innerHTML = `${displayIdx} / ${total}` + (remainingRequeued > 0 ? ` <span class="fc-requeue-badge" title="Số thẻ cần ôn lại ở cuối hàng đợi">↻${remainingRequeued}</span>` : '');
+    }
+    if (fillEl) {
+      const pct = Math.max(0, Math.min(100, Math.round((done / total) * 100)));
+      fillEl.style.width = `${pct}%`;
+    }
+  }
+
+  function buildCramOptionsFormHtml(prefix, opts, showDescToggle) {
+    const o = opts || study.cramOpts;
+    return `
+      <div class="fc-cram-opt-grid">
+        <div class="fc-cram-opt-group">
+          <span class="fc-cram-opt-label">Bộ thẻ</span>
+          <div class="fc-cram-seg">
+            <button type="button" class="fc-cram-seg-btn ${o.deckType === 'all' ? 'active' : ''}" data-cram-field="deckType" data-cram-val="all">Tất cả</button>
+            <button type="button" class="fc-cram-seg-btn ${o.deckType === 'theory' ? 'active' : ''}" data-cram-field="deckType" data-cram-val="theory">📘 Lý thuyết</button>
+            <button type="button" class="fc-cram-seg-btn ${o.deckType === 'mistake' ? 'active' : ''}" data-cram-field="deckType" data-cram-val="mistake">⚠️ Lỗi sai</button>
+          </div>
+        </div>
+        <div class="fc-cram-opt-group">
+          <span class="fc-cram-opt-label">Mức độ</span>
+          <div class="fc-cram-seg">
+            <button type="button" class="fc-cram-seg-btn ${o.levelFilter === 'all' ? 'active' : ''}" data-cram-field="levelFilter" data-cram-val="all">Tất cả thẻ</button>
+            <button type="button" class="fc-cram-seg-btn ${o.levelFilter === 'weak' ? 'active' : ''}" data-cram-field="levelFilter" data-cram-val="weak">Chưa vững / Lỗi nhiều</button>
+          </div>
+        </div>
+      </div>
+      <div class="fc-cram-checks">
+        ${showDescToggle ? `
+          <label class="fc-cram-check">
+            <input type="checkbox" data-cram-check="includeDescendants" id="${prefix}-desc" ${o.includeDescendants !== false ? 'checked' : ''} />
+            <span>Gộp toàn bộ mục con</span>
+          </label>
+        ` : ''}
+        <label class="fc-cram-check">
+          <input type="checkbox" data-cram-check="shuffle" id="${prefix}-shuffle" ${o.shuffle ? 'checked' : ''} />
+          <span>Xáo trộn thứ tự</span>
+        </label>
+        <label class="fc-cram-check">
+          <input type="checkbox" data-cram-check="reverse" id="${prefix}-reverse" ${o.reverse ? 'checked' : ''} />
+          <span>Đảo mặt (Sau → Trước)</span>
+        </label>
+      </div>
+    `;
+  }
+
+  function renderCramInlineBar() {
+    const bar = document.getElementById('fc-study-cram-bar');
+    if (!bar) return;
+    if (study.mode !== 'cram' || !study.cramBarOpen || study.stage === 'cram-setup' || study.stage === 'summary') {
+      bar.classList.add('hidden');
+      bar.innerHTML = '';
+      return;
+    }
+    const showDesc = study.nodeId !== ORPHAN_NODE_ID && !study.customCardIds;
+    const cnt = getCramCandidateCards().length;
+    bar.classList.remove('hidden');
+    bar.innerHTML = `
+      ${buildCramOptionsFormHtml('fc-cram-inline', study.cramOpts, showDesc)}
+      <div class="fc-cram-inline-foot">
+        <span class="fc-cram-match-note">Tìm thấy <strong>${cnt}</strong> thẻ phù hợp · Không thay đổi lịch SM-2</span>
+        <button type="button" class="fc-act-btn is-cram" id="btn-fc-cram-apply" ${cnt <= 0 ? 'disabled' : ''}>↻ Áp dụng &amp; ôn lại</button>
+      </div>
+    `;
+  }
+
+  function renderStudyCramSetup(stage) {
+    const showDesc = study.nodeId !== ORPHAN_NODE_ID && !study.customCardIds;
+    const candidates = getCramCandidateCards();
+    const theoryCnt = candidates.filter((c) => c.deckType !== 'mistake').length;
+    const mistakeCnt = candidates.filter((c) => c.deckType === 'mistake').length;
+
+    stage.innerHTML = `
+      <div class="fc-cram-setup">
+        <div class="fc-cram-setup-head">
+          <div class="fc-cram-setup-ico">🔥</div>
+          <div>
+            <h3>Ôn tự do / Nhồi trước thi</h3>
+            <p>Ôn thoải mái toàn bộ nhánh — <strong>không làm lệch lịch SM-2 / dueDate</strong>.</p>
+          </div>
+        </div>
+
+        ${buildCramOptionsFormHtml('fc-cram-setup', study.cramOpts, showDesc)}
+
+        <div class="fc-cram-preview-strip">
+          <span class="fc-pill is-due">Tổng: ${candidates.length} thẻ</span>
+          <span class="fc-pill is-theory">📘 Lý thuyết: ${theoryCnt}</span>
+          <span class="fc-pill is-mistake">⚠️ Lỗi sai: ${mistakeCnt}</span>
+        </div>
+
+        <div class="fc-cram-setup-actions">
+          <button type="button" class="btn-ghost" data-fc-study-act="close">Đóng</button>
+          <button type="button" class="fc-act-btn is-cram fc-cram-start-btn" id="btn-fc-cram-start" ${candidates.length <= 0 ? 'disabled' : ''}>
+            ▶ Bắt đầu ôn tự do (${candidates.length})
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderStudyEmptyDue(stage) {
+    const store = getStore();
+    const totalInBranch = store ? store.listCards({
+      subjectKey: study.subjectKey,
+      nodeId: study.nodeId,
+      includeDescendants: study.nodeId === ORPHAN_NODE_ID ? false : study.cramOpts.includeDescendants !== false,
+      deckType: study.cramOpts.deckType || 'all',
+      orphansOnly: study.nodeId === ORPHAN_NODE_ID
+    }).length : 0;
+
+    stage.innerHTML = `
+      <div class="fc-study-empty">
+        <div class="fc-study-empty-ico">🎉</div>
+        <h3>Không còn thẻ đến hạn trong nhánh này!</h3>
+        <p>${totalInBranch > 0
+          ? `Bạn đã hoàn tất toàn bộ thẻ cần ôn hôm nay. Vẫn còn <strong>${totalInBranch}</strong> thẻ trong nhánh để ôn tự do trước khi thi.`
+          : 'Nhánh này chưa có thẻ nào để ôn tập. Hãy thêm thẻ mới hoặc chọn nhánh khác.'}</p>
+        <div class="fc-study-empty-actions">
+          ${totalInBranch > 0 ? '<button type="button" class="fc-act-btn is-cram" data-fc-study-act="switch-cram">🔥 Chuyển sang Ôn tự do</button>' : '<button type="button" class="fc-act-btn is-add" data-fc-study-act="add-card">+ Thêm thẻ mới</button>'}
+          <button type="button" class="btn-ghost" data-fc-study-act="close">Đóng</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderStudyCardStage(stage) {
+    const store = getStore();
+    const card = getActiveStudyCard();
+    if (!card || !store) {
+      finishStudySession();
+      return;
+    }
+
+    const isMistake = card.deckType === 'mistake';
+    const isCram = study.mode === 'cram';
+    const isReversed = isCram && Boolean(study.cramOpts.reverse);
+    const hasHint = Boolean(String(card.hint || '').trim());
+
+    const origFrontLabel = isMistake ? '⚠️ BẪY HAY SAI' : 'MẶT TRƯỚC';
+    const origBackLabel = isMistake ? '✓ CÁCH TRÁNH & LÀM ĐÚNG' : 'MẶT SAU';
+
+    const showFrontText = isReversed ? card.back : card.front;
+    const showFrontImg = isReversed ? card.backImage : card.frontImage;
+    const showFrontLabel = isReversed ? origBackLabel : origFrontLabel;
+    const showFrontSubType = isReversed ? 'back' : 'front';
+
+    const showBackText = isReversed ? card.front : card.back;
+    const showBackImg = isReversed ? card.frontImage : card.backImage;
+    const showBackLabel = isReversed ? origFrontLabel : origBackLabel;
+    const showBackSubType = isReversed ? 'front' : 'back';
+
+    const deckBadge = isMistake
+      ? '<span class="fc-pill is-mistake">⚠️ Lỗi sai</span>'
+      : '<span class="fc-pill is-theory">📘 Lý thuyết</span>';
+    const reverseBadge = isReversed
+      ? '<span class="fc-pill is-cram-tag">⇄ Đảo mặt</span>'
+      : '';
+    const pathText = card.nodePathHint || resolveBranchLabel(card.subjectKey, card.nodeId);
+    const tagsHtml = Array.isArray(card.tags) && card.tags.length
+      ? card.tags.map((t) => `<span class="fc-tag">#${esc(t)}</span>`).join('')
+      : '';
+
+    const frontImgHtml = showFrontImg
+      ? `<div class="fc-study-img-wrap"><img src="${esc(showFrontImg)}" class="fc-study-img" data-fc-zoom-src="${esc(showFrontImg)}" data-fc-zoom-title="Ảnh ${isReversed ? 'mặt sau' : 'mặt trước'}" alt="Ảnh minh họa" /></div>`
+      : '';
+    const backImgHtml = showBackImg
+      ? `<div class="fc-study-img-wrap"><img src="${esc(showBackImg)}" class="fc-study-img" data-fc-zoom-src="${esc(showBackImg)}" data-fc-zoom-title="Ảnh ${isReversed ? 'mặt trước' : 'mặt sau'}" alt="Ảnh minh họa" /></div>`
+      : '';
+
+    const hintBlockHtml = hasHint
+      ? `<div class="fc-study-hint-box ${study.hintVisible ? '' : 'hidden'}" id="fc-study-hint-box">
+          <div class="fc-study-hint-label">💡 Gợi ý</div>
+          <div class="fc-face-text">${formatCardContentHtml(card.hint)}</div>
+        </div>`
+      : '';
+
+    const previews = !isCram ? store.previewIntervals(card) : null;
+
+    stage.innerHTML = `
+      <div class="fc-study-meta-row">
+        <div class="fc-study-meta-left">
+          ${deckBadge}
+          ${reverseBadge}
+          ${pathText ? `<span class="fc-study-path" title="${esc(pathText)}">${esc(pathText)}</span>` : ''}
+        </div>
+        ${tagsHtml ? `<div class="fc-tags-wrap">${tagsHtml}</div>` : ''}
+      </div>
+
+      <div class="fc-flip-scene ${isMistake ? 'is-mistake' : 'is-theory'}" id="fc-flip-scene">
+        <div class="fc-flip-card ${study.flipped ? 'is-flipped' : ''}" id="fc-flip-card" data-fc-card-id="${esc(card.id)}">
+          <section class="fc-flip-face is-front is-kind-${showFrontSubType}" aria-hidden="${study.flipped ? 'true' : 'false'}" data-fc-flip-surface="1">
+            <div class="fc-flip-face-head">
+              <span class="fc-flip-label ${isMistake ? (isReversed ? 'is-safe' : 'is-trap') : ''}">${showFrontLabel}</span>
+              <span class="fc-flip-tap-hint">Chạm thẻ để lật</span>
+            </div>
+            <div class="fc-flip-content">
+              <div class="fc-face-text fc-study-text">${formatCardContentHtml(showFrontText)}</div>
+              ${frontImgHtml}
+              ${hintBlockHtml}
+            </div>
+          </section>
+
+          <section class="fc-flip-face is-back is-kind-${showBackSubType}" aria-hidden="${study.flipped ? 'false' : 'true'}" data-fc-flip-surface="1">
+            <div class="fc-flip-face-head">
+              <span class="fc-flip-label ${isMistake ? (isReversed ? 'is-trap' : 'is-safe') : 'is-answer'}">${showBackLabel}</span>
+              <span class="fc-flip-tap-hint">${isCram ? 'Đang ở Ôn tự do' : `EF ${card.srs.easeFactor} · Lần ${card.srs.repetitions}`}</span>
+            </div>
+            <div class="fc-flip-content">
+              <div class="fc-face-text fc-study-text">${formatCardContentHtml(showBackText)}</div>
+              ${backImgHtml}
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <div class="fc-study-actions" id="fc-study-actions">
+        ${buildStudyActionsHtml(card, hasHint, isCram, previews)}
+      </div>
+
+      <div class="fc-study-shortcuts" aria-hidden="true">
+        <span><kbd>Space</kbd> / <kbd>Enter</kbd> ${isCram ? 'Lật / Tiếp' : 'Lật thẻ'}</span>
+        ${!isCram ? '<span><kbd>1</kbd>–<kbd>4</kbd> Đánh giá</span>' : ''}
+        ${hasHint ? '<span><kbd>H</kbd> Gợi ý</span>' : ''}
+        <span><kbd>E</kbd> Sửa</span>
+        <span><kbd>Esc</kbd> Đóng</span>
+      </div>
+    `;
+
+    const token = ++studyMathToken;
+    const cardEl = document.getElementById('fc-flip-card');
+    if (cardEl) {
+      requestAnimationFrame(() => {
+        if (token !== studyMathToken) return;
+        renderMathInScope(cardEl);
+      });
+    }
+  }
+
+  function buildStudyActionsHtml(card, hasHint, isCram, previews) {
+    const hintBtn = hasHint
+      ? `<button type="button" class="fc-study-hint-btn ${study.hintVisible ? 'active' : ''}" id="btn-fc-study-hint" data-fc-study-act="toggle-hint" aria-expanded="${study.hintVisible ? 'true' : 'false'}">💡 ${study.hintVisible ? 'Ẩn gợi ý' : 'Gợi ý'} <kbd class="fc-inline-kbd">H</kbd></button>`
+      : '';
+
+    if (!study.flipped) {
+      return `
+        <div class="fc-study-flip-row">
+          ${hintBtn}
+          <button type="button" class="fc-study-reveal-btn" id="btn-fc-study-flip" data-fc-study-act="flip">
+            👁 Lật xem đáp án <kbd class="fc-inline-kbd">Space</kbd>
+          </button>
+        </div>
+      `;
+    }
+
+    if (isCram) {
+      return `
+        <div class="fc-study-cram-rate-row">
+          <button type="button" class="fc-rate-btn is-again" data-fc-study-act="cram-requeue">
+            <span class="fc-rate-title">↻ Xem lại cuối phiên</span>
+            <span class="fc-rate-sub">Không đổi lịch SM-2</span>
+          </button>
+          <button type="button" class="fc-rate-btn is-easy" data-fc-study-act="cram-pass">
+            <span class="fc-rate-title">✓ Đã qua</span>
+            <span class="fc-rate-sub">Tiếp theo (Space)</span>
+          </button>
+        </div>
+      `;
+    }
+
+    const p = previews || getStore()?.previewIntervals(card);
+    return `
+      <div class="fc-study-rate-grid">
+        <button type="button" class="fc-rate-btn is-again" data-fc-rate="1">
+          <span class="fc-rate-key">1</span>
+          <span class="fc-rate-title">Quên</span>
+          <span class="fc-rate-sub">${esc(p?.[1]?.label || 'Ngay')} · lặp lại</span>
+        </button>
+        <button type="button" class="fc-rate-btn is-hard" data-fc-rate="2">
+          <span class="fc-rate-key">2</span>
+          <span class="fc-rate-title">Khó</span>
+          <span class="fc-rate-sub">${esc(p?.[2]?.label || '1n')}</span>
+        </button>
+        <button type="button" class="fc-rate-btn is-good" data-fc-rate="3">
+          <span class="fc-rate-key">3</span>
+          <span class="fc-rate-title">Ổn</span>
+          <span class="fc-rate-sub">${esc(p?.[3]?.label || '1n')}</span>
+        </button>
+        <button type="button" class="fc-rate-btn is-easy" data-fc-rate="4">
+          <span class="fc-rate-key">4</span>
+          <span class="fc-rate-title">Dễ</span>
+          <span class="fc-rate-sub">${esc(p?.[4]?.label || '4n')}</span>
+        </button>
+      </div>
+    `;
+  }
+
+  function renderStudySummary(stage) {
+    const store = getStore();
+    const isCram = study.mode === 'cram';
+    const elapsedMs = Math.max(0, (study.endedAt || Date.now()) - (study.startedAt || Date.now()));
+    const streak = store ? store.getStreak() : { current: 0 };
+
+    const forgottenCnt = isCram ? study.cramRequeuedIds.size : study.forgottenIds.size;
+    const totalUniqueDone = isCram ? study.cramPassedIds.size : study.doneIds.size;
+
+    const c1 = study.counts[1] || 0;
+    const c2 = study.counts[2] || 0;
+    const c3 = study.counts[3] || 0;
+    const c4 = study.counts[4] || 0;
+    const totalRated = Math.max(1, c1 + c2 + c3 + c4);
+
+    const breakdownHtml = isCram
+      ? `
+        <div class="fc-sum-stats-grid is-cram">
+          <div class="fc-sum-stat is-easy">
+            <div class="fc-sum-stat-val">${study.cramPassedIds.size}</div>
+            <div class="fc-sum-stat-lbl">✓ Đã qua</div>
+          </div>
+          <div class="fc-sum-stat is-again">
+            <div class="fc-sum-stat-val">${study.cramRequeuedIds.size}</div>
+            <div class="fc-sum-stat-lbl">↻ Từng xem lại</div>
+          </div>
+        </div>
+        <div class="fc-sum-note">Chế độ <strong>Ôn tự do</strong> đã bảo toàn nguyên vẹn 100% lịch SM-2 &amp; ngày đến hạn.</div>
+      `
+      : `
+        <div class="fc-sum-dist-bar" aria-label="Phân bố đánh giá">
+          ${c1 > 0 ? `<span class="seg is-again" style="width:${(c1 / totalRated) * 100}%;" title="Quên: ${c1}"></span>` : ''}
+          ${c2 > 0 ? `<span class="seg is-hard" style="width:${(c2 / totalRated) * 100}%;" title="Khó: ${c2}"></span>` : ''}
+          ${c3 > 0 ? `<span class="seg is-good" style="width:${(c3 / totalRated) * 100}%;" title="Ổn: ${c3}"></span>` : ''}
+          ${c4 > 0 ? `<span class="seg is-easy" style="width:${(c4 / totalRated) * 100}%;" title="Dễ: ${c4}"></span>` : ''}
+        </div>
+        <div class="fc-sum-stats-grid">
+          <div class="fc-sum-stat is-again">
+            <div class="fc-sum-stat-val">${c1}</div>
+            <div class="fc-sum-stat-lbl">Quên</div>
+          </div>
+          <div class="fc-sum-stat is-hard">
+            <div class="fc-sum-stat-val">${c2}</div>
+            <div class="fc-sum-stat-lbl">Khó</div>
+          </div>
+          <div class="fc-sum-stat is-good">
+            <div class="fc-sum-stat-val">${c3}</div>
+            <div class="fc-sum-stat-lbl">Ổn</div>
+          </div>
+          <div class="fc-sum-stat is-easy">
+            <div class="fc-sum-stat-val">${c4}</div>
+            <div class="fc-sum-stat-lbl">Dễ</div>
+          </div>
+        </div>
+      `;
+
+    stage.innerHTML = `
+      <div class="fc-study-summary" id="fc-study-summary">
+        <div class="fc-sum-hero">
+          <div class="fc-sum-ico">${isCram ? '🔥' : '🎉'}</div>
+          <h3>${isCram ? 'Hoàn thành phiên Ôn tự do!' : 'Hoàn thành 100% thẻ đến hạn!'}</h3>
+          <p>${isCram
+            ? `Bạn đã ôn xong <strong>${totalUniqueDone}</strong> thẻ trong nhánh này.`
+            : `Bạn đã ghi nhớ xong <strong>${totalUniqueDone}</strong> thẻ (${study.totalActions} lượt đánh giá).`}</p>
+        </div>
+
+        <div class="fc-sum-kpis">
+          <div class="fc-sum-kpi">
+            <span class="fc-kpi-label">Đã ôn</span>
+            <span class="fc-sum-kpi-val">${totalUniqueDone} thẻ</span>
+          </div>
+          <div class="fc-sum-kpi">
+            <span class="fc-kpi-label">Thời lượng</span>
+            <span class="fc-sum-kpi-val">${esc(formatDurationVi(elapsedMs))}</span>
+          </div>
+          <div class="fc-sum-kpi is-streak">
+            <span class="fc-kpi-label">🔥 Streak</span>
+            <span class="fc-sum-kpi-val">${streak.current} ngày</span>
+          </div>
+        </div>
+
+        ${breakdownHtml}
+
+        <div class="fc-sum-actions">
+          ${forgottenCnt > 0 ? `<button type="button" class="fc-act-btn is-study" data-fc-study-act="retry-forgotten">↻ Ôn lại thẻ vừa quên (${forgottenCnt})</button>` : ''}
+          <button type="button" class="fc-act-btn is-cram" data-fc-study-act="switch-cram">🔥 Chuyển sang Ôn tự do</button>
+          <button type="button" class="btn-ghost" data-fc-study-act="close">Đóng</button>
+        </div>
+      </div>
+    `;
+
+    // Trigger soft pastel confetti once when completing 100% due cards in SM-2
+    if (!isCram && study.initialCount > 0 && !study.celebrated) {
+      study.celebrated = true;
+      const summaryEl = document.getElementById('fc-study-summary');
+      requestAnimationFrame(() => {
+        if (root.StudyOSMotion && typeof root.StudyOSMotion.celebrate === 'function') {
+          root.StudyOSMotion.celebrate({ originEl: summaryEl || undefined, intensity: 1 });
+        }
+      });
+    }
+  }
+
+  function renderStudyStage() {
+    const stage = document.getElementById('fc-study-stage');
+    if (!stage) return;
+    syncStudyHeader();
+    renderCramInlineBar();
+
+    if (study.stage === 'cram-setup') {
+      renderStudyCramSetup(stage);
+      return;
+    }
+    if (study.stage === 'empty-due') {
+      renderStudyEmptyDue(stage);
+      return;
+    }
+    if (study.stage === 'summary') {
+      renderStudySummary(stage);
+      return;
+    }
+    renderStudyCardStage(stage);
+  }
+
+  function finishStudySession() {
+    study.stage = 'summary';
+    study.endedAt = Date.now();
+    study.cramBarOpen = false;
+    study.flipped = false;
+    renderStudyStage();
+  }
+
+  function flipStudyCard(forceVal) {
+    if (study.stage !== 'study') return;
+    const next = typeof forceVal === 'boolean' ? forceVal : !study.flipped;
+    study.flipped = next;
+
+    const flipCard = document.getElementById('fc-flip-card');
+    if (flipCard) {
+      flipCard.classList.toggle('is-flipped', next);
+      const front = flipCard.querySelector('.fc-flip-face.is-front');
+      const back = flipCard.querySelector('.fc-flip-face.is-back');
+      if (front) front.setAttribute('aria-hidden', next ? 'true' : 'false');
+      if (back) back.setAttribute('aria-hidden', next ? 'false' : 'true');
+    }
+
+    const card = getActiveStudyCard();
+    const actionsEl = document.getElementById('fc-study-actions');
+    if (actionsEl && card) {
+      const hasHint = Boolean(String(card.hint || '').trim());
+      const isCram = study.mode === 'cram';
+      const previews = !isCram ? getStore()?.previewIntervals(card) : null;
+      actionsEl.innerHTML = buildStudyActionsHtml(card, hasHint, isCram, previews);
+    }
+  }
+
+  function toggleStudyHint(forceVal) {
+    if (study.stage !== 'study') return;
+    const card = getActiveStudyCard();
+    if (!card || !String(card.hint || '').trim()) return;
+    const next = typeof forceVal === 'boolean' ? forceVal : !study.hintVisible;
+    study.hintVisible = next;
+
+    const hintBox = document.getElementById('fc-study-hint-box');
+    if (hintBox) {
+      hintBox.classList.toggle('hidden', !next);
+      if (next) renderMathInScope(hintBox);
+    }
+    const hintBtn = document.getElementById('btn-fc-study-hint');
+    if (hintBtn) {
+      hintBtn.classList.toggle('active', next);
+      hintBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+      hintBtn.innerHTML = `💡 ${next ? 'Ẩn gợi ý' : 'Gợi ý'} <kbd class="fc-inline-kbd">H</kbd>`;
+    }
+  }
+
+  function advanceToNextStudyCard() {
+    const store = getStore();
+    study.cursor += 1;
+    study.flipped = false;
+    study.hintVisible = Boolean(store?.getSettings?.().showHintByDefault);
+    if (study.cursor >= study.queue.length || !getActiveStudyCard()) {
+      finishStudySession();
+      return;
+    }
+    renderStudyStage();
+  }
+
+  function rateStudyCard(quality) {
+    if (study.stage !== 'study' || study.mode !== 'sm2' || !study.flipped || study.isAdvancing) return false;
+    const store = getStore();
+    const card = getActiveStudyCard();
+    if (!store || !card) return false;
+
+    const q = Math.max(1, Math.min(4, Math.round(Number(quality) || 3)));
+    study.isAdvancing = true;
+    study.internalUpdate = true;
+    let res = null;
+    try {
+      res = store.reviewCard(card.id, q);
+    } finally {
+      study.internalUpdate = false;
+    }
+
+    study.counts[q] = (study.counts[q] || 0) + 1;
+    study.totalActions += 1;
+
+    if (q === 1) {
+      // Quên: re-queue at end of this session until recalled
+      study.forgottenIds.add(card.id);
+      study.queue.push(card.id);
+      const remaining = study.queue.length - study.cursor - 1;
+      notifyToast(
+        remaining > 0
+          ? 'Đã đưa thẻ Quên về cuối hàng đợi để ôn lại.'
+          : 'Hãy xem lại thẻ này ngay nhé!',
+        { type: 'warn', durationMs: 1800 }
+      );
+    } else {
+      study.doneIds.add(card.id);
+    }
+
+    setTimeout(() => {
+      study.isAdvancing = false;
+    }, 90);
+    advanceToNextStudyCard();
+    return Boolean(res);
+  }
+
+  function cramPassCard() {
+    if (study.stage !== 'study' || study.mode !== 'cram' || study.isAdvancing) return;
+    const card = getActiveStudyCard();
+    if (!card) {
+      finishStudySession();
+      return;
+    }
+    study.isAdvancing = true;
+    study.cramPassedIds.add(card.id);
+    study.totalActions += 1;
+    setTimeout(() => {
+      study.isAdvancing = false;
+    }, 80);
+    advanceToNextStudyCard();
+  }
+
+  function cramRequeueCard() {
+    if (study.stage !== 'study' || study.mode !== 'cram' || study.isAdvancing) return;
+    const card = getActiveStudyCard();
+    if (!card) {
+      finishStudySession();
+      return;
+    }
+    study.isAdvancing = true;
+    study.cramRequeuedIds.add(card.id);
+    study.queue.push(card.id);
+    study.totalActions += 1;
+    notifyToast('Đã đưa thẻ về cuối phiên Ôn tự do.', { type: 'info', durationMs: 1600 });
+    setTimeout(() => {
+      study.isAdvancing = false;
+    }, 80);
+    advanceToNextStudyCard();
+  }
+
+  function startCramQueueFromOpts() {
+    const store = getStore();
+    if (!store) return false;
+    const candidates = getCramCandidateCards(study.cramOpts);
+    if (!candidates.length) {
+      notifyToast('Không có thẻ nào khớp bộ lọc Ôn tự do này.', { type: 'warn' });
+      return false;
+    }
+    let ids = candidates.map((c) => c.id);
+    if (study.cramOpts.shuffle) {
+      ids = shuffleArray(ids);
+    }
+    study.stage = 'study';
+    study.mode = 'cram';
+    study.queue = ids;
+    study.cursor = 0;
+    study.initialCount = ids.length;
+    study.doneIds = new Set();
+    study.forgottenIds = new Set();
+    study.cramPassedIds = new Set();
+    study.cramRequeuedIds = new Set();
+    study.counts = { 1: 0, 2: 0, 3: 0, 4: 0 };
+    study.totalActions = 0;
+    study.startedAt = Date.now();
+    study.endedAt = 0;
+    study.flipped = false;
+    study.hintVisible = Boolean(store.getSettings?.().showHintByDefault);
+    study.celebrated = false;
+    study.cramBarOpen = false;
+    renderStudyStage();
+    focusStudyBox();
+    return true;
+  }
+
+  function focusStudyBox() {
+    try {
+      const box = document.querySelector('#modal-fc-study .fc-study-box');
+      if (box && typeof box.focus === 'function') {
+        box.focus({ preventScroll: true });
+      }
+    } catch {}
+  }
+
+  function openStudySession(options = {}) {
+    if (!ui.initialized) init();
+    const store = getStore();
+    if (!store) return false;
+
+    const opts = (options && typeof options === 'object') ? options : {};
+    const mode = opts.mode === 'cram' ? 'cram' : 'sm2';
+    const settings = store.getSettings ? store.getSettings() : { cramShuffle: true, showHintByDefault: false };
+
+    study.mode = mode;
+    study.subjectKey = opts.subjectKey !== undefined ? (opts.subjectKey || ui.subjectKey) : ui.subjectKey;
+    study.nodeId = opts.nodeId !== undefined ? (opts.nodeId || '') : ui.nodeId;
+    study.customCardIds = Array.isArray(opts.customCardIds) && opts.customCardIds.length
+      ? opts.customCardIds.slice()
+      : null;
+    study.customLabel = opts.customLabel || '';
+    study.branchLabel = resolveBranchLabel(study.subjectKey, study.nodeId);
+
+    study.cramOpts = {
+      includeDescendants: typeof opts.includeDescendants === 'boolean' ? opts.includeDescendants : ui.includeDescendants,
+      deckType: (opts.deckType === 'theory' || opts.deckType === 'mistake' || opts.deckType === 'all') ? opts.deckType : ui.deckFilter,
+      levelFilter: opts.levelFilter === 'weak' ? 'weak' : 'all',
+      shuffle: typeof opts.shuffle === 'boolean' ? opts.shuffle : (settings.cramShuffle !== false),
+      reverse: Boolean(opts.reverse)
+    };
+    study.cramBarOpen = false;
+    study.doneIds = new Set();
+    study.forgottenIds = new Set();
+    study.cramPassedIds = new Set();
+    study.cramRequeuedIds = new Set();
+    study.counts = { 1: 0, 2: 0, 3: 0, 4: 0 };
+    study.totalActions = 0;
+    study.startedAt = Date.now();
+    study.endedAt = 0;
+    study.flipped = false;
+    study.hintVisible = Boolean(settings.showHintByDefault);
+    study.celebrated = false;
+    study.open = true;
+
+    const modal = document.getElementById('modal-fc-study');
+
+    if (mode === 'cram') {
+      if (opts.skipSetup) {
+        if (!startCramQueueFromOpts()) {
+          study.stage = 'cram-setup';
+        }
+      } else {
+        study.stage = 'cram-setup';
+        study.queue = [];
+        study.cursor = 0;
+        study.initialCount = 0;
+        renderStudyStage();
+      }
+      openModalEl(modal);
+      focusStudyBox();
+      return true;
+    }
+
+    // SM-2 Mode
+    let dueIds = [];
+    if (study.customCardIds) {
+      dueIds = study.customCardIds.filter((cid) => Boolean(store.getCard(cid)));
+    } else {
+      const dueCards = store.getDueQueue({
+        subjectKey: study.subjectKey,
+        nodeId: study.nodeId,
+        includeDescendants: study.nodeId === ORPHAN_NODE_ID ? false : study.cramOpts.includeDescendants !== false,
+        deckType: study.cramOpts.deckType || 'all',
+        orphansOnly: study.nodeId === ORPHAN_NODE_ID
+      });
+      dueIds = dueCards.map((c) => c.id);
+    }
+
+    if (!dueIds.length) {
+      study.stage = 'empty-due';
+      study.queue = [];
+      study.cursor = 0;
+      study.initialCount = 0;
+    } else {
+      study.stage = 'study';
+      study.queue = dueIds;
+      study.cursor = 0;
+      study.initialCount = dueIds.length;
+    }
+
+    renderStudyStage();
+    openModalEl(modal);
+    focusStudyBox();
+    return true;
+  }
+
+  function closeStudySession() {
+    study.open = false;
+    study.cramBarOpen = false;
+    closeModalEl(document.getElementById('modal-fc-study'));
+  }
+
+  // Extensible hooks for Phase 3 & Phase 4
+  function handleStudyClick(mode) {
+    openStudySession({
+      mode,
+      subjectKey: ui.subjectKey,
+      nodeId: ui.nodeId,
+      includeDescendants: ui.includeDescendants,
+      deckType: ui.deckFilter
+    });
   }
 
   function handleAiHubClick() {
@@ -1866,6 +2763,189 @@
       document.getElementById('btn-fc-img-preview-close')?.addEventListener('click', () => closeModalEl(imgModal));
     }
 
+    // Study session modal (#modal-fc-study)
+    const studyModal = document.getElementById('modal-fc-study');
+    if (studyModal && !studyModal.dataset.fcBound) {
+      studyModal.dataset.fcBound = '1';
+
+      document.getElementById('btn-fc-study-close')?.addEventListener('click', closeStudySession);
+      document.getElementById('btn-fc-study-cram-toggle')?.addEventListener('click', () => {
+        if (study.mode !== 'cram') return;
+        study.cramBarOpen = !study.cramBarOpen;
+        syncStudyHeader();
+        renderCramInlineBar();
+      });
+      document.getElementById('btn-fc-study-edit')?.addEventListener('click', () => {
+        const card = getActiveStudyCard();
+        if (card) openEditor(card.id);
+      });
+
+      studyModal.addEventListener('click', (e) => {
+        // Cram segment buttons (both setup & inline bar)
+        const segBtn = e.target.closest('[data-cram-field]');
+        if (segBtn) {
+          const field = segBtn.dataset.cramField;
+          const val = segBtn.dataset.cramVal;
+          if (field && val !== undefined) {
+            study.cramOpts[field] = val;
+            if (study.stage === 'cram-setup') {
+              renderStudyStage();
+            } else {
+              renderCramInlineBar();
+            }
+          }
+          return;
+        }
+
+        if (e.target.closest('#btn-fc-cram-start') || e.target.closest('#btn-fc-cram-apply')) {
+          startCramQueueFromOpts();
+          return;
+        }
+
+        const rateBtn = e.target.closest('[data-fc-rate]');
+        if (rateBtn) {
+          rateStudyCard(Number(rateBtn.dataset.fcRate));
+          return;
+        }
+
+        const zoomImg = e.target.closest('[data-fc-zoom-src]');
+        if (zoomImg) {
+          e.stopPropagation();
+          openImagePreview(zoomImg.dataset.fcZoomSrc, zoomImg.dataset.fcZoomTitle || 'Ảnh minh họa');
+          return;
+        }
+
+        const actEl = e.target.closest('[data-fc-study-act]');
+        if (actEl) {
+          const act = actEl.dataset.fcStudyAct;
+          if (act === 'close') {
+            closeStudySession();
+          } else if (act === 'flip') {
+            flipStudyCard();
+          } else if (act === 'toggle-hint') {
+            toggleStudyHint();
+          } else if (act === 'cram-pass') {
+            cramPassCard();
+          } else if (act === 'cram-requeue') {
+            cramRequeueCard();
+          } else if (act === 'add-card') {
+            closeStudySession();
+            openEditor(null);
+          } else if (act === 'switch-cram') {
+            openStudySession({
+              mode: 'cram',
+              subjectKey: study.subjectKey,
+              nodeId: study.nodeId,
+              includeDescendants: study.cramOpts.includeDescendants,
+              deckType: study.cramOpts.deckType,
+              levelFilter: 'all',
+              shuffle: study.cramOpts.shuffle,
+              reverse: study.cramOpts.reverse
+            });
+          } else if (act === 'retry-forgotten') {
+            const isCram = study.mode === 'cram';
+            const ids = isCram ? Array.from(study.cramRequeuedIds) : Array.from(study.forgottenIds);
+            if (!ids.length) return;
+            openStudySession({
+              mode: isCram ? 'cram' : 'sm2',
+              skipSetup: true,
+              subjectKey: study.subjectKey,
+              nodeId: study.nodeId,
+              includeDescendants: study.cramOpts.includeDescendants,
+              deckType: 'all',
+              customCardIds: ids,
+              customLabel: `Ôn lại thẻ vừa quên (${ids.length})`,
+              shuffle: isCram ? study.cramOpts.shuffle : false,
+              reverse: isCram ? study.cramOpts.reverse : false
+            });
+          }
+          return;
+        }
+
+        // Click on card surface flips the card (ignore links, buttons, images, or active text selection)
+        const flipSurface = e.target.closest('[data-fc-flip-surface]');
+        if (flipSurface && study.stage === 'study') {
+          if (e.target.closest('button, a, img, input, textarea, select, kbd')) return;
+          const sel = root.getSelection ? String(root.getSelection() || '').trim() : '';
+          if (sel) return;
+          flipStudyCard();
+        }
+      });
+
+      studyModal.addEventListener('change', (e) => {
+        const cb = e.target.closest('[data-cram-check]');
+        if (!cb) return;
+        const field = cb.dataset.cramCheck;
+        if (!field) return;
+        study.cramOpts[field] = Boolean(cb.checked);
+        if (field === 'shuffle') {
+          getStore()?.updateSettings?.({ cramShuffle: Boolean(cb.checked) });
+        }
+        if (study.stage === 'cram-setup') {
+          renderStudyStage();
+        } else {
+          renderCramInlineBar();
+        }
+      });
+    }
+
+    // Global PC keyboard shortcuts for #modal-fc-study
+    if (!root.__fcStudyKeyBound) {
+      root.__fcStudyKeyBound = true;
+      document.addEventListener('keydown', (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (!isStudyModalTop()) return;
+
+        const target = e.target;
+        const isEditable = Boolean(
+          target &&
+          (target.isContentEditable ||
+            (typeof target.closest === 'function' && target.closest('input, textarea, select, [contenteditable="true"]')))
+        );
+        if (isEditable) return;
+
+        if (study.stage !== 'study') return;
+
+        const key = e.key;
+        const lower = typeof key === 'string' ? key.toLowerCase() : '';
+
+        if (key === ' ' || key === 'Enter') {
+          // Don't double-fire if user pressed Space/Enter while focusing a button/link
+          if (target && typeof target.closest === 'function' && target.closest('button, a')) return;
+          e.preventDefault();
+          if (study.mode === 'cram' && study.flipped) {
+            cramPassCard();
+          } else {
+            flipStudyCard();
+          }
+          return;
+        }
+
+        if (study.mode === 'sm2' && study.flipped && (key === '1' || key === '2' || key === '3' || key === '4')) {
+          e.preventDefault();
+          rateStudyCard(Number(key));
+          return;
+        }
+
+        if (lower === 'h') {
+          const card = getActiveStudyCard();
+          if (card && String(card.hint || '').trim()) {
+            e.preventDefault();
+            toggleStudyHint();
+          }
+          return;
+        }
+
+        if (lower === 'e') {
+          const card = getActiveStudyCard();
+          if (card) {
+            e.preventDefault();
+            openEditor(card.id);
+          }
+        }
+      });
+    }
+
     // Cross-module reactive events
     root.addEventListener('studyos:flashcards-changed', () => {
       refreshDueBadge();
@@ -1875,6 +2955,15 @@
         renderTreeSidebar();
         renderBranchHeaderAndKpis();
         renderCardList();
+      }
+      // Keep active study card synced when edited/deleted via #modal-fc-editor
+      if (!study.internalUpdate && study.open) {
+        const studyModalEl = document.getElementById('modal-fc-study');
+        if (studyModalEl && !studyModalEl.classList.contains('hidden')) {
+          if (study.stage === 'study' || study.stage === 'cram-setup') {
+            renderStudyStage();
+          }
+        }
       }
     });
 
@@ -1938,6 +3027,13 @@
     openQuickAddNode,
     openMoveOrphanModal,
     openImagePreview,
+    openStudySession,
+    closeStudySession,
+    flipStudyCard,
+    rateStudyCard,
+    toggleStudyHint,
+    cramPassCard,
+    cramRequeueCard,
     setSubject,
     selectNode,
     openFlashcardsForNode,
@@ -1951,6 +3047,19 @@
       deckFilter: ui.deckFilter,
       statusFilter: ui.statusFilter,
       searchQuery: ui.searchQuery
+    }),
+    getStudyState: () => ({
+      open: study.open,
+      stage: study.stage,
+      mode: study.mode,
+      cursor: study.cursor,
+      queueLength: study.queue.length,
+      initialCount: study.initialCount,
+      flipped: study.flipped,
+      hintVisible: study.hintVisible,
+      counts: { ...study.counts },
+      forgottenCount: study.forgottenIds.size,
+      cramOpts: { ...study.cramOpts }
     })
   };
 
