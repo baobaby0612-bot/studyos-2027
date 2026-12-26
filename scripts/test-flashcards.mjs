@@ -348,6 +348,21 @@ test('parseAiFlashcardsJson handles clean JSON, markdown fences, single-backslas
   const syntaxRes = fc.parseAiFlashcardsJson('{"cards": [{"front": "A",}]}');
   assert.equal(syntaxRes.ok, false);
   assert.ok(syntaxRes.errors[0].includes('JSON không hợp lệ'));
+
+  // Optional nodeId / nodePath routing fields & backward compatibility
+  assert.equal(cleanRes.cards[0].nodeId, '');
+  assert.equal(cleanRes.cards[0].nodePath, '');
+  const routedRes = fc.parseAiFlashcardsJson(JSON.stringify({
+    cards: [
+      { deckType: 'mistake', front: 'Sai dấu $a$', back: 'Đổi dấu', nodeId: 't_cuc_tri', nodePath: 'Đạo hàm › Cực trị' },
+      { deckType: 'theory', front: 'Công thức $b$', back: '$b=1$', topicId: 't_tich_phan', topicPath: 'Tích phân' }
+    ]
+  }));
+  assert.equal(routedRes.ok, true);
+  assert.equal(routedRes.cards[0].nodeId, 't_cuc_tri');
+  assert.equal(routedRes.cards[0].nodePath, 'Đạo hàm › Cực trị');
+  assert.equal(routedRes.cards[1].nodeId, 't_tich_phan');
+  assert.equal(routedRes.cards[1].nodePath, 'Tích phân');
 });
 
 // 5. detectDuplicates

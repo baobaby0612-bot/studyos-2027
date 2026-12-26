@@ -87,8 +87,8 @@
     ctxLesson: '',
     ctxSubtopic: '',
     sourceType: 'image', // 'image' | 'video' | 'mistake'
-    deckMode: 'both', // 'theory' | 'mistake' | 'both'
-    detailLevel: 'standard', // 'concise' | 'standard' | 'deep'
+    deckMode: 'theory', // 'theory' | 'mistake' | 'both'
+    detailLevel: 'concise', // 'concise' | 'standard' | 'deep'
     cardCountPreset: 'auto', // 'auto' | '5' | '10' | '15' | '20' | 'custom'
     cardCountCustom: 12,
     autoSubtopic: true,
@@ -1781,9 +1781,9 @@
                     <span class="fc-ai-sec-title">3. Loại bộ thẻ cần tạo</span>
                   </div>
                   <div class="fc-ai-seg-row" id="fc-ai-deck-mode-row">
-                    <button type="button" class="fc-ai-seg-btn" data-ai-deck-mode="theory">📘 Chỉ Lý thuyết</button>
+                    <button type="button" class="fc-ai-seg-btn active" data-ai-deck-mode="theory">📘 Chỉ Lý thuyết</button>
                     <button type="button" class="fc-ai-seg-btn" data-ai-deck-mode="mistake">⚠️ Chỉ Lỗi sai</button>
-                    <button type="button" class="fc-ai-seg-btn active" data-ai-deck-mode="both">✨ Cả 2 bộ</button>
+                    <button type="button" class="fc-ai-seg-btn" data-ai-deck-mode="both">✨ Cả 2 bộ</button>
                   </div>
                 </div>
 
@@ -1792,8 +1792,8 @@
                     <span class="fc-ai-sec-title">4. Mức độ chi tiết</span>
                   </div>
                   <div class="fc-ai-seg-row" id="fc-ai-detail-row">
-                    <button type="button" class="fc-ai-seg-btn" data-ai-detail="concise">Cô đọng công thức</button>
-                    <button type="button" class="fc-ai-seg-btn active" data-ai-detail="standard">Chuẩn HSG / TN</button>
+                    <button type="button" class="fc-ai-seg-btn active" data-ai-detail="concise">Cô đọng công thức</button>
+                    <button type="button" class="fc-ai-seg-btn" data-ai-detail="standard">Chuẩn HSG / TN</button>
                     <button type="button" class="fc-ai-seg-btn" data-ai-detail="deep">Phân tích sâu bẫy</button>
                   </div>
                 </div>
@@ -3786,7 +3786,96 @@
     return n >= 1 && n <= 50 ? n : null;
   }
 
+  function getValidTopicOptionsForSubject(subjectKey) {
+    const sub = getSubjectById(subjectKey);
+    if (!sub || !Array.isArray(sub.topics)) return [];
+    const hiddenSet = getHiddenNodeSet();
+    const out = [];
+    function walk(nodes, depth, pathNames) {
+      if (!Array.isArray(nodes) || depth > MAX_TREE_DEPTH) return;
+      nodes.forEach((n) => {
+        if (!n || !n.id) return;
+        if (isExamKindNode(n)) return;
+        if (hiddenSet && hiddenSet.has(n.id)) return;
+        const name = String(n.name || 'Không tên').trim() || 'Không tên';
+        const curPath = pathNames.concat([name]);
+        out.push({
+          id: String(n.id),
+          name,
+          depth,
+          pathLabel: curPath.join(' › '),
+          node: n
+        });
+        if (Array.isArray(n.subtopics) && n.subtopics.length) {
+          walk(n.subtopics, depth + 1, curPath);
+        }
+      });
+    }
+    walk(sub.topics, 1, []);
+    return out;
+  }
+
+  function buildSubjectSyllabusForPrompt(subjectKey) {
+    const sub = getSubjectById(subjectKey);
+    const subjectName = sub ? String(sub.name || 'Môn học') : 'Môn học';
+    const items = getValidTopicOptionsForSubject(subjectKey);
+    if (!items.length) {
+      return { text: '', count: 0, totalCount: 0, truncated: false, subjectName };
+    }
+    const MAX_PROMPT_NODES = 250;
+    const truncated = items.length > MAX_PROMPT_NODES;
+    const sliced = truncated ? items.slice(0, MAX_PROMPT_NODES) : items;
+    const lines = sliced.map((it) => {
+      const indent = '  '.repeat(Math.max(0, it.depth - 1));
+      return `${indent}- [${it.id}] ${it.name}`;
+    });
+    if (truncated) {
+      lines.push(`... (đã rút gọn ở ${MAX_PROMPT_NODES}/${items.length} mục đầu để prompt gọn nhẹ)`);
+    }
+    return {
+      text: lines.join('\n'),
+      count: sliced.length,
+      totalCount: items.length,
+      truncated,
+      subjectName
+    };
+  }
+
+  function resolveAiCardTargetNode(subjectKey, rawNodeId, rawNodePath) {
+    const items = getValidTopicOptionsForSubject(subjectKey);
+    if (!items.length) return '';
+    const cleanId = String(rawNodeId || '').trim();
+    if (cleanId) {
+      const exact = items.find((it) => it.id === cleanId);
+      if (exact) return exact.id;
+    }
+    const cleanPath = String(rawNodePath || '').trim();
+    const candidates = [];
+    if (cleanPath) {
+      const parts = cleanPath.split(/[›>/]+/).map((p) => p.trim()).filter(Boolean);
+      if (parts.length) candidates.push(parts[parts.length - 1]);
+      candidates.push(cleanPath);
+    }
+    if (cleanId) candidates.push(cleanId);
+
+    for (let i = 0; i < candidates.length; i++) {
+      const norm = normalizeText(candidates[i]);
+      if (!norm) continue;
+      // Prefer exact normalized node name match (deepest match wins when tied? keep first deepest)
+      let best = null;
+      for (let j = 0; j < items.length; j++) {
+        const it = items[j];
+        if (normalizeText(it.name) === norm || normalizeText(it.pathLabel) === norm) {
+          if (!best || it.depth > best.depth) best = it;
+        }
+      }
+      if (best) return best.id;
+    }
+    return '';
+  }
+
   function buildAiFlashcardPrompt(options = {}) {
+    const activeSubjectKey = options.subjectKey || aiHub.impSubjectKey || ui.subjectKey;
     const o = Object.assign({
       subject: aiHub.ctxSubject || 'Toán TN THPT',
       topic: aiHub.ctxTopic || '',
@@ -3794,8 +3883,8 @@
       lesson: aiHub.ctxLesson || '',
       subtopic: aiHub.ctxSubtopic || '',
       sourceType: aiHub.sourceType || 'image',
-      deckMode: aiHub.deckMode || 'both',
-      detailLevel: aiHub.detailLevel || 'standard',
+      deckMode: aiHub.deckMode || 'theory',
+      detailLevel: aiHub.detailLevel || 'concise',
       cardCountPreset: aiHub.cardCountPreset || 'auto',
       cardCountCustom: aiHub.cardCountCustom || 12,
       autoSubtopic: aiHub.autoSubtopic !== false,
@@ -3803,6 +3892,9 @@
     }, options || {});
 
     const subjectLabel = String(o.subject || 'Toán / Vật lí / Hóa học').trim() || 'Toán / Vật lí / Hóa học';
+    const syllabus = o.sourceType === 'mistake' ? buildSubjectSyllabusForPrompt(activeSubjectKey) : null;
+    const hasSyllabus = Boolean(syllabus && syllabus.count > 0);
+
     const ctxLines = [
       `- Môn học: ${subjectLabel}`,
       `- Chuyên đề (Tầng 1): ${String(o.topic || '').trim() || '(theo tài liệu đính kèm)'}`,
@@ -3826,13 +3918,17 @@
       ].join('\n');
     } else if (o.sourceType === 'mistake') {
       sourceTitle = 'Ảnh bài làm bị sai / Đề kiểm tra';
-      sourceBlock = [
+      const mistakeLines = [
         '### HƯỚNG DẪN XỬ LÝ NGUỒN (ẢNH BÀI LÀM SAI / ĐỀ KIỂM TRA):',
         '- Đọc kỹ cả đề bài gốc lẫn phần bài làm sai / chỗ giáo viên gạch đỏ, chấm sai của học sinh.',
         '- Xác định **chính xác nguyên nhân gốc rễ gây sai** (thiếu điều kiện xác định, nhầm dấu, sai đơn vị, quên trường hợp biên, đọc nhầm đề, chọn nhầm công thức, hoặc biến đổi sai).',
         '- Tạo thẻ `mistake` theo cấu trúc bắt buộc: Mặt trước mô tả **bẫy / tình huống sai cụ thể** (ngắn gọn, kích hoạt phản xạ phát hiện lỗi), Mặt sau chỉ rõ **vì sao sai + cách tránh + công thức/bước làm đúng** (có thể kèm 1 ví dụ cực ngắn minh họa).',
-        '- Chỉ tạo thêm thẻ `theory` nếu người dùng chọn chế độ có lý thuyết (nhắc lại đúng phần công thức/định lý nền đang bị hổng).'
-      ].join('\n');
+        '- Nếu người dùng chọn chế độ có lý thuyết, tạo thẻ `theory` nhắc lại ngắn gọn đúng công thức/định lý nền đang bị hổng (mỗi công thức 1 thẻ riêng).'
+      ];
+      if (hasSyllabus) {
+        mistakeLines.push('- **BẮT BUỘC PHÂN LOẠI CHUYÊN ĐỀ**: Với MỖI câu làm sai trong ảnh, hãy đối chiếu mục lục bên dưới, chọn đúng chuyên đề/bài học cụ thể nhất và ghi chính xác mã ID trong ngoặc vuông `[...]` vào trường `"nodeId"` của thẻ đó (nếu không khớp mục nào thì để `"nodeId": ""`).');
+      }
+      sourceBlock = mistakeLines.join('\n');
     } else {
       sourceTitle = 'Ảnh chụp vở / SGK / Slide bài giảng';
       sourceBlock = [
@@ -3843,6 +3939,16 @@
         '- Tự chuyển các bảng / sơ đồ / dòng ghi chép rời rạc thành câu hỏi gợi nhớ súc tích theo nguyên tắc Active Recall.'
       ].join('\n');
     }
+
+    const syllabusBlock = hasSyllabus
+      ? [
+        `### MỤC LỤC CÁC CHUYÊN ĐỀ CỦA MÔN ${syllabus.subjectName} (BẮT BUỘC PHÂN LOẠI):`,
+        'Dưới đây là toàn bộ cây chuyên đề hiện có (đã lọc bỏ mục Đề thi). Hãy tự động gắn mỗi thẻ vào đúng ID `[...]` cụ thể nhất (ưu tiên Bài / Chương sát nhất với câu hỏi):',
+        '```text',
+        syllabus.text,
+        '```'
+      ].join('\n')
+      : '';
 
     let deckBlock = '';
     if (o.deckMode === 'theory') {
@@ -3878,26 +3984,34 @@
       ? `\n### GHI CHÚ RIÊNG TỪ HỌC SINH:\n- ${extraNote}\n`
       : '';
 
+    const sampleNodeId = hasSyllabus
+      ? (getValidTopicOptionsForSubject(activeSubjectKey)[0]?.id || 'node_id_tu_muc_luc')
+      : '';
+
     const exampleCards = [];
     if (o.deckMode === 'theory' || o.deckMode === 'both') {
-      exampleCards.push({
+      const theoryCard = {
         deckType: 'theory',
         subtopic: String(o.subtopic || 'Dấu hiệu 2 tìm cực trị').trim() || 'Dấu hiệu 2 tìm cực trị',
-        front: 'Nêu **dấu hiệu 2** để tìm cực trị của hàm số $y = f(x)$ tại điểm $x_0$?',
-        back: "Giả sử $f$ có đạo hàm cấp hai liên tục quanh $x_0$ và $f'(x_0) = 0$:\n- Nếu $f''(x_0) > 0 \\Rightarrow$ $x_0$ là **điểm cực tiểu**.\n- Nếu $f''(x_0) < 0 \\Rightarrow$ $x_0$ là **điểm cực đại**.\n- Nếu $f''(x_0) = 0 \\Rightarrow$ **chưa kết luận được** (phải quay về dấu hiệu 1).",
-        hint: 'Nhớ điều kiện $f\'\'(x_0) \\neq 0$ để kết luận.',
+        front: 'Khi $f\'(x_0) = 0$ và $f\'\'(x_0) > 0$ thì $x_0$ là cực đại hay cực tiểu?',
+        back: '$x_0$ là **điểm cực tiểu**.',
+        hint: 'Dấu dương → đáy (tiểu).',
         tags: ['cuc-tri', 'dao-ham']
-      });
+      };
+      if (hasSyllabus) theoryCard.nodeId = sampleNodeId;
+      exampleCards.push(theoryCard);
     }
     if (o.deckMode === 'mistake' || o.deckMode === 'both') {
-      exampleCards.push({
+      const mistakeCard = {
         deckType: 'mistake',
         subtopic: String(o.subtopic || 'Điều kiện cần cực trị').trim() || 'Điều kiện cần cực trị',
-        front: "Bẫy: Nếu $f'(x_0) = 0$ thì kết luận $x_0$ là điểm cực trị của hàm số đúng không?",
-        back: "**SAI!** Điều kiện cần chưa phải điều kiện đủ.\n- Phản ví dụ: $f(x) = x^3$ có $f'(0) = 0$ nhưng không có cực trị tại $0$.\n- **Cách tránh**: Phải kiểm tra $f'(x)$ **đổi dấu** qua $x_0$ (hoặc $f''(x_0) \\neq 0$).",
-        hint: 'Kiểm tra sự đổi dấu của $f\'(x)$ qua $x_0$.',
+        front: "Bẫy: Nếu $f'(x_0) = 0$ thì kết luận $x_0$ là điểm cực trị đúng không?",
+        back: "**SAI!** Phải kiểm tra $f'(x)$ **đổi dấu** qua $x_0$ (phản ví dụ: $f(x) = x^3$ tại $x=0$).",
+        hint: 'Kiểm tra đổi dấu $f\'(x)$.',
         tags: ['bay-thuong-gap', 'dieu-kien-du']
-      });
+      };
+      if (hasSyllabus) mistakeCard.nodeId = sampleNodeId;
+      exampleCards.push(mistakeCard);
     }
 
     const exampleJson = JSON.stringify({
@@ -3910,6 +4024,20 @@
       cards: exampleCards
     }, null, 2);
 
+    const fieldDocs = [
+      '   - `"deckType"`: chỉ nhận `"theory"` (Lý thuyết) hoặc `"mistake"` (Lỗi sai hay mắc).',
+      '   - `"subtopic"`: tên mục nhỏ ngắn gọn (hoặc `""`).'
+    ];
+    if (hasSyllabus) {
+      fieldDocs.push('   - `"nodeId"`: mã ID chính xác lấy trong `[...]` của mục lục chuyên đề ở trên (hoặc `""` nếu không khớp mục nào).');
+    }
+    fieldDocs.push(
+      '   - `"front"`: câu hỏi / tình huống gợi nhớ (bắt buộc, hỗ trợ `$...$` và `**đậm**`).',
+      '   - `"back"`: câu trả lời cô đọng / cách tránh & làm đúng (bắt buộc, hỗ trợ `$...$`, `$$...$$`, xuống dòng `\\n`).',
+      '   - `"hint"`: gợi ý ngắn (có thể `""`).',
+      '   - `"tags"`: mảng 1–4 từ khóa không dấu/viết thường nối gạch ngang (VD: `["cuc-tri", "bay-thuong-gap"]`).'
+    );
+
     return [
       `Bạn là **Chuyên gia sư phạm ${subjectLabel}** luyện thi **Học sinh giỏi TP.HCM** và **Tốt nghiệp THPT 2027**, chuyên thiết kế Flashcard Active Recall & Spaced Repetition (SM-2) chất lượng cao.`,
       '',
@@ -3918,6 +4046,8 @@
       `- Nguồn đầu vào: ${sourceTitle}`,
       '',
       sourceBlock,
+      syllabusBlock ? '' : null,
+      syllabusBlock || null,
       '',
       '### YÊU CẦU BỘ THẺ, MỨC ĐỘ & SỐ LƯỢNG:',
       `- **Loại bộ thẻ**: ${deckBlock}`,
@@ -3927,9 +4057,9 @@
       extraNoteBlock.trimEnd(),
       '',
       '### QUY TẮC SƯ PHẠM BẮT BUỘC (ATOMIC CARD):',
-      '1. **1 thẻ = 1 ý nguyên tử (Atomic Card)**: Không nhồi 3–4 định lý hoặc cả một bài dài vào 1 thẻ. Nếu kiến thức lớn, hãy tách thành nhiều thẻ nhỏ.',
+      '1. **CHIA NHỎ THÀNH NHIỀU THẺ — 1 thẻ = 1 ý nguyên tử**: Bắt buộc tách nhỏ kiến thức thành nhiều thẻ rời; mỗi thẻ chỉ hỏi và trả lời **1 ý / 1 công thức / 1 tính chất / 1 lỗi sai nhỏ nhất**. **TUYỆT ĐỐI KHÔNG bao nguyên một phần kiến thức, cả mục lớn hay gộp 3–4 ý vào chung 1 thẻ flashcard.**',
       '2. **Mặt trước (`front`)** phải hỏi trúng trọng tâm, rõ ràng, buộc não phải tự truy xuất kiến thức (không viết mơ hồ kiểu "Nói về phần A").',
-      '3. **Mặt sau (`back`)** ngắn gọn, chuẩn xác, dễ quét mắt (dùng gạch đầu dòng ngắn, `**in đậm**` từ khóa quan trọng), không chép nguyên đoạn văn dài.',
+      '3. **Mặt sau (`back`)** **cực ngắn gọn (chỉ 1–3 dòng)**, chuẩn xác, dễ quét mắt (dùng `**in đậm**` từ khóa quan trọng), tuyệt đối không chép nguyên đoạn văn dài hay giải thích lan man.',
       '4. **Gợi ý (`hint`)** ngắn gọn (1 cụm định hướng tư duy, không lộ đáp án) hoặc để chuỗi rỗng `""`.',
       '5. Không tạo các thẻ trùng ý hoặc chỉ đổi cách diễn đạt.',
       '',
@@ -3939,12 +4069,7 @@
       '3. **BẮT BUỘC dùng double-backslash trong JSON cho MỌI lệnh LaTeX**: viết `\\\\frac{a}{b}`, `\\\\sqrt{x}`, `\\\\Rightarrow`, `\\\\int`, `\\\\sum`, `\\\\lim`, `\\\\alpha`, `\\\\le`, `\\\\ge`, `\\\\neq`, `\\\\vec{u}`, `\\\\text{...}`. Tuyệt đối **KHÔNG** dùng single backslash (`\\frac`) vì sẽ làm hỏng `JSON.parse`.',
       '4. Bọc mọi công thức toán/lí/hóa trong `$...$` (inline) hoặc `$$...$$` (block). Không dùng ký tự Unicode lỗi thay cho công thức LaTeX.',
       '5. Giải thích các trường bắt buộc trong mỗi phần tử của `"cards"`:',
-      '   - `"deckType"`: chỉ nhận `"theory"` (Lý thuyết) hoặc `"mistake"` (Lỗi sai hay mắc).',
-      '   - `"subtopic"`: tên mục nhỏ ngắn gọn (hoặc `""`).',
-      '   - `"front"`: câu hỏi / tình huống gợi nhớ (bắt buộc, hỗ trợ `$...$` và `**đậm**`).',
-      '   - `"back"`: câu trả lời cô đọng / cách tránh & làm đúng (bắt buộc, hỗ trợ `$...$`, `$$...$$`, xuống dòng `\\n`).',
-      '   - `"hint"`: gợi ý ngắn (có thể `""`).',
-      '   - `"tags"`: mảng 1–4 từ khóa không dấu/viết thường nối gạch ngang (VD: `["cuc-tri", "bay-thuong-gap"]`).',
+      ...fieldDocs,
       '',
       '### VÍ DỤ MẪU ĐÚNG CHUẨN JSON:',
       '```json',
@@ -3952,7 +4077,7 @@
       '```',
       '',
       'Bây giờ hãy đọc kỹ tài liệu tôi cung cấp ngay bên dưới / đính kèm và xuất ra **duy nhất 1 khối JSON** đúng chuẩn trên.'
-    ].filter((line, idx, arr) => !(line === '' && arr[idx - 1] === '')).join('\n');
+    ].filter((line) => line !== null).filter((line, idx, arr) => !(line === '' && arr[idx - 1] === '')).join('\n');
   }
 
   async function copyTextWithFallback(text) {
@@ -4050,10 +4175,11 @@
     };
   }
 
-  function getSubtopicStatus(subtopicName) {
+  function getSubtopicStatus(subtopicName, overrideParentId) {
     const clean = String(subtopicName || '').trim();
     if (!clean || !aiHub.impAutoSubtopic) return { kind: 'none', label: '' };
-    const info = resolveParentDepthInfo(aiHub.impSubjectKey, aiHub.impNodeId);
+    const effectiveParent = overrideParentId !== undefined ? overrideParentId : aiHub.impNodeId;
+    const info = resolveParentDepthInfo(aiHub.impSubjectKey, effectiveParent);
     const norm = normalizeText(clean);
     const existing = info.children.find((c) => c && normalizeText(c.name || '') === norm);
     if (existing) {
@@ -4107,7 +4233,17 @@
     if (charEl) charEl.textContent = `${prompt.length.toLocaleString('vi-VN')} ký tự`;
     if (aiHub.activeTab === 'prompt') {
       const infoEl = document.getElementById('fc-ai-footer-info');
-      if (infoEl) infoEl.textContent = 'Sẵn sàng Copy Prompt gửi cho AI Agent (ChatGPT / Gemini / Claude...).';
+      if (infoEl) {
+        if (aiHub.sourceType === 'mistake') {
+          const syl = buildSubjectSyllabusForPrompt(aiHub.impSubjectKey || ui.subjectKey);
+          if (syl.count > 0) {
+            const truncNote = syl.truncated ? ` (rút gọn từ ${syl.totalCount})` : '';
+            infoEl.textContent = `🎯 Đã tự động đính kèm ${syl.count} mục chuyên đề của môn ${syl.subjectName}${truncNote} vào Prompt.`;
+            return;
+          }
+        }
+        infoEl.textContent = 'Sẵn sàng Copy Prompt gửi cho AI Agent (ChatGPT / Gemini / Claude...).';
+      }
     }
   }
 
@@ -4217,11 +4353,16 @@
       const isStrongDup = Boolean(c.isDuplicate && storeSim >= 0.85);
       const shouldAutoUncheck = isStrongDup || dupInBatch;
 
+      const resolvedTargetId = resolveAiCardTargetNode(aiHub.impSubjectKey, c.nodeId, c.nodePath);
       return {
         uid: 'aic_' + (aiCtxUidSeq++),
         selected: !shouldAutoUncheck,
         deckType: c.deckType === 'mistake' ? 'mistake' : 'theory',
         subtopic: String(c.subtopic || '').trim(),
+        targetNodeId: resolvedTargetId,
+        aiSuggestedNode: Boolean(resolvedTargetId),
+        rawNodeId: String(c.nodeId || '').trim(),
+        rawNodePath: String(c.nodePath || '').trim(),
         front: String(c.front || ''),
         back: String(c.back || ''),
         hint: String(c.hint || ''),
@@ -4240,8 +4381,12 @@
 
     if (!opts.silentToast) {
       const dupCnt = aiHub.items.filter((it) => it.isStrongDup || it.dupInBatch).length;
+      const routedCnt = aiHub.items.filter((it) => it.targetNodeId).length;
       if (dupCnt > 0) {
         notifyToast(`Đã phân tích ${aiHub.items.length} thẻ (tự bỏ tích ${dupCnt} thẻ trùng lặp).`, { type: 'warn' });
+      } else if (routedCnt > 0) {
+        const distinctTopics = new Set(aiHub.items.filter((it) => it.targetNodeId).map((it) => it.targetNodeId)).size;
+        notifyToast(`Đã phân tích ${aiHub.items.length} thẻ — AI tự phân loại ${routedCnt} thẻ vào ${distinctTopics} chuyên đề!`, { type: 'success' });
       } else {
         notifyToast(`Đã phân tích ${aiHub.items.length} thẻ sẵn sàng xem trước!`, { type: 'success' });
       }
@@ -4258,8 +4403,9 @@
       if (aiHub.impAutoSubtopic) {
         aiHub.items.forEach((it) => {
           if (!it.selected || !it.subtopic.trim()) return;
-          const st = getSubtopicStatus(it.subtopic);
-          if (st.kind === 'new') newSubSet.add(normalizeText(it.subtopic));
+          const effParent = it.targetNodeId || aiHub.impNodeId;
+          const st = getSubtopicStatus(it.subtopic, effParent);
+          if (st.kind === 'new') newSubSet.add(`${effParent}::${normalizeText(it.subtopic)}`);
         });
       }
       statsEl.innerHTML = [
@@ -4274,7 +4420,8 @@
   function updateAiSaveFooter() {
     const saveBtn = document.getElementById('btn-fc-ai-save-batch');
     const infoEl = document.getElementById('fc-ai-footer-info');
-    const selected = aiHub.items.filter((it) => it.selected).length;
+    const selectedItems = aiHub.items.filter((it) => it.selected);
+    const selected = selectedItems.length;
     if (saveBtn) {
       saveBtn.disabled = selected <= 0;
       saveBtn.textContent = `💾 Lưu ${selected} thẻ vào Kho Flashcard`;
@@ -4285,7 +4432,12 @@
       } else if (aiHub.impErrors.length) {
         infoEl.textContent = 'Không đọc được JSON — hãy kiểm tra thông báo lỗi ở trên.';
       } else {
-        infoEl.textContent = `Sẵn sàng lưu ${selected}/${aiHub.items.length} thẻ vào ${getSubjectById(aiHub.impSubjectKey)?.name || 'môn đã chọn'}.`;
+        const distinctDest = new Set(selectedItems.map((it) => it.targetNodeId || aiHub.impNodeId || '__root__'));
+        if (distinctDest.size > 1) {
+          infoEl.textContent = `Sẵn sàng phân phối ${selected}/${aiHub.items.length} thẻ vào ${distinctDest.size} chuyên đề của ${getSubjectById(aiHub.impSubjectKey)?.name || 'môn đã chọn'}.`;
+        } else {
+          infoEl.textContent = `Sẵn sàng lưu ${selected}/${aiHub.items.length} thẻ vào ${getSubjectById(aiHub.impSubjectKey)?.name || 'môn đã chọn'}.`;
+        }
       }
     }
   }
@@ -4294,6 +4446,10 @@
     const bannersEl = document.getElementById('fc-ai-parse-banners');
     const wrapEl = document.getElementById('fc-ai-preview-wrap');
     const listEl = document.getElementById('fc-ai-preview-list');
+
+    const routedItems = aiHub.items.filter((it) => Boolean(it.targetNodeId));
+    const distinctRoutedTopics = new Set(routedItems.map((it) => it.targetNodeId));
+    const hasAnyRoutingHint = aiHub.items.some((it) => it.targetNodeId || it.rawNodeId || it.rawNodePath);
 
     if (bannersEl) {
       const bHtml = [];
@@ -4309,6 +4465,13 @@
         bHtml.push(`
           <div class="fc-ai-banner is-repaired">
             ✨ <strong>Đã tự động sửa lỗi backslash LaTeX</strong> để đọc JSON sạch sẽ và hiển thị KaTeX chính xác.
+          </div>
+        `);
+      }
+      if (routedItems.length > 0 && !aiHub.impErrors.length) {
+        bHtml.push(`
+          <div class="fc-ai-banner is-routed">
+            🎯 <strong>AI đã tự động phân loại ${routedItems.length}/${aiHub.items.length} thẻ</strong> vào <strong>${distinctRoutedTopics.size} chuyên đề</strong> khác nhau. Bạn có thể đổi lại từng thẻ ngay bên dưới trước khi lưu.
           </div>
         `);
       }
@@ -4331,6 +4494,12 @@
       return;
     }
 
+    const topicOptions = getValidTopicOptionsForSubject(aiHub.impSubjectKey);
+    const topicSelectOptionsCache = topicOptions.map((opt) => ({
+      id: opt.id,
+      label: opt.pathLabel
+    }));
+
     wrapEl.classList.remove('hidden');
     listEl.innerHTML = aiHub.items.map((item, idx) => {
       const isMistake = item.deckType === 'mistake';
@@ -4344,9 +4513,22 @@
         dupBadge = `<span class="fc-ai-dup-badge is-soft" title="${esc('Gần giống: ' + item.matchedFront)}">⚠ Gần giống (${pct}%)</span>`;
       }
 
-      const subStatus = getSubtopicStatus(item.subtopic);
+      const effParentId = item.targetNodeId || aiHub.impNodeId;
+      const subStatus = getSubtopicStatus(item.subtopic, effParentId);
       const subBadgeHtml = subStatus.kind !== 'none'
         ? `<span class="fc-ai-sub-pill is-${subStatus.kind}">${esc(subStatus.label)}</span>`
+        : '';
+
+      const targetSelectHtml = (hasAnyRoutingHint && topicSelectOptionsCache.length)
+        ? `
+          <div class="fc-ai-target-row">
+            <span class="fc-ai-target-label">${item.targetNodeId ? '📂 Chuyên đề đích:' : '📂 Chưa khớp chuyên đề:'}</span>
+            <select class="fc-ai-target-select ${item.targetNodeId ? 'is-routed' : ''}" data-ai-target-node="${esc(item.uid)}" aria-label="Chọn chuyên đề đích cho thẻ #${idx + 1}">
+              <option value="">— Theo mục đích chung phía trên —</option>
+              ${topicSelectOptionsCache.map((opt) => `<option value="${esc(opt.id)}" ${item.targetNodeId === opt.id ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
+            </select>
+          </div>
+        `
         : '';
 
       const bodyHtml = item.editing
@@ -4412,6 +4594,7 @@
               ${item.editing ? '✓ Xong' : '✎ Sửa nhanh'}
             </button>
           </div>
+          ${targetSelectHtml}
           ${item.isDuplicate && item.matchedFront ? `<div class="fc-ai-dup-hint">Trùng với thẻ đã có: “${esc(item.matchedFront.slice(0, 110))}${item.matchedFront.length > 110 ? '…' : ''}”</div>` : ''}
           ${bodyHtml}
         </article>
@@ -4444,17 +4627,29 @@
     const targetSub = aiHub.impSubjectKey || ui.subjectKey;
     const baseParentId = aiHub.impNodeId && aiHub.impNodeId !== ORPHAN_NODE_ID ? aiHub.impNodeId : '';
     const autoCreate = Boolean(aiHub.impAutoSubtopic);
-    const parentInfo = resolveParentDepthInfo(targetSub, baseParentId);
 
-    const createdSubMap = new Map();
-    const existingChildMap = new Map();
-    parentInfo.children.forEach((c) => {
-      if (c && c.id && c.name) {
-        existingChildMap.set(normalizeText(c.name), c.id);
-      }
-    });
+    const parentCache = new Map();
+    const getParentBucket = (pid) => {
+      const key = pid || '';
+      if (parentCache.has(key)) return parentCache.get(key);
+      const info = resolveParentDepthInfo(targetSub, key);
+      const existingChildMap = new Map();
+      info.children.forEach((c) => {
+        if (c && c.id && c.name) {
+          existingChildMap.set(normalizeText(c.name), c.id);
+        }
+      });
+      const bucket = {
+        info,
+        existingChildMap,
+        createdSubMap: new Map()
+      };
+      parentCache.set(key, bucket);
+      return bucket;
+    };
 
     let createdNodeCount = 0;
+    const distinctDestNodes = new Set();
     const sourceTypeMap = {
       image: 'ai_image',
       video: 'ai_video',
@@ -4463,25 +4658,30 @@
     const resolvedSourceType = sourceTypeMap[aiHub.sourceType] || 'ai_image';
 
     const batchPayload = selected.map((item) => {
-      let finalNodeId = baseParentId;
+      const effectiveParentId = item.targetNodeId || baseParentId;
+      let finalNodeId = effectiveParentId;
       const subName = String(item.subtopic || '').trim();
 
       if (autoCreate && subName) {
+        const bucket = getParentBucket(effectiveParentId);
         const normName = normalizeText(subName);
-        if (existingChildMap.has(normName)) {
-          finalNodeId = existingChildMap.get(normName);
-        } else if (createdSubMap.has(normName)) {
-          finalNodeId = createdSubMap.get(normName);
-        } else if (parentInfo.depth < MAX_TREE_DEPTH && mastery && typeof mastery.addNode === 'function') {
-          const addRes = mastery.addNode(targetSub, baseParentId || null, { name: subName, nodeKind: 'topic' });
+        if (bucket.existingChildMap.has(normName)) {
+          finalNodeId = bucket.existingChildMap.get(normName);
+        } else if (bucket.createdSubMap.has(normName)) {
+          finalNodeId = bucket.createdSubMap.get(normName);
+        } else if (bucket.info.depth < MAX_TREE_DEPTH && mastery && typeof mastery.addNode === 'function') {
+          const addRes = mastery.addNode(targetSub, effectiveParentId || null, { name: subName, nodeKind: 'topic' });
           if (addRes && addRes.ok && addRes.node?.id) {
             finalNodeId = addRes.node.id;
-            createdSubMap.set(normName, addRes.node.id);
-            existingChildMap.set(normName, addRes.node.id);
+            bucket.createdSubMap.set(normName, addRes.node.id);
+            bucket.existingChildMap.set(normName, addRes.node.id);
             createdNodeCount += 1;
           }
         }
       }
+
+      if (effectiveParentId) distinctDestNodes.add(effectiveParentId);
+      else distinctDestNodes.add('__root__');
 
       const pathHint = getPathHintForNode(targetSub, finalNodeId);
       return {
@@ -4506,11 +4706,19 @@
 
     // Update workspace view so user immediately sees newly imported cards & created subtopics
     ui.subjectKey = targetSub;
-    ui.nodeId = baseParentId;
-    if (baseParentId) {
-      ui.expandedNodeIds.add(baseParentId);
-      expandAncestors(targetSub, baseParentId);
+    if (distinctDestNodes.size === 1) {
+      const onlyDest = [...distinctDestNodes][0];
+      ui.nodeId = onlyDest === '__root__' ? '' : onlyDest;
+    } else {
+      ui.nodeId = baseParentId;
+      ui.includeDescendants = true;
     }
+    distinctDestNodes.forEach((destId) => {
+      if (destId && destId !== '__root__') {
+        ui.expandedNodeIds.add(destId);
+        expandAncestors(targetSub, destId);
+      }
+    });
     if (createdNodeCount > 0) {
       ui.includeDescendants = true;
     }
@@ -4529,8 +4737,9 @@
     renderAiImportPreview();
     closeAiHub();
 
+    const topicNote = distinctDestNodes.size > 1 ? ` vào ${distinctDestNodes.size} chuyên đề` : '';
     const subNote = createdNodeCount > 0 ? ` (tự tạo mới ${createdNodeCount} mục nhỏ bên Chuyên đề)` : '';
-    notifyToast(`Đã lưu ${created.length} thẻ Flashcard${subNote}!`, { type: 'success', duration: 4200 });
+    notifyToast(`Đã lưu ${created.length} thẻ Flashcard${topicNote}${subNote}!`, { type: 'success', duration: 4200 });
     render();
     return true;
   }
@@ -4555,8 +4764,14 @@
     aiHub.autoSubtopic = names.length < 4;
 
     if (opts.deckType === 'mistake') aiHub.deckMode = 'mistake';
-    else if (opts.deckType === 'theory') aiHub.deckMode = 'theory';
-    else aiHub.deckMode = 'both';
+    else if (opts.deckType === 'both') aiHub.deckMode = 'both';
+    else aiHub.deckMode = 'theory';
+
+    if (opts.detailLevel === 'standard' || opts.detailLevel === 'deep' || opts.detailLevel === 'concise') {
+      aiHub.detailLevel = opts.detailLevel;
+    } else {
+      aiHub.detailLevel = 'concise';
+    }
 
     if (opts.sourceType === 'image' || opts.sourceType === 'video' || opts.sourceType === 'mistake') {
       aiHub.sourceType = opts.sourceType;
@@ -5458,6 +5673,37 @@
       const prevList = document.getElementById('fc-ai-preview-list');
       if (prevList) {
         prevList.addEventListener('change', (e) => {
+          const targetSel = e.target.closest('[data-ai-target-node]');
+          if (targetSel) {
+            const uid = targetSel.dataset.aiTargetNode;
+            const item = aiHub.items.find((it) => it.uid === uid);
+            if (!item) return;
+            item.targetNodeId = targetSel.value || '';
+            targetSel.classList.toggle('is-routed', Boolean(item.targetNodeId));
+            const cardEl = targetSel.closest('.fc-ai-prev-card');
+            if (cardEl) {
+              const lblEl = cardEl.querySelector('.fc-ai-target-label');
+              if (lblEl) {
+                lblEl.textContent = item.targetNodeId ? '📂 Chuyên đề đích:' : '📂 Theo mục đích chung:';
+              }
+              const wrap = cardEl.querySelector('.fc-ai-sub-edit-wrap');
+              if (wrap) {
+                const oldPill = wrap.querySelector('.fc-ai-sub-pill');
+                const st = getSubtopicStatus(item.subtopic, item.targetNodeId || aiHub.impNodeId);
+                if (st.kind === 'none') {
+                  if (oldPill) oldPill.remove();
+                } else {
+                  const pill = oldPill || document.createElement('span');
+                  pill.className = `fc-ai-sub-pill is-${st.kind}`;
+                  pill.textContent = st.label;
+                  if (!oldPill) wrap.appendChild(pill);
+                }
+              }
+            }
+            refreshAiPreviewStats();
+            return;
+          }
+
           const cb = e.target.closest('[data-ai-sel]');
           if (!cb) return;
           const uid = cb.dataset.aiSel;
@@ -5500,7 +5746,7 @@
             const wrap = subInput.closest('.fc-ai-sub-edit-wrap');
             if (wrap) {
               const oldPill = wrap.querySelector('.fc-ai-sub-pill');
-              const st = getSubtopicStatus(item.subtopic);
+              const st = getSubtopicStatus(item.subtopic, item.targetNodeId || aiHub.impNodeId);
               if (st.kind === 'none') {
                 if (oldPill) oldPill.remove();
               } else {

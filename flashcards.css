@@ -2711,6 +2711,48 @@ body[data-motion="off"] .fc-flip-card.is-flipped .fc-flip-face.is-back {
   background: rgba(253, 214, 99, 0.1);
   color: #fde68a;
 }
+.fc-ai-banner.is-routed {
+  border: 1px solid rgba(138, 180, 248, 0.45);
+  background: rgba(138, 180, 248, 0.11);
+  color: #cfe0ff;
+}
+
+.fc-ai-target-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(138, 180, 248, 0.06);
+  border: 1px solid rgba(138, 180, 248, 0.2);
+}
+.fc-ai-target-label {
+  font-size: 11.2px;
+  font-weight: 700;
+  color: #a8c7fa;
+  white-space: nowrap;
+}
+.fc-ai-target-select {
+  flex: 1 1 220px;
+  min-width: 150px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-root);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 11.6px;
+  outline: none;
+}
+.fc-ai-target-select.is-routed {
+  border-color: rgba(138, 180, 248, 0.48);
+  color: #dbeafe;
+}
+.fc-ai-target-select:focus {
+  border-color: var(--accent);
+}
 
 .fc-ai-preview-toolbar {
   display: flex;

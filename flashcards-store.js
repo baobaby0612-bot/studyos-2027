@@ -1363,6 +1363,8 @@
       cards.push({
         deckType,
         subtopic: clampStr(String(item.subtopic || '').trim(), 160),
+        nodeId: clampStr(String(item.nodeId || item.topicId || '').trim(), 120),
+        nodePath: clampStr(String(item.nodePath || item.topicPath || '').trim(), 240),
         front: clampStr(frontFixed, 6000),
         back: clampStr(backFixed, 10000),
         hint: clampStr(hintFixed, 1000),
