@@ -138,6 +138,13 @@
           "isRest": false,
           "sessions": [
             {
+              "time": "15:00",
+              "title": "Sơ đồ DKH và công thức DKH tính nhanh khoảng cách giữa hai đường thẳng chéo nhau",
+              "type": "session",
+              "location": "Live page",
+              "teacher": null
+            },
+            {
               "time": "19:00",
               "title": "54A5.3 - Giới hạn, hàm số liên tục",
               "type": "session",
@@ -146,7 +153,7 @@
             },
             {
               "time": "21:30",
-              "title": "T2E4 - Chữa đề tự luyện tổng hợp các dạng toán",
+              "title": "T2E3 - Các dạng toán phương trình mặt cầu (phần 3)",
               "type": "session",
               "location": null,
               "teacher": null
@@ -154,7 +161,7 @@
           ]
         }
       ],
-      "summary": "Tuần 21/12/2026-27/12/2026 — Thứ 2: 19:00 54A3.1 - Quy tắc đếm, hoán vị, chỉnh hợp, tổ hợp; 21:00 TENSA - Giải mã TSA cùng thầy Đức, thầy Trọng, thầy Thuyết | Thứ 3: 19:00 54A3.2 - Xác suất cổ điển; 21:30 T3$11 - Bài toán nước dâng | Thứ 4: 19:00 54A4.1 - Giá trị lượng giác, công thức lượng giác; 21:30 T2E2 - Các dạng toán phương trình đường thẳng (phần 1) | Thứ 5: 19:00 54A4.2 - Phương trình lượng giác; 21:30 T2E2 - Các dạng toán phương trình đường thẳng (phần 2) | Thứ 6: 19:00 54A5.1 - Cấp số cộng; 21:30 T2E3 - Các dạng toán phương trình mặt cầu (phần 1) | Thứ 7: 19:00 54A5.2 - Cấp số nhân; 21:30 T2E3 - Các dạng toán phương trình mặt cầu (phần 2) | CN: 19:00 54A5.3 - Giới hạn, hàm số liên tục; 21:30 T2E4 - Chữa đề tự luyện tổng hợp các dạng toán"
+      "summary": "Tuần 21/12/2026-27/12/2026 — Thứ 2: 19:00 54A3.1 - Quy tắc đếm, hoán vị, chỉnh hợp, tổ hợp; 21:00 TENSA - Giải mã TSA cùng thầy Đức, thầy Trọng, thầy Thuyết | Thứ 3: 19:00 54A3.2 - Xác suất cổ điển; 21:30 T3$11 - Bài toán nước dâng | Thứ 4: 19:00 54A4.1 - Giá trị lượng giác, công thức lượng giác; 21:30 T2E2 - Các dạng toán phương trình đường thẳng (phần 1) | Thứ 5: 19:00 54A4.2 - Phương trình lượng giác; 21:30 T2E2 - Các dạng toán phương trình đường thẳng (phần 2) | Thứ 6: 19:00 54A5.1 - Cấp số cộng; 21:30 T2E3 - Các dạng toán phương trình mặt cầu (phần 1) | Thứ 7: 19:00 54A5.2 - Cấp số nhân; 21:30 T2E3 - Các dạng toán phương trình mặt cầu (phần 2) | CN: 15:00 Sơ đồ DKH và công thức DKH tính nhanh khoảng cách giữa hai đường thẳng chéo nhau; 19:00 54A5.3 - Giới hạn, hàm số liên tục; 21:30 T2E3 - Các dạng toán phương trình mặt cầu (phần 3)"
     }
   ],
   "currentWeek": {
@@ -294,6 +301,13 @@
         "isRest": false,
         "sessions": [
           {
+            "time": "15:00",
+            "title": "Sơ đồ DKH và công thức DKH tính nhanh khoảng cách giữa hai đường thẳng chéo nhau",
+            "type": "session",
+            "location": "Live page",
+            "teacher": null
+          },
+          {
             "time": "19:00",
             "title": "54A5.3 - Giới hạn, hàm số liên tục",
             "type": "session",
@@ -302,7 +316,7 @@
           },
           {
             "time": "21:30",
-            "title": "T2E4 - Chữa đề tự luyện tổng hợp các dạng toán",
+            "title": "T2E3 - Các dạng toán phương trình mặt cầu (phần 3)",
             "type": "session",
             "location": null,
             "teacher": null
@@ -310,26 +324,33 @@
         ]
       }
     ],
-    "summary": "Tuần 21/12/2026-27/12/2026 — Thứ 2: 19:00 54A3.1 - Quy tắc đếm, hoán vị, chỉnh hợp, tổ hợp; 21:00 TENSA - Giải mã TSA cùng thầy Đức, thầy Trọng, thầy Thuyết | Thứ 3: 19:00 54A3.2 - Xác suất cổ điển; 21:30 T3$11 - Bài toán nước dâng | Thứ 4: 19:00 54A4.1 - Giá trị lượng giác, công thức lượng giác; 21:30 T2E2 - Các dạng toán phương trình đường thẳng (phần 1) | Thứ 5: 19:00 54A4.2 - Phương trình lượng giác; 21:30 T2E2 - Các dạng toán phương trình đường thẳng (phần 2) | Thứ 6: 19:00 54A5.1 - Cấp số cộng; 21:30 T2E3 - Các dạng toán phương trình mặt cầu (phần 1) | Thứ 7: 19:00 54A5.2 - Cấp số nhân; 21:30 T2E3 - Các dạng toán phương trình mặt cầu (phần 2) | CN: 19:00 54A5.3 - Giới hạn, hàm số liên tục; 21:30 T2E4 - Chữa đề tự luyện tổng hợp các dạng toán"
+    "summary": "Tuần 21/12/2026-27/12/2026 — Thứ 2: 19:00 54A3.1 - Quy tắc đếm, hoán vị, chỉnh hợp, tổ hợp; 21:00 TENSA - Giải mã TSA cùng thầy Đức, thầy Trọng, thầy Thuyết | Thứ 3: 19:00 54A3.2 - Xác suất cổ điển; 21:30 T3$11 - Bài toán nước dâng | Thứ 4: 19:00 54A4.1 - Giá trị lượng giác, công thức lượng giác; 21:30 T2E2 - Các dạng toán phương trình đường thẳng (phần 1) | Thứ 5: 19:00 54A4.2 - Phương trình lượng giác; 21:30 T2E2 - Các dạng toán phương trình đường thẳng (phần 2) | Thứ 6: 19:00 54A5.1 - Cấp số cộng; 21:30 T2E3 - Các dạng toán phương trình mặt cầu (phần 1) | Thứ 7: 19:00 54A5.2 - Cấp số nhân; 21:30 T2E3 - Các dạng toán phương trình mặt cầu (phần 2) | CN: 15:00 Sơ đồ DKH và công thức DKH tính nhanh khoảng cách giữa hai đường thẳng chéo nhau; 19:00 54A5.3 - Giới hạn, hàm số liên tục; 21:30 T2E3 - Các dạng toán phương trình mặt cầu (phần 3)"
   },
   "sourceUrl": "https://lotrinh2k9.tenschool.vn/thoi-khoa-bieu",
-  "contentHash": "557aa5fc",
+  "contentHash": "52ede98e",
   "todayAndNext": {
     "today": {
-      "day": "Thứ 2",
-      "date": "2026-12-21",
+      "day": "CN",
+      "date": "2026-12-27",
       "isRest": false,
       "sessions": [
         {
+          "time": "15:00",
+          "title": "Sơ đồ DKH và công thức DKH tính nhanh khoảng cách giữa hai đường thẳng chéo nhau",
+          "type": "session",
+          "location": "Live page",
+          "teacher": null
+        },
+        {
           "time": "19:00",
-          "title": "54A3.1 - Quy tắc đếm, hoán vị, chỉnh hợp, tổ hợp",
+          "title": "54A5.3 - Giới hạn, hàm số liên tục",
           "type": "session",
           "location": null,
           "teacher": null
         },
         {
-          "time": "21:00",
-          "title": "TENSA - Giải mã TSA cùng thầy Đức, thầy Trọng, thầy Thuyết",
+          "time": "21:30",
+          "title": "T2E3 - Các dạng toán phương trình mặt cầu (phần 3)",
           "type": "session",
           "location": null,
           "teacher": null
@@ -337,14 +358,14 @@
       ]
     },
     "next": {
-      "date": "2026-12-21",
-      "day": "Thứ 2",
-      "time": "19:00",
-      "title": "54A3.1 - Quy tắc đếm, hoán vị, chỉnh hợp, tổ hợp",
+      "date": "2026-12-27",
+      "day": "CN",
+      "time": "15:00",
+      "title": "Sơ đồ DKH và công thức DKH tính nhanh khoảng cách giữa hai đường thẳng chéo nhau",
       "type": "session",
-      "location": null,
+      "location": "Live page",
       "teacher": null
     }
   },
-  "lastChecked": "2026-12-20T22:55:46.275Z"
+  "lastChecked": "2026-12-26T17:03:04.874Z"
 }
