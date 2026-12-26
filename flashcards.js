@@ -167,6 +167,7 @@
   }
 
   function closeModalEl(modalEl, afterClose) {
+    if (typeof closeNodeTreePicker === 'function') closeNodeTreePicker(false);
     if (!modalEl || modalEl.classList.contains('hidden')) return;
     if (root.StudyOSModalStack && typeof root.StudyOSModalStack.hideModalSmooth === 'function') {
       root.StudyOSModalStack.hideModalSmooth(modalEl, afterClose);
@@ -598,12 +599,88 @@
     });
   }
 
-  function collectFlattenedOptions(nodes, depth, out, hiddenSet, includeHidden, ancestorHidden, selectedNodeId) {
+  // ================= TREE NODE PICKER (FcNodePicker) =================
+  const RECENT_NODES_KEY = 'studyos_fc_recent_nodes_v1';
+  const MAX_RECENT_NODES = 5;
+  const nodePickerStateMap = new WeakMap();
+  let activeNodePicker = null; // { selectEl, state, popoverEl, backdropEl }
+
+  function isExamKindNode(node) {
+    return Boolean(node && (node.nodeKind === 'exam' || node.nodeKind === 'exam_set'));
+  }
+
+  function isNodeSelectableTopic(subjectKey, nodeId, opts = {}) {
+    if (!nodeId || nodeId === ORPHAN_NODE_ID) return false;
+    const sub = getSubjectById(subjectKey);
+    if (!sub || sub.id !== subjectKey) return false;
+    const idx = buildSubjectIndex(sub);
+    const node = idx.nodeById.get(nodeId);
+    if (!node) return false;
+    const maxDepth = opts.maxDepth || MAX_TREE_DEPTH;
+    const depth = idx.depthById.get(nodeId) || 1;
+    if (depth > maxDepth) return false;
+    const hiddenSet = opts.includeHidden ? null : getHiddenNodeSet();
+    let cur = nodeId;
+    let guard = 0;
+    while (cur && guard < 12) {
+      const curNode = idx.nodeById.get(cur);
+      if (!curNode) return false;
+      if (!opts.includeExamNodes && isExamKindNode(curNode)) return false;
+      if (hiddenSet && hiddenSet.has(cur)) return false;
+      cur = idx.parentById.get(cur) || '';
+      guard += 1;
+    }
+    return true;
+  }
+
+  function readRecentNodesMap() {
+    try {
+      const raw = root.localStorage?.getItem(RECENT_NODES_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function getRecentNodesForSubject(subjectKey, opts = {}) {
+    if (!subjectKey) return [];
+    const map = readRecentNodesMap();
+    const list = Array.isArray(map[subjectKey]) ? map[subjectKey] : [];
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      const id = String(list[i] || '').trim();
+      if (!id || out.includes(id)) continue;
+      if (isNodeSelectableTopic(subjectKey, id, opts)) {
+        out.push(id);
+      }
+      if (out.length >= MAX_RECENT_NODES) break;
+    }
+    return out;
+  }
+
+  function recordRecentNode(subjectKey, nodeId) {
+    if (!subjectKey || !nodeId || nodeId === ORPHAN_NODE_ID) return;
+    if (!isNodeSelectableTopic(subjectKey, nodeId)) return;
+    try {
+      const map = readRecentNodesMap();
+      const prev = Array.isArray(map[subjectKey]) ? map[subjectKey].map(String) : [];
+      const next = [String(nodeId), ...prev.filter((id) => id && id !== String(nodeId))].slice(0, MAX_RECENT_NODES);
+      map[subjectKey] = next;
+      root.localStorage?.setItem(RECENT_NODES_KEY, JSON.stringify(map));
+    } catch {
+      // Ignore storage quota / private mode errors
+    }
+  }
+
+  function collectFlattenedOptions(nodes, depth, out, hiddenSet, includeHidden, ancestorHidden, selectedNodeId, includeExamNodes) {
     if (!Array.isArray(nodes)) return;
     nodes.forEach((n) => {
       if (!n || !n.id) return;
+      const isExam = isExamKindNode(n);
       const selfHidden = Boolean(hiddenSet && hiddenSet.has(n.id));
-      const isHiddenEff = Boolean(ancestorHidden || selfHidden);
+      const isHiddenEff = Boolean(ancestorHidden || selfHidden || (!includeExamNodes && isExam));
       if (includeHidden || !isHiddenEff || n.id === selectedNodeId) {
         out.push({
           id: n.id,
@@ -614,7 +691,575 @@
         });
       }
       if (Array.isArray(n.subtopics) && n.subtopics.length) {
-        collectFlattenedOptions(n.subtopics, depth + 1, out, hiddenSet, includeHidden, isHiddenEff, selectedNodeId);
+        collectFlattenedOptions(n.subtopics, depth + 1, out, hiddenSet, includeHidden, isHiddenEff, selectedNodeId, includeExamNodes);
+      }
+    });
+  }
+
+  function buildPickerTopicTree(subjectKey, maxDepth, includeHidden, includeExamNodes) {
+    const sub = getSubjectById(subjectKey);
+    if (!sub || !Array.isArray(sub.topics)) return [];
+    const hiddenSet = includeHidden ? null : getHiddenNodeSet();
+
+    function walk(nodes, depth, parentPath) {
+      const out = [];
+      if (!Array.isArray(nodes) || depth > maxDepth) return out;
+      nodes.forEach((n) => {
+        if (!n || !n.id) return;
+        if (!includeExamNodes && isExamKindNode(n)) return;
+        if (hiddenSet && hiddenSet.has(n.id)) return;
+        const name = String(n.name || 'Không tên');
+        const path = parentPath.concat([name]);
+        const children = depth < maxDepth && Array.isArray(n.subtopics) && n.subtopics.length
+          ? walk(n.subtopics, depth + 1, path)
+          : [];
+        out.push({
+          id: String(n.id),
+          name,
+          depth,
+          path,
+          normName: normalizeText(name),
+          normPath: normalizeText(path.join(' ')),
+          children
+        });
+      });
+      return out;
+    }
+
+    return walk(sub.topics, 1, []);
+  }
+
+  function highlightMatchHtml(text, rawQuery) {
+    const safe = esc(text);
+    const tokens = normalizeText(rawQuery).split(/\s+/).filter((t) => t.length >= 2);
+    if (!tokens.length) return safe;
+    // Match accented Vietnamese characters by mapping normalized indices back to original string
+    const raw = String(text || '');
+    const normChars = [];
+    const origIdxMap = [];
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      const norm = ch.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+      for (let j = 0; j < norm.length; j++) {
+        normChars.push(norm[j]);
+        origIdxMap.push(i);
+      }
+    }
+    const normStr = normChars.join('');
+    const ranges = [];
+    tokens.forEach((tok) => {
+      let from = 0;
+      while (from < normStr.length) {
+        const pos = normStr.indexOf(tok, from);
+        if (pos < 0) break;
+        const startOrig = origIdxMap[pos];
+        const endOrig = origIdxMap[Math.min(pos + tok.length - 1, origIdxMap.length - 1)] + 1;
+        ranges.push([startOrig, endOrig]);
+        from = pos + tok.length;
+      }
+    });
+    if (!ranges.length) return safe;
+    ranges.sort((a, b) => a[0] - b[0]);
+    const merged = [ranges[0]];
+    for (let i = 1; i < ranges.length; i++) {
+      const prev = merged[merged.length - 1];
+      if (ranges[i][0] <= prev[1]) prev[1] = Math.max(prev[1], ranges[i][1]);
+      else merged.push(ranges[i]);
+    }
+    let out = '';
+    let cursor = 0;
+    merged.forEach(([s, e]) => {
+      if (s > cursor) out += esc(raw.slice(cursor, s));
+      out += `<mark class="fc-np-mark">${esc(raw.slice(s, e))}</mark>`;
+      cursor = e;
+    });
+    if (cursor < raw.length) out += esc(raw.slice(cursor));
+    return out;
+  }
+
+  function closeNodeTreePicker(restoreFocus) {
+    if (!activeNodePicker) return;
+    const { triggerBtn, popoverEl, backdropEl } = activeNodePicker;
+    activeNodePicker = null;
+    if (popoverEl) popoverEl.remove();
+    if (backdropEl) backdropEl.remove();
+    if (triggerBtn) {
+      triggerBtn.classList.remove('is-open');
+      triggerBtn.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) {
+        try { triggerBtn.focus(); } catch {}
+      }
+    }
+  }
+
+  function positionNodeTreePopover(triggerBtn, popoverEl) {
+    if (!triggerBtn || !popoverEl) return;
+    const isMobile = root.innerWidth <= 640;
+    if (isMobile) {
+      popoverEl.classList.add('is-mobile-sheet');
+      popoverEl.style.left = '';
+      popoverEl.style.top = '';
+      popoverEl.style.width = '';
+      popoverEl.style.maxHeight = '';
+      return;
+    }
+    popoverEl.classList.remove('is-mobile-sheet');
+    const rect = triggerBtn.getBoundingClientRect();
+    const vw = root.innerWidth;
+    const vh = root.innerHeight;
+    const popW = Math.min(Math.max(rect.width, 360), Math.min(480, vw - 24));
+    let left = rect.left;
+    if (left + popW > vw - 12) left = Math.max(12, vw - popW - 12);
+
+    const spaceBelow = vh - rect.bottom - 14;
+    const spaceAbove = rect.top - 14;
+    const openAbove = spaceBelow < 250 && spaceAbove > spaceBelow;
+    const availH = Math.max(200, Math.min(400, (openAbove ? spaceAbove : spaceBelow)));
+
+    popoverEl.style.width = `${Math.round(popW)}px`;
+    popoverEl.style.left = `${Math.round(left)}px`;
+    popoverEl.style.maxHeight = `${Math.round(availH)}px`;
+
+    if (openAbove) {
+      popoverEl.style.top = 'auto';
+      popoverEl.style.bottom = `${Math.round(vh - rect.top + 6)}px`;
+    } else {
+      popoverEl.style.bottom = 'auto';
+      popoverEl.style.top = `${Math.round(rect.bottom + 6)}px`;
+    }
+  }
+
+  function updateNodePickerTrigger(selectEl) {
+    const st = nodePickerStateMap.get(selectEl);
+    if (!st || !st.triggerBtn) return;
+    const val = selectEl.value || '';
+    const sub = getSubjectById(st.subjectKey);
+    const idx = sub ? buildSubjectIndex(sub) : null;
+    const pathNames = (val && idx) ? idx.pathNamesById.get(val) : null;
+    const isHiddenSelected = Boolean(val && idx && !isNodeSelectableTopic(st.subjectKey, val, st.opts));
+
+    const labelBox = st.triggerBtn.querySelector('.fc-np-trigger-content');
+    const clearBtn = st.triggerBtn.querySelector('.fc-np-clear-btn');
+
+    st.triggerBtn.classList.toggle('is-prompt', Boolean(!val && st.opts.promptSelectNode));
+    st.triggerBtn.classList.toggle('has-value', Boolean(val && pathNames));
+
+    if (labelBox) {
+      if (val && pathNames && pathNames.length) {
+        const crumbsHtml = pathNames.map((seg, i) => {
+          const isLast = i === pathNames.length - 1;
+          const cls = isLast ? 'fc-np-crumb is-last' : 'fc-np-crumb';
+          return `<span class="${cls}">${esc(seg)}</span>`;
+        }).join('<span class="fc-np-sep" aria-hidden="true">›</span>');
+        const badges = [];
+        if (st.opts.suggestedRecent) {
+          badges.push('<span class="fc-np-badge is-recent">⚡ Gần nhất</span>');
+        }
+        if (isHiddenSelected) {
+          badges.push('<span class="fc-np-badge is-hidden">đang ẩn</span>');
+        }
+        labelBox.innerHTML = `<span class="fc-np-breadcrumbs" title="${esc(pathNames.join(' › '))}">${crumbsHtml}</span>${badges.join('')}`;
+      } else {
+        const placeholder = st.opts.promptSelectNode
+          ? '👆 Chọn Chuyên đề / Bài học để lưu lỗi sai...'
+          : (st.opts.rootLabel || '— Gắn ở cấp Môn (chung) —');
+        labelBox.innerHTML = `<span class="fc-np-placeholder">${esc(placeholder)}</span>`;
+      }
+    }
+    if (clearBtn) {
+      clearBtn.classList.toggle('hidden', !val);
+    }
+  }
+
+  function selectNodeInPicker(selectEl, newNodeId) {
+    const st = nodePickerStateMap.get(selectEl);
+    if (!st) return;
+    const val = newNodeId ? String(newNodeId) : '';
+    // Ensure option exists if selecting a valid topic
+    if (val && !Array.from(selectEl.options).some((o) => o.value === val)) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = getPathHintForNode(st.subjectKey, val) || val;
+      selectEl.appendChild(opt);
+    }
+    const changed = selectEl.value !== val;
+    selectEl.value = val;
+    st.selectedNodeId = val;
+    st.opts.suggestedRecent = false;
+    st.opts.promptSelectNode = false;
+    updateNodePickerTrigger(selectEl);
+    closeNodeTreePicker(true);
+    if (changed) {
+      selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+
+  function renderNodePickerPopoverBody(selectEl, popoverEl) {
+    const st = nodePickerStateMap.get(selectEl);
+    if (!st || !popoverEl) return;
+    const tree = buildPickerTopicTree(
+      st.subjectKey,
+      st.opts.maxDepth || MAX_TREE_DEPTH,
+      Boolean(st.opts.includeHidden),
+      Boolean(st.opts.includeExamNodes)
+    );
+    const currentVal = selectEl.value || '';
+    const rawQuery = st.searchQuery || '';
+    const tokens = normalizeText(rawQuery).split(/\s+/).filter(Boolean);
+    const isSearching = tokens.length > 0;
+
+    // Recent strip (only when not searching)
+    const recentWrap = popoverEl.querySelector('.fc-np-recent-wrap');
+    if (recentWrap) {
+      if (!isSearching) {
+        const recents = getRecentNodesForSubject(st.subjectKey, st.opts).slice(0, 3);
+        const sub = getSubjectById(st.subjectKey);
+        const idx = sub ? buildSubjectIndex(sub) : null;
+        if (recents.length && idx) {
+          recentWrap.classList.remove('hidden');
+          recentWrap.innerHTML = `
+            <span class="fc-np-recent-label">⚡ Gần đây:</span>
+            <div class="fc-np-recent-chips">
+              ${recents.map((rid) => {
+                const n = idx.nodeById.get(rid);
+                const fullPath = (idx.pathNamesById.get(rid) || []).join(' › ');
+                const activeCls = rid === currentVal ? ' is-selected' : '';
+                return `<button type="button" class="fc-np-recent-chip${activeCls}" data-np-select="${esc(rid)}" title="${esc(fullPath)}">${esc(n?.name || rid)}</button>`;
+              }).join('')}
+            </div>
+          `;
+        } else {
+          recentWrap.classList.add('hidden');
+          recentWrap.innerHTML = '';
+        }
+      } else {
+        recentWrap.classList.add('hidden');
+        recentWrap.innerHTML = '';
+      }
+    }
+
+    // Root option active state
+    const rootBtn = popoverEl.querySelector('[data-np-select=""]');
+    if (rootBtn) {
+      rootBtn.classList.toggle('is-selected', !currentVal);
+    }
+
+    const listEl = popoverEl.querySelector('.fc-np-list');
+    if (!listEl) return;
+
+    if (!tree.length) {
+      listEl.innerHTML = '<div class="fc-np-empty">Môn này chưa có Chuyên đề / Bài học nào. Bạn có thể chọn gắn ở cấp Môn chung.</div>';
+      return;
+    }
+
+    // Filter tree if searching
+    function filterNodes(nodes) {
+      const matched = [];
+      nodes.forEach((n) => {
+        const selfMatch = tokens.every((t) => n.normName.includes(t) || n.normPath.includes(t));
+        const filteredChildren = n.children.length ? filterNodes(n.children) : [];
+        if (selfMatch || filteredChildren.length) {
+          matched.push({
+            ...n,
+            selfMatch,
+            children: selfMatch && !filteredChildren.length ? n.children : filteredChildren
+          });
+        }
+      });
+      return matched;
+    }
+
+    const visibleTree = isSearching ? filterNodes(tree) : tree;
+    if (!visibleTree.length) {
+      listEl.innerHTML = `<div class="fc-np-empty">Không tìm thấy chuyên đề nào khớp với "<strong>${esc(rawQuery)}</strong>".</div>`;
+      return;
+    }
+
+    const rowsHtml = [];
+    function renderNodes(nodes) {
+      nodes.forEach((n) => {
+        const hasChildren = n.children.length > 0;
+        const isExpanded = isSearching || st.expandedIds.has(n.id);
+        const isSelected = n.id === currentVal;
+        const guidesCount = Math.max(0, n.depth - 1);
+        let guidesHtml = '';
+        for (let g = 0; g < guidesCount; g++) {
+          guidesHtml += `<span class="fc-np-guide fc-np-guide-d${Math.min(g + 1, 3)}" aria-hidden="true"></span>`;
+        }
+        const toggleHtml = hasChildren
+          ? `<button type="button" class="fc-np-toggle${isExpanded ? ' is-open' : ''}" data-np-toggle="${esc(n.id)}" aria-label="${isExpanded ? 'Thu gọn' : 'Mở rộng'}" tabindex="-1">${isExpanded ? '▾' : '▸'}</button>`
+          : '<span class="fc-np-toggle-spacer" aria-hidden="true"></span>';
+
+        const icon = n.depth === 1 ? '📂' : (n.depth === 2 ? '📄' : '•');
+        const labelHtml = isSearching ? highlightMatchHtml(n.name, rawQuery) : esc(n.name);
+        const countPill = hasChildren && !isExpanded
+          ? `<span class="fc-np-child-count">${n.children.length} mục</span>`
+          : '';
+        const checkHtml = isSelected ? '<span class="fc-np-check" aria-hidden="true">✓</span>' : '';
+
+        rowsHtml.push(`
+          <div class="fc-np-row fc-np-depth-${Math.min(n.depth, 4)}${isSelected ? ' is-selected' : ''}${isSearching && n.selfMatch ? ' is-match' : ''}">
+            <div class="fc-np-guides">${guidesHtml}</div>
+            ${toggleHtml}
+            <button type="button" class="fc-np-item-btn" data-np-select="${esc(n.id)}" title="${esc(n.path.join(' › '))}">
+              <span class="fc-np-icon" aria-hidden="true">${icon}</span>
+              <span class="fc-np-name">${labelHtml}</span>
+              ${countPill}
+              ${checkHtml}
+            </button>
+          </div>
+        `);
+
+        if (hasChildren && isExpanded) {
+          renderNodes(n.children);
+        }
+      });
+    }
+
+    renderNodes(visibleTree);
+    listEl.innerHTML = rowsHtml.join('');
+  }
+
+  function openNodeTreePicker(selectEl) {
+    const st = nodePickerStateMap.get(selectEl);
+    if (!st) return;
+
+    if (activeNodePicker && activeNodePicker.selectEl === selectEl) {
+      closeNodeTreePicker(false);
+      return;
+    }
+    closeNodeTreePicker(false);
+
+    // Prepare initial expanded state: expand ancestors of selected node, or top-level if <= 2 chapters
+    st.searchQuery = '';
+    const sub = getSubjectById(st.subjectKey);
+    const idx = sub ? buildSubjectIndex(sub) : null;
+    if (selectEl.value && idx) {
+      let cur = idx.parentById.get(selectEl.value) || '';
+      let guard = 0;
+      while (cur && guard < 10) {
+        st.expandedIds.add(cur);
+        cur = idx.parentById.get(cur) || '';
+        guard += 1;
+      }
+    } else if (st.expandedIds.size === 0) {
+      const topTree = buildPickerTopicTree(
+        st.subjectKey,
+        st.opts.maxDepth || MAX_TREE_DEPTH,
+        Boolean(st.opts.includeHidden),
+        Boolean(st.opts.includeExamNodes)
+      );
+      if (topTree.length <= 2) {
+        topTree.forEach((n) => st.expandedIds.add(n.id));
+      }
+    }
+
+    // Determine z-index above parent modal
+    const parentModal = selectEl.closest('.modal-backdrop');
+    let popZ = 2200;
+    if (parentModal) {
+      const mz = parseInt(root.getComputedStyle(parentModal).zIndex, 10);
+      if (Number.isFinite(mz) && mz > 0) popZ = mz + 30;
+    }
+
+    const backdropEl = document.createElement('div');
+    backdropEl.className = 'fc-np-backdrop';
+    backdropEl.style.zIndex = String(popZ - 1);
+
+    const popoverEl = document.createElement('div');
+    popoverEl.id = 'fc-np-popover';
+    popoverEl.className = 'fc-np-popover';
+    popoverEl.style.zIndex = String(popZ);
+    popoverEl.setAttribute('role', 'dialog');
+    popoverEl.setAttribute('aria-label', 'Chọn Chuyên đề / Bài học');
+
+    const rootLabel = st.opts.rootLabel || '— Gắn ở cấp Môn (chung) —';
+    popoverEl.innerHTML = `
+      <div class="fc-np-header">
+        <div class="fc-np-search-box">
+          <span class="fc-np-search-ico" aria-hidden="true">🔍</span>
+          <input type="text" class="fc-np-search-input" id="fc-np-search-input" placeholder="Tìm chuyên đề, bài học (gõ không dấu)..." autocomplete="off" />
+          <button type="button" class="fc-np-search-clear hidden" id="fc-np-search-clear" aria-label="Xóa tìm kiếm">✕</button>
+        </div>
+        <div class="fc-np-toolbar">
+          <button type="button" class="fc-np-tool-btn" data-np-action="expand-all">Mở hết</button>
+          <button type="button" class="fc-np-tool-btn" data-np-action="collapse-all">Thu gọn</button>
+          <button type="button" class="fc-np-root-btn" data-np-select="">${esc(rootLabel)}</button>
+        </div>
+      </div>
+      <div class="fc-np-recent-wrap hidden"></div>
+      <div class="fc-np-list" role="tree"></div>
+    `;
+
+    document.body.appendChild(backdropEl);
+    document.body.appendChild(popoverEl);
+
+    st.triggerBtn.classList.add('is-open');
+    st.triggerBtn.setAttribute('aria-expanded', 'true');
+    activeNodePicker = { selectEl, state: st, triggerBtn: st.triggerBtn, popoverEl, backdropEl };
+
+    renderNodePickerPopoverBody(selectEl, popoverEl);
+    positionNodeTreePopover(st.triggerBtn, popoverEl);
+
+    if (typeof root.hardenVietnameseTextInputs === 'function') {
+      root.hardenVietnameseTextInputs(popoverEl);
+    }
+
+    const searchInput = popoverEl.querySelector('#fc-np-search-input');
+    const clearSearchBtn = popoverEl.querySelector('#fc-np-search-clear');
+    const onSearchUpdate = () => {
+      st.searchQuery = searchInput?.value || '';
+      if (clearSearchBtn) clearSearchBtn.classList.toggle('hidden', !st.searchQuery);
+      renderNodePickerPopoverBody(selectEl, popoverEl);
+    };
+    if (searchInput) {
+      if (typeof root.bindImeSafeInput === 'function') {
+        root.bindImeSafeInput(searchInput, onSearchUpdate, 0);
+      } else {
+        searchInput.addEventListener('input', onSearchUpdate);
+      }
+      setTimeout(() => {
+        try { searchInput.focus(); } catch {}
+      }, 20);
+    }
+
+    clearSearchBtn?.addEventListener('click', () => {
+      if (searchInput) searchInput.value = '';
+      onSearchUpdate();
+      searchInput?.focus();
+    });
+
+    backdropEl.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      closeNodeTreePicker(false);
+    });
+
+    popoverEl.addEventListener('click', (e) => {
+      const toggleBtn = e.target.closest('[data-np-toggle]');
+      if (toggleBtn) {
+        e.stopPropagation();
+        const tid = toggleBtn.dataset.npToggle;
+        if (st.expandedIds.has(tid)) st.expandedIds.delete(tid);
+        else st.expandedIds.add(tid);
+        renderNodePickerPopoverBody(selectEl, popoverEl);
+        return;
+      }
+
+      const actionBtn = e.target.closest('[data-np-action]');
+      if (actionBtn) {
+        e.stopPropagation();
+        const act = actionBtn.dataset.npAction;
+        if (act === 'expand-all') {
+          const allTree = buildPickerTopicTree(
+            st.subjectKey,
+            st.opts.maxDepth || MAX_TREE_DEPTH,
+            Boolean(st.opts.includeHidden),
+            Boolean(st.opts.includeExamNodes)
+          );
+          const collectAll = (arr) => arr.forEach((n) => {
+            if (n.children.length) {
+              st.expandedIds.add(n.id);
+              collectAll(n.children);
+            }
+          });
+          collectAll(allTree);
+        } else if (act === 'collapse-all') {
+          st.expandedIds.clear();
+        }
+        renderNodePickerPopoverBody(selectEl, popoverEl);
+        return;
+      }
+
+      const selBtn = e.target.closest('[data-np-select]');
+      if (selBtn) {
+        e.stopPropagation();
+        selectNodeInPicker(selectEl, selBtn.dataset.npSelect || '');
+      }
+    });
+
+    // Scroll selected row into view smoothly
+    const selectedRow = popoverEl.querySelector('.fc-np-row.is-selected');
+    if (selectedRow && typeof selectedRow.scrollIntoView === 'function') {
+      selectedRow.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function ensureNodeTreePickerMounted(selectEl) {
+    if (!selectEl) return null;
+    let st = nodePickerStateMap.get(selectEl);
+    if (st) return st;
+
+    selectEl.classList.add('fc-np-native-select');
+    selectEl.setAttribute('aria-hidden', 'true');
+    selectEl.tabIndex = -1;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'fc-np-wrap';
+
+    const triggerBtn = document.createElement('button');
+    triggerBtn.type = 'button';
+    triggerBtn.className = 'fc-np-trigger';
+    triggerBtn.setAttribute('aria-haspopup', 'dialog');
+    triggerBtn.setAttribute('aria-expanded', 'false');
+    triggerBtn.innerHTML = `
+      <span class="fc-np-trigger-content"></span>
+      <span class="fc-np-trigger-actions">
+        <span class="fc-np-clear-btn hidden" role="button" tabindex="-1" title="Bỏ chọn (về cấp Môn)" aria-label="Bỏ chọn">✕</span>
+        <span class="fc-np-caret" aria-hidden="true">▾</span>
+      </span>
+    `;
+    wrap.appendChild(triggerBtn);
+    selectEl.insertAdjacentElement('afterend', wrap);
+
+    st = {
+      subjectKey: '',
+      selectedNodeId: '',
+      opts: {},
+      expandedIds: new Set(),
+      searchQuery: '',
+      wrapEl: wrap,
+      triggerBtn
+    };
+    nodePickerStateMap.set(selectEl, st);
+
+    triggerBtn.addEventListener('click', (e) => {
+      const clearHit = e.target.closest('.fc-np-clear-btn');
+      if (clearHit) {
+        e.stopPropagation();
+        selectNodeInPicker(selectEl, '');
+        return;
+      }
+      openNodeTreePicker(selectEl);
+    });
+
+    // Clicking the associated <label for="..."> opens the picker
+    if (selectEl.id) {
+      const lbl = selectEl.closest('.fc-field')?.querySelector(`label[for="${selectEl.id}"]`);
+      if (lbl && !lbl.dataset.fcNpBound) {
+        lbl.dataset.fcNpBound = '1';
+        lbl.addEventListener('click', (e) => {
+          e.preventDefault();
+          openNodeTreePicker(selectEl);
+        });
+      }
+    }
+
+    return st;
+  }
+
+  // Global Esc & resize handler for active FcNodePicker
+  if (!root.__fcNodePickerGlobalBound) {
+    root.__fcNodePickerGlobalBound = true;
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && activeNodePicker) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeNodeTreePicker(true);
+      }
+    }, true);
+    root.addEventListener('resize', () => {
+      if (activeNodePicker) {
+        positionNodeTreePopover(activeNodePicker.triggerBtn, activeNodePicker.popoverEl);
       }
     });
   }
@@ -625,10 +1270,11 @@
     const maxDepth = opts.maxDepth || MAX_TREE_DEPTH;
     const rootLabel = opts.rootLabel || '— Gắn ở cấp Môn (chung) —';
     const includeHidden = Boolean(opts.includeHidden);
+    const includeExamNodes = Boolean(opts.includeExamNodes);
     const hiddenSet = includeHidden ? null : getHiddenNodeSet();
     const items = [];
     if (sub && Array.isArray(sub.topics)) {
-      collectFlattenedOptions(sub.topics, 1, items, hiddenSet, includeHidden, false, selectedNodeId);
+      collectFlattenedOptions(sub.topics, 1, items, hiddenSet, includeHidden, false, selectedNodeId, includeExamNodes);
     }
     const filtered = items.filter((it) => it.depth <= maxDepth);
     const html = [
@@ -645,6 +1291,30 @@
       selectEl.value = selectedNodeId;
     } else {
       selectEl.value = '';
+    }
+
+    // Mount & sync FcNodePicker tree UI
+    const st = ensureNodeTreePickerMounted(selectEl);
+    if (st) {
+      const subjectChanged = st.subjectKey !== subjectKey;
+      st.subjectKey = subjectKey;
+      st.selectedNodeId = selectEl.value || '';
+      st.opts = {
+        maxDepth,
+        rootLabel,
+        includeHidden,
+        includeExamNodes,
+        suggestedRecent: Boolean(opts.suggestedRecent),
+        promptSelectNode: Boolean(opts.promptSelectNode)
+      };
+      if (subjectChanged) {
+        st.expandedIds.clear();
+        st.searchQuery = '';
+      }
+      updateNodePickerTrigger(selectEl);
+      if (activeNodePicker && activeNodePicker.selectEl === selectEl) {
+        closeNodeTreePicker(false);
+      }
     }
   }
 
@@ -1862,7 +2532,10 @@
         ? defaults.nodeId
         : (ui.nodeId && ui.nodeId !== ORPHAN_NODE_ID ? ui.nodeId : '');
       if (subSel) subSel.value = targetSub;
-      populateNodeSelectOptions(nodeSel, targetSub, defaultNode);
+      populateNodeSelectOptions(nodeSel, targetSub, defaultNode, {
+        suggestedRecent: Boolean(defaults.suggestedRecent),
+        promptSelectNode: Boolean(defaults.promptSelectNode)
+      });
       if (frontEl) frontEl.value = defaults.front || '';
       if (backEl) backEl.value = defaults.back || '';
       if (hintEl) hintEl.value = defaults.hint || '';
@@ -1908,10 +2581,34 @@
       }
     }
 
+    const subjects = getSubjectsList();
+    const requestedSub = p.subjectKey || ui.subjectKey || (subjects[0]?.id || 'toan');
+    const targetSub = subjects.some((s) => s.id === requestedSub) ? requestedSub : (subjects[0]?.id || 'toan');
+    const rawNodeId = typeof p.nodeId === 'string' ? p.nodeId.trim() : '';
+
+    let resolvedNodeId = '';
+    let suggestedRecent = false;
+    let promptSelectNode = false;
+
+    if (rawNodeId && isNodeSelectableTopic(targetSub, rawNodeId)) {
+      resolvedNodeId = rawNodeId;
+    } else {
+      const recentList = getRecentNodesForSubject(targetSub);
+      if (recentList.length) {
+        resolvedNodeId = recentList[0];
+        suggestedRecent = true;
+      } else {
+        resolvedNodeId = '';
+        promptSelectNode = true;
+      }
+    }
+
     openEditor(null, {
       deckType: p.deckType === 'theory' ? 'theory' : 'mistake',
-      subjectKey: p.subjectKey || ui.subjectKey,
-      nodeId: p.nodeId !== undefined ? p.nodeId : '',
+      subjectKey: targetSub,
+      nodeId: resolvedNodeId,
+      suggestedRecent,
+      promptSelectNode,
       front: p.front || '',
       back: p.back || '',
       hint: p.hint || '',
@@ -4181,6 +4878,7 @@
           });
           notifyToast('Đã thêm thẻ Flashcard mới.', { type: 'success' });
         }
+        if (nodeId) recordRecentNode(subjectKey, nodeId);
         closeEditor();
         if (typeof savedCb === 'function') {
           try { savedCb(savedCard); } catch {}
@@ -4249,6 +4947,7 @@
         const targetNode = document.getElementById('fc-mv-node')?.value || '';
         const pathHint = getPathHintForNode(targetSub, targetNode);
         store.moveCardToNode(ui.moveCardId, targetSub, targetNode, pathHint);
+        if (targetNode) recordRecentNode(targetSub, targetNode);
         closeModalEl(mvModal);
         notifyToast('Đã dời thẻ sang nhánh mới.', { type: 'success' });
       });
