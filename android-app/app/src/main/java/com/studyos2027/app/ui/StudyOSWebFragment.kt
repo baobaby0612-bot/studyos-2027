@@ -35,6 +35,7 @@ import com.studyos2027.app.R
 import com.studyos2027.app.data.AppSyncBus
 import com.studyos2027.app.data.SecureTokenStore
 import com.studyos2027.app.data.SnapshotRepository
+import com.studyos2027.app.data.WebOtaManager
 import com.studyos2027.app.widget.DashboardWidgetProvider
 import com.studyos2027.app.widget.TodayGoalsWidgetProvider
 import com.studyos2027.app.widget.TodayScheduleWidgetProvider
@@ -52,6 +53,7 @@ class StudyOSWebFragment : Fragment() {
     private lateinit var repo: SnapshotRepository
     private lateinit var tokenStore: SecureTokenStore
     private lateinit var assetLoader: WebViewAssetLoader
+    private lateinit var webOtaManager: WebOtaManager
     private lateinit var bridge: NativeWebBridge
 
     private var webView: WebView? = null
@@ -176,6 +178,8 @@ class StudyOSWebFragment : Fragment() {
         val appCtx = ctx.applicationContext
         repo = SnapshotRepository(appCtx)
         tokenStore = SecureTokenStore(appCtx)
+        webOtaManager = WebOtaManager(appCtx)
+        webOtaManager.ensureCacheConsistentWithApk()
         assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(appCtx))
             .build()
@@ -196,6 +200,11 @@ class StudyOSWebFragment : Fragment() {
         super.onResume()
         if (!isAdded || !isPageLoaded) return
 
+        if (webOtaManager.consumeForceReloadFlag()) {
+            webView?.reload()
+            return
+        }
+
         val desiredDesktop = repo.isWebDesktopMode()
         if (desiredDesktop != appliedDesktopMode) {
             applyDesktopModeToWebView(desiredDesktop, showToast = false)
@@ -203,7 +212,7 @@ class StudyOSWebFragment : Fragment() {
         pushLatestAuthAndCalendarToWeb()
 
         val now = System.currentTimeMillis()
-        if (repo.isPaired() && now - lastResumePullAt > 45_000L) {
+        if (repo.isPaired() && now - lastResumePullAt > 10_000L) {
             lastResumePullAt = now
             webView?.evaluateJavascript(
                 "window.__onStudyOSNativeResumeSync && window.__onStudyOSNativeResumeSync();",
@@ -266,7 +275,7 @@ class StudyOSWebFragment : Fragment() {
             builtInZoomControls = desktop
             displayZoomControls = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString = "$userAgentString StudyOSAndroidApp/2.1"
+            userAgentString = "$userAgentString StudyOSAndroidApp/2.2"
         }
 
         bridge = NativeWebBridge(
@@ -318,6 +327,8 @@ class StudyOSWebFragment : Fragment() {
                 val host = uri.host.orEmpty().lowercase()
 
                 if (host == ASSET_HOST) {
+                    val otaResp = webOtaManager.interceptAssetRequest(uri, isNetworkAvailable(appCtx))
+                    if (otaResp != null) return otaResp
                     return assetLoader.shouldInterceptRequest(uri)
                 }
 

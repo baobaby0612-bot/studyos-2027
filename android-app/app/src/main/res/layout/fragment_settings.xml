@@ -452,12 +452,30 @@
                     android:textColor="@color/studyos_text_muted"
                     android:textSize="12sp" />
 
+                <TextView
+                    android:id="@+id/tv_web_ota_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Giao diện Web tự cập nhật: Tự động tải khi có mạng"
+                    android:textColor="@color/studyos_text_muted"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_refresh_web_ota"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="⚡ Làm mới giao diện Web mới nhất"
+                    app:cornerRadius="12dp" />
+
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_check_update"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="8dp"
                     android:text="🔄 Kiểm tra bản cập nhật APK"
                     app:cornerRadius="12dp"
                     app:strokeColor="@color/studyos_border" />

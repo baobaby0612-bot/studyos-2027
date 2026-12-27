@@ -150,8 +150,23 @@ class NativeWebBridgeTest {
         assertEquals("?tab=calendar", NativeWebBridgeCodec.resolveRoutePathFromIntent("calendar", "bad-date", null))
         assertEquals("?tab=journal&date=2026-12-16", NativeWebBridgeCodec.resolveRoutePathFromIntent("journal", "2026-12-16", ""))
         assertEquals("?tab=pomodoro", NativeWebBridgeCodec.resolveRoutePathFromIntent("focus", null, null))
+        assertEquals("?tab=flashcards", NativeWebBridgeCodec.resolveRoutePathFromIntent("flashcards", null, null))
         assertEquals("?tab=today", NativeWebBridgeCodec.resolveRoutePathFromIntent("today", "2026-12-16", null))
         assertEquals("?tab=calendar&date=2026-12-16", NativeWebBridgeCodec.resolveRoutePathFromIntent(null, "2026-12-16", null))
         assertEquals("", NativeWebBridgeCodec.resolveRoutePathFromIntent(null, null, null))
+    }
+
+    @Test
+    fun buildRawChunkExtraDocNames_generatesIndexedChunkSuffixes() {
+        assertEquals(emptyList<String>(), NativeWebBridgeCodec.buildRawChunkExtraDocNames("flashcards", 1))
+        assertEquals(emptyList<String>(), NativeWebBridgeCodec.buildRawChunkExtraDocNames("flashcards", 0))
+        assertEquals(
+            listOf("flashcards_c1", "flashcards_c2"),
+            NativeWebBridgeCodec.buildRawChunkExtraDocNames("flashcards", 3)
+        )
+        assertEquals(
+            listOf("exam_extracts_c1"),
+            NativeWebBridgeCodec.buildRawChunkExtraDocNames("exam_extracts", 2)
+        )
     }
 }

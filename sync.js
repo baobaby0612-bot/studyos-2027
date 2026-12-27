@@ -169,6 +169,11 @@ function injectSyncPanel() {
         jrnPushTimer = null;
         await pushJournalToCloud();
       }
+      if (examExtractsPushTimer) {
+        clearTimeout(examExtractsPushTimer);
+        examExtractsPushTimer = null;
+        await pushExamExtractsToCloud();
+      }
       if (flashcardsPushTimer) {
         clearTimeout(flashcardsPushTimer);
         flashcardsPushTimer = null;
@@ -179,6 +184,7 @@ function injectSyncPanel() {
     }
     pushAllToCloud(true);
     pushJournalToCloud();
+    pushExamExtractsToCloud();
     pushFlashcardsToCloud();
     pushWidgetSnapshotToCloud(false);
   });
@@ -603,43 +609,36 @@ async function nativePullAllDocs(showDoneToast = false) {
     }
 
     if (window.StudyOSExamPapers && typeof window.StudyOSExamPapers.mergeRemoteExtracts === 'function') {
+      let unpackedEx = null;
       if (docs.exam_extracts) {
         const extraChunks = [];
         const cCount = Math.min(Number(docs.exam_extracts.chunkCount) || 1, 200);
         for (let i = 1; i < cCount; i++) {
           if (docs[`exam_extracts_c${i}`]) extraChunks.push(docs[`exam_extracts_c${i}`]);
         }
-        const unpacked = window.StudyOSExamPapers.unpackExtractsChunks(docs.exam_extracts, extraChunks);
-        await applyRemoteExamExtracts(unpacked);
+        unpackedEx = window.StudyOSExamPapers.unpackExtractsChunks(docs.exam_extracts, extraChunks);
+        await applyRemoteExamExtracts(unpackedEx);
       }
       const exSnap = window.StudyOSExamPapers.getExtractsSyncSnapshot?.();
-      const hasLocalEx = Boolean(exSnap && (Object.keys(exSnap.itemsByExamId || {}).length || Object.keys(exSnap.tombstones || {}).length));
-      if (res.ok && hasLocalEx && !docs.exam_extracts) {
-        pushExamExtractsToCloud();
+      if (res.ok && doesLocalExamExtractsNeedPush(exSnap, unpackedEx)) {
+        await pushExamExtractsToCloud();
       }
     }
 
     if (window.StudyOSFlashcards && typeof window.StudyOSFlashcards.mergeRemote === 'function') {
+      let unpackedFc = null;
       if (docs.flashcards) {
         const extraChunks = [];
         const cCount = Math.min(Number(docs.flashcards.chunkCount) || 1, 200);
         for (let i = 1; i < cCount; i++) {
           if (docs[`flashcards_c${i}`]) extraChunks.push(docs[`flashcards_c${i}`]);
         }
-        const unpacked = window.StudyOSFlashcards.unpackChunks(docs.flashcards, extraChunks);
-        await applyRemoteFlashcards(unpacked);
+        unpackedFc = window.StudyOSFlashcards.unpackChunks(docs.flashcards, extraChunks);
+        await applyRemoteFlashcards(unpackedFc);
       }
       const fcSnap = window.StudyOSFlashcards.getSyncSnapshot?.();
-      const hasLocalFc = Boolean(
-        fcSnap && (
-          (Array.isArray(fcSnap.cards) && fcSnap.cards.length > 0) ||
-          Object.keys(fcSnap.tombstones || {}).length > 0 ||
-          Object.keys(fcSnap.dailyReviews || {}).length > 0 ||
-          (Number(fcSnap.settingsUpdatedAt) || 0) > 0
-        )
-      );
-      if (res.ok && hasLocalFc && !docs.flashcards) {
-        pushFlashcardsToCloud();
+      if (res.ok && doesLocalFlashcardsNeedPush(fcSnap, unpackedFc)) {
+        await pushFlashcardsToCloud();
       }
     }
 
@@ -1032,7 +1031,12 @@ function hookSaveState() {
 const JRN_CHUNK_BYTES = 700 * 1024;
 let jrnPushTimer = null;
 let jrnApplying = false;
-const jrnLastStamp = { journal_settings: 0, journal: 0 };
+const jrnLastRemoteKey = { journal_settings: '', journal: '' };
+
+function makeRemoteKey(doc) {
+  if (!doc || typeof doc !== 'object') return '';
+  return `${doc.clientId || ''}:${Number(doc.updatedAt) || 0}`;
+}
 
 function jrnBytes(v) { return new Blob([JSON.stringify(v)]).size; }
 
@@ -1061,7 +1065,6 @@ async function jrnPushList(items) {
     getUserDocRef(idx === 0 ? 'journal' : `journal_c${idx}`),
     { items: arr, chunkCount: chunks.length, updatedAt: stamp, clientId: CLIENT_ID }
   ));
-  jrnLastStamp.journal = stamp;
   await Promise.all(ops);
 }
 
@@ -1070,7 +1073,6 @@ async function pushJournalToCloud() {
   if (!canSyncToCloud() || !jrn || typeof jrn.getSyncSnapshot !== 'function') return;
   const snap = jrn.getSyncSnapshot();
   const stamp = Date.now();
-  jrnLastStamp.journal_settings = stamp;
   try {
     const settingsPayload = sanitizeBridgePayload({
       settings: snap.settings,
@@ -1080,11 +1082,12 @@ async function pushJournalToCloud() {
       clientId: CLIENT_ID
     });
     if (isNativeBridgeMode()) {
-      jrnLastStamp.journal = stamp;
-      await Promise.all([
+      const results = await Promise.all([
         nativePushDoc('journal_settings', settingsPayload),
         nativePushChunkedList('journal', snap.items || [])
       ]);
+      const firstErr = results.find(r => r && r.ok === false);
+      if (firstErr) console.warn('Journal native push error:', firstErr.error || firstErr);
       return;
     }
     await Promise.all([
@@ -1137,14 +1140,15 @@ async function startJournalSync() {
   const parts = {};
   if (setSnap.exists()) {
     const d = setSnap.data();
-    jrnLastStamp.journal_settings = Number(d.updatedAt) || 0;
+    jrnLastRemoteKey.journal_settings = makeRemoteKey(d);
     parts.settings = d.settings;
     parts.settingsUpdatedAt = d.settingsUpdatedAt;
     parts.tombstones = d.tombstones;
   }
   if (listSnap.exists()) {
-    jrnLastStamp.journal = Number(listSnap.data().updatedAt) || 0;
-    parts.items = await jrnReadList(listSnap.data());
+    const ld = listSnap.data();
+    jrnLastRemoteKey.journal = makeRemoteKey(ld);
+    parts.items = await jrnReadList(ld);
   }
   await applyRemoteJournal(parts);
 
@@ -1157,9 +1161,9 @@ async function startJournalSync() {
     if (!sn.exists()) return;
     const d = sn.data();
     if (!d || d.clientId === CLIENT_ID) return;
-    const stamp = Number(d.updatedAt) || 0;
-    if (stamp > 0 && stamp <= jrnLastStamp[name]) return;
-    jrnLastStamp[name] = stamp || Date.now();
+    const remoteKey = makeRemoteKey(d);
+    if (remoteKey && remoteKey === jrnLastRemoteKey[name]) return;
+    jrnLastRemoteKey[name] = remoteKey;
     try {
       if (name === 'journal_settings') {
         await applyRemoteJournal({ settings: d.settings, settingsUpdatedAt: d.settingsUpdatedAt, tombstones: d.tombstones });
@@ -1184,7 +1188,38 @@ window.addEventListener('studyos:journal-changed', (e) => {
 // ================= ĐỒNG BỘ CÂU SAI & LƯU Ý ĐÃ TÁCH (exam_extracts*) =================
 let examExtractsPushTimer = null;
 let examExtractsApplying = false;
-let examExtractsLastStamp = 0;
+let examExtractsLastRemoteKey = '';
+
+function doesLocalExamExtractsNeedPush(localSnap, remoteUnpacked) {
+  if (!localSnap || typeof localSnap !== 'object') return false;
+  const localItems = (localSnap.itemsByExamId && typeof localSnap.itemsByExamId === 'object') ? localSnap.itemsByExamId : {};
+  const localTombs = (localSnap.tombstones && typeof localSnap.tombstones === 'object') ? localSnap.tombstones : {};
+  const hasLocalData = Object.keys(localItems).length > 0 || Object.keys(localTombs).length > 0;
+  if (!remoteUnpacked || typeof remoteUnpacked !== 'object') return hasLocalData;
+
+  const remoteItems = (remoteUnpacked.itemsByExamId && typeof remoteUnpacked.itemsByExamId === 'object') ? remoteUnpacked.itemsByExamId : {};
+  const remoteTombs = (remoteUnpacked.tombstones && typeof remoteUnpacked.tombstones === 'object') ? remoteUnpacked.tombstones : {};
+
+  for (const [id, tsRaw] of Object.entries(localTombs)) {
+    const lTs = Number(tsRaw) || 0;
+    if (!id || lTs <= 0) continue;
+    const rTs = Number(remoteTombs[id]) || 0;
+    if (lTs > rTs) return true;
+    const rItem = remoteItems[id];
+    if (rItem && (Number(rItem.updatedAt) || 0) <= lTs) return true;
+  }
+
+  for (const [examId, lItem] of Object.entries(localItems)) {
+    if (!examId || !lItem) continue;
+    const lUpdated = Number(lItem.updatedAt) || 0;
+    const rTombTs = Number(remoteTombs[examId]) || 0;
+    if (rTombTs > 0 && lUpdated <= rTombTs) continue;
+    const rItem = remoteItems[examId];
+    if (!rItem || lUpdated > (Number(rItem.updatedAt) || 0)) return true;
+  }
+
+  return false;
+}
 
 async function pushExamExtractsToCloud() {
   const ep = window.StudyOSExamPapers;
@@ -1192,14 +1227,15 @@ async function pushExamExtractsToCloud() {
   const snap = ep.getExtractsSyncSnapshot();
   const stamp = Date.now();
   const chunks = ep.packExtractsIntoChunks({ ...snap, updatedAt: stamp }, ep.MAX_CHUNK_BYTES);
-  examExtractsLastStamp = stamp;
   try {
     if (isNativeBridgeMode()) {
       const ops = chunks.map((ch, idx) => nativePushDoc(
         idx === 0 ? 'exam_extracts' : `exam_extracts_c${idx}`,
         sanitizeBridgePayload({ ...ch, updatedAt: stamp, clientId: CLIENT_ID })
       ));
-      await Promise.all(ops);
+      const results = await Promise.all(ops);
+      const firstErr = results.find(r => r && r.ok === false);
+      if (firstErr) console.warn('Exam extracts native push error:', firstErr.error || firstErr);
       return;
     }
     const ops = chunks.map((ch, idx) => fbSdk.setDoc(
@@ -1248,16 +1284,17 @@ async function applyRemoteExamExtracts(unpacked) {
 async function startExamExtractsSync() {
   const ep = window.StudyOSExamPapers;
   if (!ep || typeof ep.mergeRemoteExtracts !== 'function') return;
+  let unpacked = null;
   const mainSnap = await fbSdk.getDoc(getUserDocRef('exam_extracts'));
   if (mainSnap.exists()) {
     const d = mainSnap.data();
-    examExtractsLastStamp = Number(d.updatedAt) || 0;
-    const unpacked = await readExamExtractsDoc(d);
+    examExtractsLastRemoteKey = makeRemoteKey(d);
+    unpacked = await readExamExtractsDoc(d);
     await applyRemoteExamExtracts(unpacked);
   }
 
   const snap = ep.getExtractsSyncSnapshot();
-  if (Object.keys(snap.itemsByExamId || {}).length || Object.keys(snap.tombstones || {}).length) {
+  if (doesLocalExamExtractsNeedPush(snap, unpacked)) {
     pushExamExtractsToCloud();
   }
 
@@ -1265,12 +1302,12 @@ async function startExamExtractsSync() {
     if (!sn.exists()) return;
     const d = sn.data();
     if (!d || d.clientId === CLIENT_ID) return;
-    const stamp = Number(d.updatedAt) || 0;
-    if (stamp > 0 && stamp <= examExtractsLastStamp) return;
-    examExtractsLastStamp = stamp || Date.now();
+    const remoteKey = makeRemoteKey(d);
+    if (remoteKey && remoteKey === examExtractsLastRemoteKey) return;
+    examExtractsLastRemoteKey = remoteKey;
     try {
-      const unpacked = await readExamExtractsDoc(d);
-      await applyRemoteExamExtracts(unpacked);
+      const remoteUnpacked = await readExamExtractsDoc(d);
+      await applyRemoteExamExtracts(remoteUnpacked);
       setSyncStatus('● Đã đồng bộ', 'ok');
     } catch (err) {
       console.error('Exam extracts listen error:', err);
@@ -1287,7 +1324,72 @@ window.addEventListener('studyos:exam-extracts-changed', (e) => {
 // ================= ĐỒNG BỘ FLASHCARD THÔNG MINH (flashcards*) =================
 let flashcardsPushTimer = null;
 let flashcardsApplying = false;
-let flashcardsLastStamp = 0;
+let flashcardsLastRemoteKey = '';
+
+function doesLocalFlashcardsNeedPush(localSnap, remoteUnpacked) {
+  if (!localSnap || typeof localSnap !== 'object') return false;
+  const localCards = Array.isArray(localSnap.cards) ? localSnap.cards : [];
+  const localTombs = (localSnap.tombstones && typeof localSnap.tombstones === 'object') ? localSnap.tombstones : {};
+  const localReviews = (localSnap.dailyReviews && typeof localSnap.dailyReviews === 'object') ? localSnap.dailyReviews : {};
+  const localSettingsTs = Number(localSnap.settingsUpdatedAt) || 0;
+  const hasLocalData = Boolean(
+    localCards.length > 0 ||
+    Object.keys(localTombs).length > 0 ||
+    Object.keys(localReviews).length > 0 ||
+    localSettingsTs > 0
+  );
+  if (!remoteUnpacked || typeof remoteUnpacked !== 'object') return hasLocalData;
+
+  const remoteCardsById = new Map();
+  const rCardsRaw = Array.isArray(remoteUnpacked.cards)
+    ? remoteUnpacked.cards
+    : (remoteUnpacked.cards && typeof remoteUnpacked.cards === 'object'
+        ? Object.keys(remoteUnpacked.cards).map((k) => ({ ...remoteUnpacked.cards[k], id: remoteUnpacked.cards[k]?.id || k }))
+        : []);
+  rCardsRaw.forEach((c) => {
+    if (c && c.id) remoteCardsById.set(String(c.id), c);
+  });
+  const remoteTombs = (remoteUnpacked.tombstones && typeof remoteUnpacked.tombstones === 'object') ? remoteUnpacked.tombstones : {};
+  const remoteReviews = (remoteUnpacked.dailyReviews && typeof remoteUnpacked.dailyReviews === 'object') ? remoteUnpacked.dailyReviews : {};
+
+  if (localSettingsTs > (Number(remoteUnpacked.settingsUpdatedAt) || 0)) return true;
+
+  for (const [id, tsRaw] of Object.entries(localTombs)) {
+    const lTs = Number(tsRaw) || 0;
+    if (!id || lTs <= 0) continue;
+    const rTs = Number(remoteTombs[id]) || 0;
+    if (lTs > rTs) return true;
+    const rCard = remoteCardsById.get(String(id));
+    if (rCard && (Number(rCard.updatedAt) || 0) <= lTs) return true;
+  }
+
+  for (let i = 0; i < localCards.length; i++) {
+    const lCard = localCards[i];
+    if (!lCard || !lCard.id) continue;
+    const id = String(lCard.id);
+    const lUpdated = Number(lCard.updatedAt) || 0;
+    const rTombTs = Number(remoteTombs[id]) || 0;
+    if (rTombTs > 0 && lUpdated <= rTombTs) continue;
+    const rCard = remoteCardsById.get(id);
+    if (!rCard || lUpdated > (Number(rCard.updatedAt) || 0)) return true;
+  }
+
+  for (const [dayKey, lEntry] of Object.entries(localReviews)) {
+    if (!lEntry || typeof lEntry !== 'object') continue;
+    const rEntry = (remoteReviews[dayKey] && typeof remoteReviews[dayKey] === 'object') ? remoteReviews[dayKey] : {};
+    if (
+      (Number(lEntry.reviewed) || 0) > (Number(rEntry.reviewed) || 0) ||
+      (Number(lEntry.again) || 0) > (Number(rEntry.again) || 0) ||
+      (Number(lEntry.hard) || 0) > (Number(rEntry.hard) || 0) ||
+      (Number(lEntry.good) || 0) > (Number(rEntry.good) || 0) ||
+      (Number(lEntry.easy) || 0) > (Number(rEntry.easy) || 0)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 async function pushFlashcardsToCloud() {
   const fc = window.StudyOSFlashcards;
@@ -1295,14 +1397,15 @@ async function pushFlashcardsToCloud() {
   const snap = fc.getSyncSnapshot();
   const stamp = Date.now();
   const chunks = fc.packIntoChunks({ ...snap, updatedAt: stamp }, fc.MAX_CHUNK_BYTES);
-  flashcardsLastStamp = stamp;
   try {
     if (isNativeBridgeMode()) {
       const ops = chunks.map((ch, idx) => nativePushDoc(
         idx === 0 ? 'flashcards' : `flashcards_c${idx}`,
         sanitizeBridgePayload({ ...ch, updatedAt: stamp, clientId: CLIENT_ID })
       ));
-      await Promise.all(ops);
+      const results = await Promise.all(ops);
+      const firstErr = results.find(r => r && r.ok === false);
+      if (firstErr) console.warn('Flashcards native push error:', firstErr.error || firstErr);
       return;
     }
     const ops = chunks.map((ch, idx) => fbSdk.setDoc(
@@ -1351,24 +1454,17 @@ async function applyRemoteFlashcards(unpacked) {
 async function startFlashcardsSync() {
   const fc = window.StudyOSFlashcards;
   if (!fc || typeof fc.mergeRemote !== 'function') return;
+  let unpacked = null;
   const mainSnap = await fbSdk.getDoc(getUserDocRef('flashcards'));
   if (mainSnap.exists()) {
     const d = mainSnap.data();
-    flashcardsLastStamp = Number(d.updatedAt) || 0;
-    const unpacked = await readFlashcardsDoc(d);
+    flashcardsLastRemoteKey = makeRemoteKey(d);
+    unpacked = await readFlashcardsDoc(d);
     await applyRemoteFlashcards(unpacked);
   }
 
   const snap = fc.getSyncSnapshot();
-  const hasLocal = Boolean(
-    snap && (
-      (Array.isArray(snap.cards) && snap.cards.length > 0) ||
-      Object.keys(snap.tombstones || {}).length > 0 ||
-      Object.keys(snap.dailyReviews || {}).length > 0 ||
-      (Number(snap.settingsUpdatedAt) || 0) > 0
-    )
-  );
-  if (hasLocal) {
+  if (doesLocalFlashcardsNeedPush(snap, unpacked)) {
     pushFlashcardsToCloud();
   }
 
@@ -1376,12 +1472,12 @@ async function startFlashcardsSync() {
     if (!sn.exists()) return;
     const d = sn.data();
     if (!d || d.clientId === CLIENT_ID) return;
-    const stamp = Number(d.updatedAt) || 0;
-    if (stamp > 0 && stamp <= flashcardsLastStamp) return;
-    flashcardsLastStamp = stamp || Date.now();
+    const remoteKey = makeRemoteKey(d);
+    if (remoteKey && remoteKey === flashcardsLastRemoteKey) return;
+    flashcardsLastRemoteKey = remoteKey;
     try {
-      const unpacked = await readFlashcardsDoc(d);
-      await applyRemoteFlashcards(unpacked);
+      const remoteUnpacked = await readFlashcardsDoc(d);
+      await applyRemoteFlashcards(remoteUnpacked);
       setSyncStatus('● Đã đồng bộ', 'ok');
     } catch (err) {
       console.error('Flashcards listen error:', err);
@@ -1394,6 +1490,37 @@ window.addEventListener('studyos:flashcards-changed', (e) => {
   if (e?.detail?.kind === 'remote' || e?.detail?.reason === 'remote') return;
   scheduleFlashcardsPush();
 });
+
+function flushPendingCloudPushes() {
+  if (!canSyncToCloud() || isApplyingRemote) return;
+  if (pushTimer) {
+    clearTimeout(pushTimer);
+    pushTimer = null;
+    pushAllToCloud(false);
+  }
+  if (jrnPushTimer) {
+    clearTimeout(jrnPushTimer);
+    jrnPushTimer = null;
+    pushJournalToCloud();
+  }
+  if (examExtractsPushTimer) {
+    clearTimeout(examExtractsPushTimer);
+    examExtractsPushTimer = null;
+    pushExamExtractsToCloud();
+  }
+  if (flashcardsPushTimer) {
+    clearTimeout(flashcardsPushTimer);
+    flashcardsPushTimer = null;
+    pushFlashcardsToCloud();
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    flushPendingCloudPushes();
+  }
+});
+window.addEventListener('pagehide', flushPendingCloudPushes);
 
 window.addEventListener('studyos:mastery-changed', () => {
   scheduleWidgetSnapshotPush();
@@ -1692,8 +1819,9 @@ window.__onStudyOSNativeResumeSync = function () {
     isNativeBridgeMode() &&
     canSyncToCloud() &&
     !pushTimer &&
-    !finPushTimer &&
     !jrnPushTimer &&
+    !examExtractsPushTimer &&
+    !flashcardsPushTimer &&
     !isApplyingRemote &&
     !nativePullInFlight
   ) {

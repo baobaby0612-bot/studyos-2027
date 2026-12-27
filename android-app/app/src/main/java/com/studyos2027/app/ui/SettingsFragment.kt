@@ -35,6 +35,7 @@ import com.studyos2027.app.data.PairingPayloadParser
 import com.studyos2027.app.data.SecureTokenStore
 import com.studyos2027.app.data.SnapshotRepository
 import com.studyos2027.app.data.SyncOutcome
+import com.studyos2027.app.data.WebOtaManager
 import com.studyos2027.app.data.WidgetSyncWorker
 import com.studyos2027.app.widget.DashboardWidgetProvider
 import com.studyos2027.app.widget.TodayGoalsWidgetProvider
@@ -56,6 +57,7 @@ class SettingsFragment : Fragment() {
 
     private lateinit var tokenStore: SecureTokenStore
     private lateinit var repo: SnapshotRepository
+    private lateinit var webOtaManager: WebOtaManager
 
     private lateinit var tvPairStatus: TextView
     private lateinit var tvSyncMeta: TextView
@@ -65,7 +67,9 @@ class SettingsFragment : Fragment() {
     private lateinit var tvPermBattery: TextView
     private lateinit var tvAppVersion: TextView
     private lateinit var tvUpdateStatus: TextView
+    private lateinit var tvWebOtaStatus: TextView
     private lateinit var btnSyncNow: MaterialButton
+    private lateinit var btnRefreshWebOta: MaterialButton
     private lateinit var btnCheckUpdate: MaterialButton
     private lateinit var switchDesktopMode: SwitchMaterial
     private var isBindingDesktopSwitch = false
@@ -95,6 +99,7 @@ class SettingsFragment : Fragment() {
         val ctx = requireContext()
         tokenStore = SecureTokenStore(ctx)
         repo = SnapshotRepository(ctx)
+        webOtaManager = WebOtaManager(ctx)
 
         bindViews(view)
         setupListeners(view)
@@ -116,7 +121,9 @@ class SettingsFragment : Fragment() {
         tvPermBattery = root.findViewById(R.id.tv_perm_battery)
         tvAppVersion = root.findViewById(R.id.tv_app_version)
         tvUpdateStatus = root.findViewById(R.id.tv_update_status)
+        tvWebOtaStatus = root.findViewById(R.id.tv_web_ota_status)
         btnSyncNow = root.findViewById(R.id.btn_sync_now)
+        btnRefreshWebOta = root.findViewById(R.id.btn_refresh_web_ota)
         btnCheckUpdate = root.findViewById(R.id.btn_check_update)
         switchDesktopMode = root.findViewById(R.id.switch_desktop_mode)
     }
@@ -220,6 +227,18 @@ class SettingsFragment : Fragment() {
             }
             ReminderAlarmReceiver.fireTestNotification(ctx)
             Toast.makeText(ctx, "Đã gửi thông báo thử nghiệm!", Toast.LENGTH_SHORT).show()
+        }
+
+        btnRefreshWebOta.setOnClickListener {
+            val ctx = requireContext()
+            webOtaManager.clearOtaCacheAndMarkReload()
+            Toast.makeText(
+                ctx,
+                "Đã xóa bộ nhớ đệm Web — quay lại App để tải bản mới nhất!",
+                Toast.LENGTH_SHORT
+            ).show()
+            refreshAllUi()
+            activity?.finish()
         }
 
         btnCheckUpdate.setOnClickListener {
@@ -467,6 +486,14 @@ class SettingsFragment : Fragment() {
         tvSyncMeta.text = metaSb.toString()
 
         tvAppVersion.text = "Phiên bản hiện tại: ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})"
+
+        val lastOtaAt = webOtaManager.getLastOtaSyncAt()
+        tvWebOtaStatus.text = if (lastOtaAt > 0L) {
+            val otaTime = SimpleDateFormat("HH:mm dd/MM", Locale.getDefault()).format(Date(lastOtaAt))
+            "Giao diện Web tự cập nhật: $otaTime (không cần cài lại APK)"
+        } else {
+            "Giao diện Web tự cập nhật: Tự động tải khi có mạng"
+        }
 
         refreshPermissionStatus()
     }

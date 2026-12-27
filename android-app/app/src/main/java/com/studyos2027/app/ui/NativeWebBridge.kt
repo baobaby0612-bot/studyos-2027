@@ -165,6 +165,12 @@ object NativeWebBridgeCodec {
 
     private val ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
 
+    fun buildRawChunkExtraDocNames(baseName: String, chunkCount: Int): List<String> {
+        val safeCount = chunkCount.coerceIn(1, 200)
+        if (safeCount <= 1) return emptyList()
+        return (1 until safeCount).map { idx -> "${baseName}_c$idx" }
+    }
+
     fun resolveRoutePathFromIntent(
         tab: String?,
         dateIso: String?,
@@ -181,6 +187,7 @@ object NativeWebBridgeCodec {
             "journal" -> if (validDate) "?tab=journal&date=$cleanDate" else "?tab=journal"
             "pomodoro", "focus" -> "?tab=pomodoro"
             "mastery" -> "?tab=mastery"
+            "flashcards" -> "?tab=flashcards"
             "analytics" -> "?tab=analytics"
             "finance" -> "?tab=finance"
             "today" -> "?tab=today"
@@ -263,6 +270,7 @@ class NativeWebBridge(
                     "studyos_hsg_sets_bridge"
                 )
                 val chunkedSections = listOf("finance_incomes", "finance_expenses", "journal")
+                val rawChunkedSections = listOf("exam_extracts", "flashcards")
 
                 val docsObj = JSONObject()
                 var successOrNotFoundCount = 0
@@ -274,6 +282,9 @@ class NativeWebBridge(
                     }
                     val chunkJobs = chunkedSections.map { baseName ->
                         async { baseName to fetchChunkedList(baseName) }
+                    }
+                    val rawChunkJobs = rawChunkedSections.map { baseName ->
+                        async { baseName to fetchRawChunkedDocs(baseName) }
                     }
 
                     for ((section, fetchRes) in singleJobs.awaitAll()) {
@@ -301,6 +312,25 @@ class NativeWebBridge(
                             }
                             is ChunkFetchOutcome.Error -> {
                                 if (firstError.isEmpty()) firstError = chunkRes.message
+                                docsObj.put(baseName, JSONObject.NULL)
+                            }
+                        }
+                    }
+
+                    for ((baseName, rawRes) in rawChunkJobs.awaitAll()) {
+                        when (rawRes) {
+                            is RawChunkFetchOutcome.Success -> {
+                                successOrNotFoundCount++
+                                for ((docKey, docJson) in rawRes.docs) {
+                                    docsObj.put(docKey, docJson)
+                                }
+                            }
+                            is RawChunkFetchOutcome.NotFound -> {
+                                successOrNotFoundCount++
+                                docsObj.put(baseName, JSONObject.NULL)
+                            }
+                            is RawChunkFetchOutcome.Error -> {
+                                if (firstError.isEmpty()) firstError = rawRes.message
                                 docsObj.put(baseName, JSONObject.NULL)
                             }
                         }
@@ -497,6 +527,39 @@ class NativeWebBridge(
     private sealed class ChunkFetchOutcome {
         data class Success(val doc: JSONObject?) : ChunkFetchOutcome()
         data class Error(val message: String) : ChunkFetchOutcome()
+    }
+
+    private sealed class RawChunkFetchOutcome {
+        data class Success(val docs: Map<String, JSONObject>) : RawChunkFetchOutcome()
+        object NotFound : RawChunkFetchOutcome()
+        data class Error(val message: String) : RawChunkFetchOutcome()
+    }
+
+    private suspend fun fetchRawChunkedDocs(baseName: String): RawChunkFetchOutcome {
+        return when (val mainRes = restClient.fetchDoc(baseName)) {
+            is DocFetchResult.NotFound -> RawChunkFetchOutcome.NotFound
+            is DocFetchResult.Error -> RawChunkFetchOutcome.Error(mainRes.message)
+            is DocFetchResult.Success -> {
+                val map = linkedMapOf(baseName to mainRes.data)
+                val extraNames = NativeWebBridgeCodec.buildRawChunkExtraDocNames(
+                    baseName = baseName,
+                    chunkCount = mainRes.data.optInt("chunkCount", 1)
+                )
+                if (extraNames.isNotEmpty()) {
+                    val extras = coroutineScope {
+                        extraNames.map { docName ->
+                            async { docName to restClient.fetchDoc(docName) }
+                        }.awaitAll()
+                    }
+                    for ((docName, res) in extras) {
+                        if (res is DocFetchResult.Success) {
+                            map[docName] = res.data
+                        }
+                    }
+                }
+                RawChunkFetchOutcome.Success(map)
+            }
+        }
     }
 
     private suspend fun fetchChunkedList(baseName: String): ChunkFetchOutcome {
