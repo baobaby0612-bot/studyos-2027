@@ -963,6 +963,42 @@
       return String(clockText || '00:00').split(':');
     }
 
+    function clearFlipTimers(container) {
+      if (!container) return;
+      container.querySelectorAll('.pomo-flip-card').forEach(card => {
+        if (card._flipEndTimer) {
+          clearTimeout(card._flipEndTimer);
+          card._flipEndTimer = null;
+        }
+      });
+    }
+
+    function buildFlipCardHtml(seg, idx) {
+      const safe = esc(seg);
+      return `
+        <div class="pomo-flip-card" data-flip-idx="${idx}" data-val="${safe}">
+          <div class="pomo-flip-half pomo-flip-top" aria-hidden="true"><span class="pomo-flip-val">${safe}</span></div>
+          <div class="pomo-flip-half pomo-flip-bottom" aria-hidden="true"><span class="pomo-flip-val">${safe}</span></div>
+          <div class="pomo-flip-leaf pomo-flip-leaf-top" aria-hidden="true"><span class="pomo-flip-val">${safe}</span></div>
+          <div class="pomo-flip-leaf pomo-flip-leaf-bottom" aria-hidden="true"><span class="pomo-flip-val">${safe}</span></div>
+          <span class="pomo-flip-sr">${safe}</span>
+        </div>
+      `;
+    }
+
+    function setFlipCardImmediate(card, val) {
+      if (!card) return;
+      if (card._flipEndTimer) {
+        clearTimeout(card._flipEndTimer);
+        card._flipEndTimer = null;
+      }
+      card.classList.remove('is-flipping');
+      card.dataset.val = val;
+      card.querySelectorAll('.pomo-flip-val').forEach(el => { el.textContent = val; });
+      const srEl = card.querySelector('.pomo-flip-sr');
+      if (srEl) srEl.textContent = val;
+    }
+
     function render(snapOverride) {
       if (typeof document === 'undefined') return;
       const ringBox = document.querySelector('#view-pomodoro .pomo-ring-box');
@@ -1007,6 +1043,7 @@
 
       if (style === 'ring') {
         if (lastClockStyle !== 'ring') {
+          clearFlipTimers(altHost);
           altHost.innerHTML = '';
           altHost.classList.add('hidden');
           lastFlipParts = [];
@@ -1022,37 +1059,67 @@
         const isLong = parts.length >= 3;
         const needRebuild = lastClockStyle !== 'flip'
           || !altHost.querySelector('.pomo-flip-wrap')
+          || !altHost.querySelector('.pomo-flip-leaf-top')
           || lastFlipParts.length !== parts.length;
 
         if (needRebuild) {
+          clearFlipTimers(altHost);
           altHost.innerHTML = `
             <div class="pomo-flip-wrap ${isLong ? 'is-long' : ''}">
               ${parts.map((seg, idx) => `
                 ${idx > 0 ? '<span class="pomo-flip-sep">:</span>' : ''}
-                <div class="pomo-flip-card" data-flip-idx="${idx}">
-                  <span class="pomo-flip-digits">${esc(seg)}</span>
-                </div>
+                ${buildFlipCardHtml(seg, idx)}
               `).join('')}
             </div>
           `;
           lastFlipParts = [...parts];
         } else {
           const cards = altHost.querySelectorAll('.pomo-flip-card');
+          const motionOff = getMotionEffectiveMode() === 'off';
           parts.forEach((seg, idx) => {
-            if (lastFlipParts[idx] !== seg && cards[idx]) {
-              const card = cards[idx];
-              const digitEl = card.querySelector('.pomo-flip-digits');
-              if (digitEl) digitEl.textContent = seg;
-              if (getMotionEffectiveMode() !== 'off') {
+            const card = cards[idx];
+            if (!card) return;
+            const prevSeg = lastFlipParts[idx] ?? card.dataset.val ?? seg;
+            if (prevSeg !== seg) {
+              if (motionOff) {
+                setFlipCardImmediate(card, seg);
+              } else {
+                if (card._flipEndTimer) {
+                  clearTimeout(card._flipEndTimer);
+                  card._flipEndTimer = null;
+                }
                 card.classList.remove('is-flipping');
+
+                const topVal = card.querySelector('.pomo-flip-top .pomo-flip-val');
+                const bottomVal = card.querySelector('.pomo-flip-bottom .pomo-flip-val');
+                const leafTopVal = card.querySelector('.pomo-flip-leaf-top .pomo-flip-val');
+                const leafBottomVal = card.querySelector('.pomo-flip-leaf-bottom .pomo-flip-val');
+                const srEl = card.querySelector('.pomo-flip-sr');
+
+                if (topVal) topVal.textContent = seg;
+                if (bottomVal) bottomVal.textContent = prevSeg;
+                if (leafTopVal) leafTopVal.textContent = prevSeg;
+                if (leafBottomVal) leafBottomVal.textContent = seg;
+                if (srEl) srEl.textContent = seg;
+                card.dataset.val = seg;
+
                 void card.offsetWidth;
                 card.classList.add('is-flipping');
+
+                card._flipEndTimer = setTimeout(() => {
+                  card._flipEndTimer = null;
+                  if (!card.isConnected) return;
+                  if (bottomVal) bottomVal.textContent = seg;
+                  if (leafTopVal) leafTopVal.textContent = seg;
+                  card.classList.remove('is-flipping');
+                }, 640);
               }
             }
           });
           lastFlipParts = [...parts];
         }
       } else if (style === 'minimal') {
+        clearFlipTimers(altHost);
         let pct = 0;
         if (snap.mode === 'flow') {
           pct = Math.round((((snap.flowElapsedSec || 0) % 900) / 900) * 100);

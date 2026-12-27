@@ -1518,7 +1518,8 @@
   grid-template-columns: minmax(0, 1fr);
   transform-style: preserve-3d;
   -webkit-transform-style: preserve-3d;
-  transition: transform 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
   position: relative;
   min-width: 0;
 }
@@ -1531,6 +1532,7 @@
   grid-area: 1 / 1;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
+  -webkit-tap-highlight-color: transparent;
   display: flex;
   flex-direction: column;
   min-height: 220px;
@@ -1546,6 +1548,7 @@
 }
 
 .fc-flip-face.is-front {
+  transform: rotateY(0deg);
   z-index: 2;
   pointer-events: auto;
 }
@@ -1583,14 +1586,12 @@
   background: linear-gradient(160deg, rgba(22, 36, 28, 0.94) 0%, rgba(18, 21, 22, 0.98) 100%);
 }
 
-/* Light & Off Motion Fallback: no 3D rotation, smooth fade (light) or instant swap (off) */
-body[data-motion="light"] .fc-flip-scene,
+/* Off Motion Fallback only: instant swap (light keeps full 3D flip on Mobile) */
 body[data-motion="off"] .fc-flip-scene {
   perspective: none;
   -webkit-perspective: none;
 }
 
-body[data-motion="light"] .fc-flip-card,
 body[data-motion="off"] .fc-flip-card {
   transform-style: flat;
   -webkit-transform-style: flat;
@@ -1598,31 +1599,10 @@ body[data-motion="off"] .fc-flip-card {
   transition: none !important;
 }
 
-body[data-motion="light"] .fc-flip-face,
 body[data-motion="off"] .fc-flip-face {
   backface-visibility: visible;
   -webkit-backface-visibility: visible;
   transform: none !important;
-}
-
-body[data-motion="light"] .fc-flip-face {
-  transition: opacity 0.16s ease, transform 0.16s ease;
-}
-
-body[data-motion="light"] .fc-flip-face.is-back {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-}
-body[data-motion="light"] .fc-flip-card.is-flipped .fc-flip-face.is-front {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-}
-body[data-motion="light"] .fc-flip-card.is-flipped .fc-flip-face.is-back {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
 }
 
 body[data-motion="off"] .fc-flip-face.is-back {
@@ -1636,24 +1616,28 @@ body[data-motion="off"] .fc-flip-card.is-flipped .fc-flip-face.is-back {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fc-flip-scene {
+  body:not([data-motion="full"]) .fc-flip-scene {
     perspective: none;
+    -webkit-perspective: none;
   }
-  .fc-flip-card {
+  body:not([data-motion="full"]) .fc-flip-card {
     transform-style: flat;
+    -webkit-transform-style: flat;
     transform: none !important;
     transition: none !important;
   }
-  .fc-flip-face {
+  body:not([data-motion="full"]) .fc-flip-face {
+    backface-visibility: visible;
+    -webkit-backface-visibility: visible;
     transform: none !important;
   }
-  .fc-flip-face.is-back {
+  body:not([data-motion="full"]) .fc-flip-face.is-back {
     display: none;
   }
-  .fc-flip-card.is-flipped .fc-flip-face.is-front {
+  body:not([data-motion="full"]) .fc-flip-card.is-flipped .fc-flip-face.is-front {
     display: none;
   }
-  .fc-flip-card.is-flipped .fc-flip-face.is-back {
+  body:not([data-motion="full"]) .fc-flip-card.is-flipped .fc-flip-face.is-back {
     display: flex;
   }
 }
@@ -2210,6 +2194,10 @@ body[data-motion="off"] .fc-flip-card.is-flipped .fc-flip-face.is-back {
   }
   .fc-study-path {
     max-width: 210px;
+  }
+  .fc-flip-scene {
+    perspective: 1100px;
+    -webkit-perspective: 1100px;
   }
   .fc-flip-face {
     min-height: 195px;

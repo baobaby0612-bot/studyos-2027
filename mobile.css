@@ -1703,24 +1703,40 @@
     padding: 6px 0;
   }
   .pomo-flip-wrap {
-    gap: 5px;
+    gap: 8px;
+    padding: 8px 4px;
   }
   .pomo-flip-card {
-    min-width: 66px;
-    padding: 11px 10px;
-    border-radius: 12px;
+    --flip-r: 13px;
+    width: 92px;
+    min-width: 92px;
+    height: 104px;
+    padding: 0;
+    perspective: 340px;
+    -webkit-perspective: 340px;
   }
-  .pomo-flip-digits {
-    font-size: 40px;
+  .pomo-flip-val {
+    font-size: 56px;
+    letter-spacing: -1.5px;
+  }
+  .pomo-flip-wrap.is-long {
+    gap: 5px;
   }
   .pomo-flip-wrap.is-long .pomo-flip-card {
-    min-width: 52px;
-    padding: 9px 7px;
+    --flip-r: 11px;
+    width: 74px;
+    min-width: 74px;
+    height: 84px;
+    padding: 0;
   }
-  .pomo-flip-wrap.is-long .pomo-flip-digits {
-    font-size: 30px;
+  .pomo-flip-wrap.is-long .pomo-flip-val {
+    font-size: 42px;
+    letter-spacing: -1px;
   }
   .pomo-flip-sep {
+    font-size: 38px;
+  }
+  .pomo-flip-wrap.is-long .pomo-flip-sep {
     font-size: 28px;
   }
   .pomo-minimal-clock {

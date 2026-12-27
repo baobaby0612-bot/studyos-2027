@@ -2630,71 +2630,12 @@ body:not([data-motion="off"]) .pomo-ring-box.is-exam-urgent .pomo-ring-progress 
   align-items: center;
 }
 
-/* Flip Clock */
-.pomo-flip-wrap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-}
-.pomo-flip-card {
-  position: relative;
-  min-width: 96px;
-  padding: 16px 14px;
-  border-radius: 16px;
-  background: linear-gradient(180deg, rgba(31, 33, 44, 0.94) 0%, rgba(21, 22, 30, 0.96) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  overflow: hidden;
-  transform-origin: center center;
-}
-.pomo-flip-card::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: 1.5px;
-  background: rgba(8, 9, 13, 0.72);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06);
-  pointer-events: none;
-}
-.pomo-flip-wrap.is-long .pomo-flip-card {
-  min-width: 72px;
-  padding: 13px 10px;
-}
-.pomo-flip-digits {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 62px;
-  font-weight: 700;
-  line-height: 1;
-  color: #f4f5f9;
-  display: block;
-}
-.pomo-flip-wrap.is-long .pomo-flip-digits {
-  font-size: 46px;
-}
-.pomo-flip-sep {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 44px;
-  font-weight: 700;
-  color: rgba(255, 255, 255, 0.42);
-  line-height: 1;
-  margin-top: -4px;
-}
-@keyframes pomoFlipTick {
-  0%   { transform: perspective(480px) rotateX(-24deg); }
-  55%  { transform: perspective(480px) rotateX(6deg); }
-  100% { transform: perspective(480px) rotateX(0deg); }
-}
-body:not([data-motion="off"]) .pomo-flip-card.is-flipping {
-  animation: pomoFlipTick 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-}
+/* Flip Clock — consolidated mechanical 3D split-flap rules defined below */
 .pomo-ring-box.is-exam-urgent .pomo-flip-card {
   border-color: rgba(242, 139, 130, 0.58);
   box-shadow: 0 12px 32px rgba(242, 139, 130, 0.22);
 }
-.pomo-ring-box.is-exam-urgent .pomo-flip-digits {
+.pomo-ring-box.is-exam-urgent .pomo-flip-val {
   color: #fecaca;
 }
 
@@ -3189,7 +3130,7 @@ body:not([data-motion="off"]) .pomo-parallel-pill[data-state="flow-sync"] .pomo-
     radial-gradient(ellipse 52% 46% at 62% 22%, rgba(138, 180, 248, 0.24), transparent 62%) !important;
 }
 
-/* Upgraded Flip Clock 3D */
+/* Mechanical 3D Split-Flap Flip Clock (~600ms top/bottom folding leaves) */
 .pomo-flip-wrap {
   display: inline-flex;
   align-items: center;
@@ -3198,74 +3139,214 @@ body:not([data-motion="off"]) .pomo-parallel-pill[data-state="flow-sync"] .pomo-
   padding: 12px 16px;
 }
 .pomo-flip-card {
+  --flip-r: 16px;
   position: relative;
-  min-width: 112px;
-  height: 126px;
-  padding: 0 14px;
-  border-radius: 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(180deg, #242636 0%, #1e202e 49%, #141621 50.5%, #1a1c28 100%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  width: 118px;
+  min-width: 118px;
+  height: 130px;
+  padding: 0;
+  border-radius: var(--flip-r);
+  background: #141621;
+  border: 1px solid rgba(255, 255, 255, 0.13);
   box-shadow:
     0 14px 32px rgba(0, 0, 0, 0.55),
-    0 4px 0 rgba(14, 15, 22, 0.9),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  overflow: hidden;
+    0 4px 0 rgba(12, 13, 20, 0.92),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  perspective: 420px;
+  -webkit-perspective: 420px;
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
+  overflow: visible;
 }
+/* Center horizontal split seam */
 .pomo-flip-card::after {
   content: '';
   position: absolute;
   left: 0;
   right: 0;
-  top: 50%;
+  top: calc(50% - 1px);
   height: 2px;
-  background: rgba(5, 6, 10, 0.78);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06);
+  background: rgba(5, 6, 10, 0.85);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.07);
   pointer-events: none;
-  z-index: 2;
+  z-index: 6;
 }
+/* Left/right subtle metal hinge notches */
 .pomo-flip-card::before {
   content: '';
   position: absolute;
-  left: 5px;
-  right: 5px;
+  left: 4px;
+  right: 4px;
   top: calc(50% - 5px);
   height: 10px;
-  border-left: 3px solid rgba(255, 255, 255, 0.16);
-  border-right: 3px solid rgba(255, 255, 255, 0.16);
+  border-left: 3px solid rgba(255, 255, 255, 0.18);
+  border-right: 3px solid rgba(255, 255, 255, 0.18);
   border-radius: 2px;
   pointer-events: none;
-  z-index: 3;
+  z-index: 7;
 }
-.pomo-flip-digits {
+.pomo-flip-half,
+.pomo-flip-leaf {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 50%;
+  overflow: hidden;
+  pointer-events: none;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.pomo-flip-top,
+.pomo-flip-leaf-top {
+  top: 0;
+  border-radius: calc(var(--flip-r) - 1px) calc(var(--flip-r) - 1px) 0 0;
+  background: linear-gradient(180deg, #272a3c 0%, #1e202f 100%);
+}
+.pomo-flip-bottom,
+.pomo-flip-leaf-bottom {
+  bottom: 0;
+  border-radius: 0 0 calc(var(--flip-r) - 1px) calc(var(--flip-r) - 1px);
+  background: linear-gradient(180deg, #161824 0%, #1d202e 100%);
+}
+.pomo-flip-val {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 200%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-size: 74px;
   font-weight: 700;
   line-height: 1;
-  color: #f4f6fc;
   letter-spacing: -2px;
+  color: #f4f6fc;
   text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pomo-flip-top .pomo-flip-val,
+.pomo-flip-leaf-top .pomo-flip-val {
+  top: 0;
+}
+.pomo-flip-bottom .pomo-flip-val,
+.pomo-flip-leaf-bottom .pomo-flip-val {
+  bottom: 0;
+}
+.pomo-flip-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.pomo-flip-top {
+  z-index: 1;
+}
+.pomo-flip-bottom {
+  z-index: 1;
+}
+.pomo-flip-leaf-top {
+  z-index: 3;
+  transform-origin: 50% 100%;
+  visibility: hidden;
+  will-change: transform;
+}
+.pomo-flip-leaf-bottom {
+  z-index: 4;
+  transform-origin: 50% 0%;
+  visibility: hidden;
+  transform: rotateX(90deg);
+  opacity: 0;
+  will-change: transform;
+}
+/* Dynamic shading overlays */
+.pomo-flip-leaf-top::after,
+.pomo-flip-leaf-bottom::after,
+.pomo-flip-bottom::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.pomo-flip-leaf-top::after {
+  background: linear-gradient(180deg, rgba(4, 5, 10, 0.25) 0%, rgba(4, 5, 10, 0.78) 100%);
+}
+.pomo-flip-leaf-bottom::after {
+  background: linear-gradient(180deg, rgba(4, 5, 10, 0.72) 0%, rgba(4, 5, 10, 0.18) 100%);
+}
+.pomo-flip-bottom::after {
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.52) 0%, transparent 75%);
+}
+@keyframes pomoFlipTopDown {
+  0%   { transform: rotateX(0deg); opacity: 1; }
+  99%  { transform: rotateX(-90deg); opacity: 1; }
+  100% { transform: rotateX(-90deg); opacity: 0; }
+}
+@keyframes pomoFlipTopShadow {
+  0%   { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes pomoFlipBottomDown {
+  0%   { transform: rotateX(90deg); opacity: 0; }
+  2%   { transform: rotateX(88deg); opacity: 1; }
+  82%  { transform: rotateX(-4deg); opacity: 1; }
+  100% { transform: rotateX(0deg); opacity: 1; }
+}
+@keyframes pomoFlipBottomShadow {
+  0%   { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes pomoFlipCastShadow {
+  0%   { opacity: 0; }
+  48%  { opacity: 0.9; }
+  100% { opacity: 0; }
+}
+body:not([data-motion="off"]) .pomo-flip-card.is-flipping .pomo-flip-leaf-top {
+  visibility: visible;
+  animation: pomoFlipTopDown 0.28s cubic-bezier(0.37, 0.01, 0.94, 0.35) forwards;
+}
+body:not([data-motion="off"]) .pomo-flip-card.is-flipping .pomo-flip-leaf-top::after {
+  animation: pomoFlipTopShadow 0.28s ease-in forwards;
+}
+body:not([data-motion="off"]) .pomo-flip-card.is-flipping .pomo-flip-leaf-bottom {
+  visibility: visible;
+  animation: pomoFlipBottomDown 0.33s cubic-bezier(0.15, 0.55, 0.28, 1) 0.27s both;
+}
+body:not([data-motion="off"]) .pomo-flip-card.is-flipping .pomo-flip-leaf-bottom::after {
+  animation: pomoFlipBottomShadow 0.33s ease-out 0.27s both;
+}
+body:not([data-motion="off"]) .pomo-flip-card.is-flipping .pomo-flip-bottom::after {
+  animation: pomoFlipCastShadow 0.58s ease-out forwards;
 }
 .pomo-flip-sep {
   font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-size: 56px;
   font-weight: 700;
   color: rgba(238, 240, 246, 0.55);
+  line-height: 1;
   margin-top: -6px;
 }
 .pomo-flip-wrap.is-long {
   gap: 8px;
 }
 .pomo-flip-wrap.is-long .pomo-flip-card {
-  min-width: 84px;
-  height: 100px;
-  padding: 0 10px;
-  border-radius: 13px;
+  --flip-r: 13px;
+  width: 88px;
+  min-width: 88px;
+  height: 102px;
+  padding: 0;
 }
-.pomo-flip-wrap.is-long .pomo-flip-digits {
+.pomo-flip-wrap.is-long .pomo-flip-val {
   font-size: 54px;
+  letter-spacing: -1.5px;
 }
 .pomo-flip-wrap.is-long .pomo-flip-sep {
   font-size: 42px;
@@ -3317,28 +3398,38 @@ body:not([data-motion="off"]) .pomo-parallel-pill[data-state="flow-sync"] .pomo-
 
 @media (max-width: 600px) {
   .pomo-flip-wrap {
-    gap: 6px;
+    gap: 8px;
     padding: 8px 4px;
   }
   .pomo-flip-card {
-    min-width: 86px;
-    height: 98px;
-    padding: 0 8px;
-    border-radius: 12px;
+    --flip-r: 13px;
+    width: 92px;
+    min-width: 92px;
+    height: 104px;
+    padding: 0;
+    perspective: 340px;
+    -webkit-perspective: 340px;
   }
-  .pomo-flip-digits {
-    font-size: 54px;
+  .pomo-flip-val {
+    font-size: 56px;
+    letter-spacing: -1.5px;
   }
   .pomo-flip-sep {
     font-size: 38px;
   }
-  .pomo-flip-wrap.is-long .pomo-flip-card {
-    min-width: 66px;
-    height: 78px;
-    padding: 0 6px;
+  .pomo-flip-wrap.is-long {
+    gap: 5px;
   }
-  .pomo-flip-wrap.is-long .pomo-flip-digits {
-    font-size: 38px;
+  .pomo-flip-wrap.is-long .pomo-flip-card {
+    --flip-r: 11px;
+    width: 74px;
+    min-width: 74px;
+    height: 84px;
+    padding: 0;
+  }
+  .pomo-flip-wrap.is-long .pomo-flip-val {
+    font-size: 42px;
+    letter-spacing: -1px;
   }
   .pomo-flip-wrap.is-long .pomo-flip-sep {
     font-size: 28px;
