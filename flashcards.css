@@ -835,6 +835,16 @@
   background: var(--bg-root);
   border: 1px solid var(--border);
 }
+.fc-pill.is-forgot {
+  color: #ffc8c3;
+  background: rgba(242, 139, 130, 0.16);
+  border: 1px solid rgba(242, 139, 130, 0.42);
+}
+.fc-pill.is-remembered {
+  color: #cfe1ff;
+  background: rgba(138, 180, 248, 0.16);
+  border: 1px solid rgba(138, 180, 248, 0.42);
+}
 .fc-pill.is-orphan {
   color: #fdd663;
   background: rgba(253, 214, 99, 0.16);
@@ -1795,7 +1805,7 @@ body[data-motion="off"] .fc-flip-card.is-flipped .fc-flip-face.is-back {
 
 .fc-study-rate-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -1966,11 +1976,12 @@ body[data-motion="off"] .fc-flip-card.is-flipped .fc-flip-face.is-back {
 }
 
 .fc-cram-opt-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
 }
 .fc-cram-opt-group {
+  flex: 0 1 auto;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -2139,7 +2150,8 @@ body[data-motion="off"] .fc-flip-card.is-flipped .fc-flip-face.is-back {
   width: 100%;
   max-width: 460px;
 }
-.fc-sum-stats-grid.is-cram {
+.fc-sum-stats-grid.is-cram,
+.fc-sum-stats-grid.is-binary {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   max-width: 320px;
 }
@@ -2163,11 +2175,20 @@ body[data-motion="off"] .fc-flip-card.is-flipped .fc-flip-face.is-back {
 .fc-sum-stat.is-good .fc-sum-stat-val { color: #8ab4f8; }
 .fc-sum-stat.is-easy .fc-sum-stat-val { color: #81c995; }
 
+.fc-cram-empty-note {
+  font-size: 12.5px;
+  color: #ffc8c3;
+  background: rgba(242, 139, 130, 0.1);
+  border: 1px solid rgba(242, 139, 130, 0.3);
+  border-radius: 9px;
+  padding: 7px 11px;
+}
+
 .fc-sum-note {
   font-size: 12px;
   color: var(--text-muted);
-  background: rgba(129, 201, 149, 0.08);
-  border: 1px solid rgba(129, 201, 149, 0.25);
+  background: rgba(138, 180, 248, 0.08);
+  border: 1px solid rgba(138, 180, 248, 0.25);
   border-radius: 9px;
   padding: 7px 11px;
   max-width: 460px;
@@ -2221,7 +2242,8 @@ body[data-motion="off"] .fc-flip-card.is-flipped .fc-flip-face.is-back {
     display: none;
   }
   .fc-cram-opt-grid {
-    grid-template-columns: minmax(0, 1fr);
+    flex-direction: column;
+    gap: 10px;
   }
   .fc-cram-setup {
     padding: 12px;

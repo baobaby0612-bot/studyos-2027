@@ -19,7 +19,7 @@
     nodeId: '', // '' = Subject root, ORPHAN_NODE_ID = orphans, else Mastery node.id
     includeDescendants: true,
     deckFilter: 'all', // 'all' | 'theory' | 'mistake'
-    statusFilter: 'all', // 'all' | 'due' | 'new' | 'weak'
+    statusFilter: 'all', // 'all' | 'due' | 'new' | 'forgotten'
     searchQuery: '',
     expandedNodeIds: new Set(), // RAM memory of expanded tree branches
     mobileDrawerOpen: false,
@@ -53,7 +53,7 @@
     cramOpts: {
       includeDescendants: true,
       deckType: 'all', // 'all' | 'theory' | 'mistake'
-      levelFilter: 'all', // 'all' | 'weak'
+      levelFilter: 'all', // 'all' | 'forgotten'
       shuffle: true,
       reverse: false
     },
@@ -1447,7 +1447,7 @@
                 <button type="button" class="fc-chip active" data-fc-status="all">Tất cả</button>
                 <button type="button" class="fc-chip" data-fc-status="due">Đến hạn</button>
                 <button type="button" class="fc-chip" data-fc-status="new">Mới</button>
-                <button type="button" class="fc-chip" data-fc-status="weak">Chưa vững</button>
+                <button type="button" class="fc-chip" data-fc-status="forgotten">Đã từng quên</button>
               </div>
             </div>
 
@@ -2209,19 +2209,31 @@
     if (ui.statusFilter === 'new') {
       return list.filter((c) => store.isCardNew(c));
     }
-    if (ui.statusFilter === 'weak') {
-      return list.filter((c) => !store.isCardMastered(c));
+    if (ui.statusFilter === 'forgotten' || ui.statusFilter === 'weak') {
+      return list.filter((c) => isEverForgottenCard(c, store));
     }
     return list;
   }
 
   function buildStatusBadge(card, store, today, isOrphan) {
-    if (isOrphan) return '<span class="fc-pill is-orphan">📦 Chưa gắn mục</span>';
-    if (store.isCardNew(card)) return '<span class="fc-pill is-new">Mới</span>';
-    if (store.isCardDue(card, today)) return '<span class="fc-pill is-due">Đến hạn</span>';
-    if (store.isCardMastered(card)) return `<span class="fc-pill is-mastered">✓ Vững (${card.srs.interval}n)</span>`;
-    const nextLbl = store.formatIntervalLabel(card.srs.interval || 1);
-    return `<span class="fc-pill is-learning">Ôn lại: ${esc(nextLbl)}</span>`;
+    const lapses = Number(card?.srs?.lapses || 0);
+    let statusHtml = '';
+    if (store.isCardNew(card)) {
+      statusHtml = lapses > 0
+        ? `<span class="fc-pill is-forgot">Quên (${lapses})</span>`
+        : '<span class="fc-pill is-new">Mới</span>';
+    } else if (store.isCardDue(card, today)) {
+      statusHtml = lapses > 0
+        ? '<span class="fc-pill is-forgot">Quên · Đến hạn</span>'
+        : '<span class="fc-pill is-due">Đến hạn</span>';
+    } else {
+      const nextLbl = store.formatIntervalLabel(card.srs.interval || 1);
+      statusHtml = `<span class="fc-pill is-remembered">Nhớ · ${esc(nextLbl)}</span>`;
+    }
+    if (isOrphan) {
+      return `${statusHtml}<span class="fc-pill is-orphan">📦 Chưa gắn mục</span>`;
+    }
+    return statusHtml;
   }
 
   function renderCardList() {
@@ -2965,17 +2977,25 @@
     return null;
   }
 
+  function isEverForgottenCard(card, store) {
+    if (store && typeof store.isCardEverForgotten === 'function') {
+      return store.isCardEverForgotten(card);
+    }
+    return Number(card?.srs?.lapses || 0) > 0;
+  }
+
   function getCramCandidateCards(opts = study.cramOpts) {
     const store = getStore();
     if (!store) return [];
     const o = opts || {};
+    const filterForgotten = o.levelFilter === 'forgotten' || o.levelFilter === 'weak';
     if (Array.isArray(study.customCardIds) && study.customCardIds.length) {
       const out = [];
       study.customCardIds.forEach((cid) => {
         const c = store.getCard(cid);
         if (!c) return;
         if (o.deckType && o.deckType !== 'all' && c.deckType !== o.deckType) return;
-        if (o.levelFilter === 'weak' && store.isCardMastered(c) && (c.srs?.lapses || 0) <= 0) return;
+        if (filterForgotten && !isEverForgottenCard(c, store)) return;
         out.push(c);
       });
       return out;
@@ -2987,8 +3007,8 @@
       deckType: o.deckType || 'all',
       orphansOnly: study.nodeId === ORPHAN_NODE_ID
     });
-    if (o.levelFilter === 'weak') {
-      return list.filter((c) => !store.isCardMastered(c) || (c.srs?.lapses || 0) > 0);
+    if (filterForgotten) {
+      return list.filter((c) => isEverForgottenCard(c, store));
     }
     return list;
   }
@@ -3066,6 +3086,8 @@
 
   function buildCramOptionsFormHtml(prefix, opts, showDescToggle) {
     const o = opts || study.cramOpts;
+    const isForgottenActive = o.levelFilter === 'forgotten' || o.levelFilter === 'weak';
+    const forgottenCnt = getCramCandidateCards({ ...o, levelFilter: 'forgotten' }).length;
     return `
       <div class="fc-cram-opt-grid">
         <div class="fc-cram-opt-group">
@@ -3079,8 +3101,8 @@
         <div class="fc-cram-opt-group">
           <span class="fc-cram-opt-label">Mức độ</span>
           <div class="fc-cram-seg">
-            <button type="button" class="fc-cram-seg-btn ${o.levelFilter === 'all' ? 'active' : ''}" data-cram-field="levelFilter" data-cram-val="all">Tất cả thẻ</button>
-            <button type="button" class="fc-cram-seg-btn ${o.levelFilter === 'weak' ? 'active' : ''}" data-cram-field="levelFilter" data-cram-val="weak">Chưa vững / Lỗi nhiều</button>
+            <button type="button" class="fc-cram-seg-btn ${!isForgottenActive ? 'active' : ''}" data-cram-field="levelFilter" data-cram-val="all">Tất cả thẻ</button>
+            <button type="button" class="fc-cram-seg-btn ${isForgottenActive ? 'active' : ''}" data-cram-field="levelFilter" data-cram-val="forgotten">Đã từng quên (${forgottenCnt})</button>
           </div>
         </div>
       </div>
@@ -3126,6 +3148,7 @@
   function renderStudyCramSetup(stage) {
     const showDesc = study.nodeId !== ORPHAN_NODE_ID && !study.customCardIds;
     const candidates = getCramCandidateCards();
+    const isForgottenMode = study.cramOpts.levelFilter === 'forgotten' || study.cramOpts.levelFilter === 'weak';
     const theoryCnt = candidates.filter((c) => c.deckType !== 'mistake').length;
     const mistakeCnt = candidates.filter((c) => c.deckType === 'mistake').length;
 
@@ -3146,6 +3169,10 @@
           <span class="fc-pill is-theory">📘 Lý thuyết: ${theoryCnt}</span>
           <span class="fc-pill is-mistake">⚠️ Lỗi sai: ${mistakeCnt}</span>
         </div>
+
+        ${isForgottenMode && candidates.length === 0
+          ? '<div class="fc-cram-empty-note">Chưa có câu nào bạn từng chọn <strong>Quên</strong> trong nhánh này.</div>'
+          : ''}
 
         <div class="fc-cram-setup-actions">
           <button type="button" class="btn-ghost" data-fc-study-act="close">Đóng</button>
@@ -3277,8 +3304,8 @@
       </div>
 
       <div class="fc-study-shortcuts" aria-hidden="true">
-        <span><kbd>Space</kbd> / <kbd>Enter</kbd> ${isCram ? 'Lật / Tiếp' : 'Lật thẻ'}</span>
-        ${!isCram ? '<span><kbd>1</kbd>–<kbd>4</kbd> Đánh giá</span>' : ''}
+        <span><kbd>Space</kbd> / <kbd>Enter</kbd> ${isCram ? 'Lật / Nhớ' : 'Lật thẻ'}</span>
+        <span><kbd>1</kbd> Quên · <kbd>2</kbd> Nhớ</span>
         ${hasHint ? '<span><kbd>H</kbd> Gợi ý</span>' : ''}
         <span><kbd>E</kbd> Sửa</span>
         <span><kbd>Esc</kbd> Đóng</span>
@@ -3315,11 +3342,13 @@
       return `
         <div class="fc-study-cram-rate-row">
           <button type="button" class="fc-rate-btn is-again" data-fc-study-act="cram-requeue">
-            <span class="fc-rate-title">↻ Xem lại cuối phiên</span>
-            <span class="fc-rate-sub">Không đổi lịch SM-2</span>
+            <span class="fc-rate-key">1</span>
+            <span class="fc-rate-title">Quên</span>
+            <span class="fc-rate-sub">Xem lại cuối phiên · lưu đã quên</span>
           </button>
-          <button type="button" class="fc-rate-btn is-easy" data-fc-study-act="cram-pass">
-            <span class="fc-rate-title">✓ Đã qua</span>
+          <button type="button" class="fc-rate-btn is-good" data-fc-study-act="cram-pass">
+            <span class="fc-rate-key">2</span>
+            <span class="fc-rate-title">Nhớ</span>
             <span class="fc-rate-sub">Tiếp theo (Space)</span>
           </button>
         </div>
@@ -3334,20 +3363,10 @@
           <span class="fc-rate-title">Quên</span>
           <span class="fc-rate-sub">${esc(p?.[1]?.label || 'Ngay')} · lặp lại</span>
         </button>
-        <button type="button" class="fc-rate-btn is-hard" data-fc-rate="2">
-          <span class="fc-rate-key">2</span>
-          <span class="fc-rate-title">Khó</span>
-          <span class="fc-rate-sub">${esc(p?.[2]?.label || '1n')}</span>
-        </button>
         <button type="button" class="fc-rate-btn is-good" data-fc-rate="3">
-          <span class="fc-rate-key">3</span>
-          <span class="fc-rate-title">Ổn</span>
+          <span class="fc-rate-key">2</span>
+          <span class="fc-rate-title">Nhớ</span>
           <span class="fc-rate-sub">${esc(p?.[3]?.label || '1n')}</span>
-        </button>
-        <button type="button" class="fc-rate-btn is-easy" data-fc-rate="4">
-          <span class="fc-rate-key">4</span>
-          <span class="fc-rate-title">Dễ</span>
-          <span class="fc-rate-sub">${esc(p?.[4]?.label || '4n')}</span>
         </button>
       </div>
     `;
@@ -3363,48 +3382,36 @@
     const totalUniqueDone = isCram ? study.cramPassedIds.size : study.doneIds.size;
 
     const c1 = study.counts[1] || 0;
-    const c2 = study.counts[2] || 0;
-    const c3 = study.counts[3] || 0;
-    const c4 = study.counts[4] || 0;
-    const totalRated = Math.max(1, c1 + c2 + c3 + c4);
+    const rememberedCnt = (study.counts[2] || 0) + (study.counts[3] || 0) + (study.counts[4] || 0);
+    const totalRated = Math.max(1, c1 + rememberedCnt);
 
     const breakdownHtml = isCram
       ? `
         <div class="fc-sum-stats-grid is-cram">
-          <div class="fc-sum-stat is-easy">
-            <div class="fc-sum-stat-val">${study.cramPassedIds.size}</div>
-            <div class="fc-sum-stat-lbl">✓ Đã qua</div>
-          </div>
           <div class="fc-sum-stat is-again">
             <div class="fc-sum-stat-val">${study.cramRequeuedIds.size}</div>
-            <div class="fc-sum-stat-lbl">↻ Từng xem lại</div>
+            <div class="fc-sum-stat-lbl">Quên</div>
+          </div>
+          <div class="fc-sum-stat is-good">
+            <div class="fc-sum-stat-val">${study.cramPassedIds.size}</div>
+            <div class="fc-sum-stat-lbl">Nhớ</div>
           </div>
         </div>
-        <div class="fc-sum-note">Chế độ <strong>Ôn tự do</strong> đã bảo toàn nguyên vẹn 100% lịch SM-2 &amp; ngày đến hạn.</div>
+        <div class="fc-sum-note">Chế độ <strong>Ôn tự do</strong> giữ nguyên lịch SM-2 &amp; ngày đến hạn (thẻ chọn <strong>Quên</strong> được lưu vào mục <em>Đã từng quên</em>).</div>
       `
       : `
         <div class="fc-sum-dist-bar" aria-label="Phân bố đánh giá">
           ${c1 > 0 ? `<span class="seg is-again" style="width:${(c1 / totalRated) * 100}%;" title="Quên: ${c1}"></span>` : ''}
-          ${c2 > 0 ? `<span class="seg is-hard" style="width:${(c2 / totalRated) * 100}%;" title="Khó: ${c2}"></span>` : ''}
-          ${c3 > 0 ? `<span class="seg is-good" style="width:${(c3 / totalRated) * 100}%;" title="Ổn: ${c3}"></span>` : ''}
-          ${c4 > 0 ? `<span class="seg is-easy" style="width:${(c4 / totalRated) * 100}%;" title="Dễ: ${c4}"></span>` : ''}
+          ${rememberedCnt > 0 ? `<span class="seg is-good" style="width:${(rememberedCnt / totalRated) * 100}%;" title="Nhớ: ${rememberedCnt}"></span>` : ''}
         </div>
-        <div class="fc-sum-stats-grid">
+        <div class="fc-sum-stats-grid is-binary">
           <div class="fc-sum-stat is-again">
             <div class="fc-sum-stat-val">${c1}</div>
             <div class="fc-sum-stat-lbl">Quên</div>
           </div>
-          <div class="fc-sum-stat is-hard">
-            <div class="fc-sum-stat-val">${c2}</div>
-            <div class="fc-sum-stat-lbl">Khó</div>
-          </div>
           <div class="fc-sum-stat is-good">
-            <div class="fc-sum-stat-val">${c3}</div>
-            <div class="fc-sum-stat-lbl">Ổn</div>
-          </div>
-          <div class="fc-sum-stat is-easy">
-            <div class="fc-sum-stat-val">${c4}</div>
-            <div class="fc-sum-stat-lbl">Dễ</div>
+            <div class="fc-sum-stat-val">${rememberedCnt}</div>
+            <div class="fc-sum-stat-lbl">Nhớ</div>
           </div>
         </div>
       `;
@@ -3605,11 +3612,20 @@
       finishStudySession();
       return;
     }
+    const store = getStore();
     study.isAdvancing = true;
+    study.internalUpdate = true;
+    try {
+      if (store && typeof store.markCardForgotten === 'function') {
+        store.markCardForgotten(card.id);
+      }
+    } finally {
+      study.internalUpdate = false;
+    }
     study.cramRequeuedIds.add(card.id);
     study.queue.push(card.id);
     study.totalActions += 1;
-    notifyToast('Đã đưa thẻ về cuối phiên Ôn tự do.', { type: 'info', durationMs: 1600 });
+    notifyToast('Đã lưu thẻ vào "Đã từng quên" & đưa về cuối phiên.', { type: 'warn', durationMs: 1800 });
     setTimeout(() => {
       study.isAdvancing = false;
     }, 80);
@@ -3687,7 +3703,7 @@
     study.cramOpts = {
       includeDescendants: typeof opts.includeDescendants === 'boolean' ? opts.includeDescendants : ui.includeDescendants,
       deckType: (opts.deckType === 'theory' || opts.deckType === 'mistake' || opts.deckType === 'all') ? opts.deckType : ui.deckFilter,
-      levelFilter: opts.levelFilter === 'weak' ? 'weak' : 'all',
+      levelFilter: (opts.levelFilter === 'forgotten' || opts.levelFilter === 'weak') ? 'forgotten' : 'all',
       shuffle: typeof opts.shuffle === 'boolean' ? opts.shuffle : (settings.cramShuffle !== false),
       reverse: Boolean(opts.reverse)
     };
@@ -5439,9 +5455,15 @@
           return;
         }
 
-        if (study.mode === 'sm2' && study.flipped && (key === '1' || key === '2' || key === '3' || key === '4')) {
+        if (study.flipped && (key === '1' || key === '2')) {
           e.preventDefault();
-          rateStudyCard(Number(key));
+          if (study.mode === 'cram') {
+            if (key === '1') cramRequeueCard();
+            else cramPassCard();
+          } else {
+            // 1 = Quên (quality 1), 2 = Nhớ (quality 3 / Good)
+            rateStudyCard(key === '1' ? 1 : 3);
+          }
           return;
         }
 

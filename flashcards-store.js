@@ -636,6 +636,30 @@
     return srs.interval >= MASTERED_INTERVAL_DAYS;
   }
 
+  function isCardEverForgotten(card) {
+    if (!card || typeof card !== 'object') return false;
+    return Math.max(0, Math.round(num(card?.srs?.lapses, 0))) > 0;
+  }
+
+  function markCardForgotten(cardId) {
+    const key = String(cardId || '').trim();
+    const st = ensureState();
+    const card = st.cards[key];
+    if (!card) return null;
+
+    const prev = normalizeSrs(card.srs);
+    const now = Math.max(Date.now(), num(card.updatedAt, 0) + 1);
+    // Keep SM-2 scheduling fields (interval, easeFactor, repetitions, dueDate, lastReviewedAt) untouched
+    card.srs = {
+      ...prev,
+      lapses: prev.lapses + 1
+    };
+    card.updatedAt = now;
+    st.updatedAt = Math.max(st.updatedAt, now);
+    persist('forgot');
+    return clone(card);
+  }
+
   function previewIntervals(card, todayISO) {
     const srs = card && card.srs ? card.srs : card;
     const today = getTodayISO(todayISO);
@@ -1721,6 +1745,8 @@
     isCardDue,
     isCardNew,
     isCardMastered,
+    isCardEverForgotten,
+    markCardForgotten,
     reviewCard,
     getDailyReviews,
     getStreak,

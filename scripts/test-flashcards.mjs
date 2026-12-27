@@ -544,4 +544,50 @@ test('hiddenNodeIds hide/unhide/clear, dedupe, export/import & mergeRemote', () 
   assert.deepEqual(fc.getHiddenNodeIds(), []);
 });
 
+// 10. Binary Quên/Nhớ support: isCardEverForgotten & markCardForgotten (preserve SM-2 schedule)
+test('isCardEverForgotten & markCardForgotten track forgotten cards without altering SM-2 schedule', () => {
+  const today = '2026-12-27';
+  const cFresh = fc.addCard({ subjectKey: 'ly', nodeId: 'n_ly', front: 'Thang Celsius?', back: '$T = t + 273$' });
+  const cMaster = fc.addCard({ subjectKey: 'ly', nodeId: 'n_ly', front: 'Nhiệt dung riêng?', back: '$Q = mc\\Delta t$' });
+
+  assert.equal(fc.isCardEverForgotten(cFresh), false);
+  assert.equal(fc.isCardEverForgotten(cMaster), false);
+
+  // Review cMaster as Good (Nhớ = 3) so it gets scheduled ahead
+  const r = fc.reviewCard(cMaster.id, 3, { todayISO: today });
+  assert.equal(r.srs.interval, 1);
+  assert.equal(r.srs.repetitions, 1);
+  assert.equal(r.srs.dueDate, '2026-12-28');
+  assert.equal(fc.isCardEverForgotten(r.card), false);
+
+  // Mark cMaster forgotten in Cram mode -> lapses increments, SM-2 schedule stays intact
+  const marked = fc.markCardForgotten(cMaster.id);
+  assert.equal(marked.srs.lapses, 1);
+  assert.equal(marked.srs.interval, 1);
+  assert.equal(marked.srs.repetitions, 1);
+  assert.equal(marked.srs.easeFactor, r.srs.easeFactor);
+  assert.equal(marked.srs.dueDate, '2026-12-28');
+  assert.equal(marked.srs.lastReviewedAt, r.srs.lastReviewedAt);
+  assert.equal(fc.isCardEverForgotten(marked), true);
+  assert.ok(marked.updatedAt > r.card.updatedAt, 'updatedAt must bump for cloud sync');
+  assert.ok(events.some((e) => e.type === fc.EVENT_NAME && e.detail.reason === 'forgot'));
+
+  // Marking a fresh card forgotten in Cram keeps it new (no dueDate/lastReviewedAt mutation) yet ever-forgotten
+  const markedFresh = fc.markCardForgotten(cFresh.id);
+  assert.equal(markedFresh.srs.lapses, 1);
+  assert.equal(markedFresh.srs.dueDate, '');
+  assert.equal(markedFresh.srs.lastReviewedAt, 0);
+  assert.equal(fc.isCardNew(markedFresh), true);
+  assert.equal(fc.isCardEverForgotten(markedFresh), true);
+
+  // dailyReviews untouched by markCardForgotten
+  const day = fc.getDailyReviews(today);
+  assert.equal(day.reviewed, 1);
+  assert.equal(day.again, 0);
+  assert.equal(day.good, 1);
+
+  // Non-existent card returns null safely
+  assert.equal(fc.markCardForgotten('missing_id'), null);
+});
+
 console.log(`\nALL ${passed} FLASHCARD UNIT TESTS PASSED!`);
