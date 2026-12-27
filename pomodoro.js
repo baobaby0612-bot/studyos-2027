@@ -2491,6 +2491,11 @@
       pomoRuntime.endTimeMs = nowStart + pomoRuntime.remainingSeconds * 1000;
     }
 
+    let lastDisplayedWholeSec = isFlow
+      ? Math.floor(pomoRuntime.flowElapsedSec || 0)
+      : Math.ceil(pomoRuntime.remainingSeconds || 0);
+    let lastUiTickAt = nowStart;
+
     pomoRuntime.intervalId = setInterval(() => {
       const now = Date.now();
       const deltaSec = (now - pomoRuntime.lastTickMs) / 1000;
@@ -2503,7 +2508,12 @@
           if (!shouldSkipPanelFullRerender()) renderPomoTasksPanel();
         }
         pomoRuntime.flowElapsedSec = Math.max(0, (now - pomoRuntime.flowStartBaseMs) / 1000);
-        updatePomoTimerUI();
+        const wholeSec = Math.floor(pomoRuntime.flowElapsedSec);
+        if (wholeSec !== lastDisplayedWholeSec || now - lastUiTickAt >= 250) {
+          lastDisplayedWholeSec = wholeSec;
+          lastUiTickAt = now;
+          updatePomoTimerUI();
+        }
         return;
       }
 
@@ -2518,7 +2528,12 @@
           transitionToActiveExamPhase({ fromAutoReadEnd: true });
           return;
         }
-        updatePomoTimerUI();
+        const wholeSec = Math.ceil(rem);
+        if (wholeSec !== lastDisplayedWholeSec || now - lastUiTickAt >= 250) {
+          lastDisplayedWholeSec = wholeSec;
+          lastUiTickAt = now;
+          updatePomoTimerUI();
+        }
         return;
       }
 
@@ -2611,8 +2626,13 @@
         }
         return;
       }
-      updatePomoTimerUI();
-    }, 300);
+      const wholeSec = Math.ceil(rem);
+      if (wholeSec !== lastDisplayedWholeSec || now - lastUiTickAt >= 250) {
+        lastDisplayedWholeSec = wholeSec;
+        lastUiTickAt = now;
+        updatePomoTimerUI();
+      }
+    }, 100);
 
     updatePomoTimerUI();
   }

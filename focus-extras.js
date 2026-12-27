@@ -966,7 +966,9 @@
     function clearFlipTimers(container) {
       if (!container) return;
       container.querySelectorAll('.pomo-flip-card').forEach(card => {
-        if (card._flipEndTimer) {
+        if (typeof card._flipCleanup === 'function') {
+          card._flipCleanup();
+        } else if (card._flipEndTimer) {
           clearTimeout(card._flipEndTimer);
           card._flipEndTimer = null;
         }
@@ -988,7 +990,9 @@
 
     function setFlipCardImmediate(card, val) {
       if (!card) return;
-      if (card._flipEndTimer) {
+      if (typeof card._flipCleanup === 'function') {
+        card._flipCleanup();
+      } else if (card._flipEndTimer) {
         clearTimeout(card._flipEndTimer);
         card._flipEndTimer = null;
       }
@@ -1084,7 +1088,9 @@
               if (motionOff) {
                 setFlipCardImmediate(card, seg);
               } else {
-                if (card._flipEndTimer) {
+                if (typeof card._flipCleanup === 'function') {
+                  card._flipCleanup();
+                } else if (card._flipEndTimer) {
                   clearTimeout(card._flipEndTimer);
                   card._flipEndTimer = null;
                 }
@@ -1093,7 +1099,8 @@
                 const topVal = card.querySelector('.pomo-flip-top .pomo-flip-val');
                 const bottomVal = card.querySelector('.pomo-flip-bottom .pomo-flip-val');
                 const leafTopVal = card.querySelector('.pomo-flip-leaf-top .pomo-flip-val');
-                const leafBottomVal = card.querySelector('.pomo-flip-leaf-bottom .pomo-flip-val');
+                const leafBottomEl = card.querySelector('.pomo-flip-leaf-bottom');
+                const leafBottomVal = leafBottomEl ? leafBottomEl.querySelector('.pomo-flip-val') : null;
                 const srEl = card.querySelector('.pomo-flip-sr');
 
                 if (topVal) topVal.textContent = seg;
@@ -1106,13 +1113,37 @@
                 void card.offsetWidth;
                 card.classList.add('is-flipping');
 
-                card._flipEndTimer = setTimeout(() => {
-                  card._flipEndTimer = null;
+                let done = false;
+                const onAnimEnd = (e) => {
+                  if (!e || e.animationName === 'pomoFlipBottomDown') {
+                    finishFlip();
+                  }
+                };
+                const cleanup = () => {
+                  if (card._flipEndTimer) {
+                    clearTimeout(card._flipEndTimer);
+                    card._flipEndTimer = null;
+                  }
+                  if (leafBottomEl) {
+                    leafBottomEl.removeEventListener('animationend', onAnimEnd);
+                  }
+                  card._flipCleanup = null;
+                };
+                const finishFlip = () => {
+                  if (done) return;
+                  done = true;
+                  cleanup();
                   if (!card.isConnected) return;
                   if (bottomVal) bottomVal.textContent = seg;
                   if (leafTopVal) leafTopVal.textContent = seg;
                   card.classList.remove('is-flipping');
-                }, 640);
+                };
+
+                card._flipCleanup = cleanup;
+                if (leafBottomEl) {
+                  leafBottomEl.addEventListener('animationend', onAnimEnd);
+                }
+                card._flipEndTimer = setTimeout(finishFlip, 750);
               }
             }
           });

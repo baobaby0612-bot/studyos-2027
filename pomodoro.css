@@ -3154,8 +3154,7 @@ body:not([data-motion="off"]) .pomo-parallel-pill[data-state="flow-sync"] .pomo-
     inset 0 1px 0 rgba(255, 255, 255, 0.1);
   perspective: 420px;
   -webkit-perspective: 420px;
-  transform-style: preserve-3d;
-  -webkit-transform-style: preserve-3d;
+  transform-style: flat;
   overflow: visible;
 }
 /* Center horizontal split seam */
@@ -3296,8 +3295,7 @@ body:not([data-motion="off"]) .pomo-parallel-pill[data-state="flow-sync"] .pomo-
 }
 @keyframes pomoFlipBottomDown {
   0%   { transform: rotateX(90deg); opacity: 0; }
-  2%   { transform: rotateX(88deg); opacity: 1; }
-  82%  { transform: rotateX(-4deg); opacity: 1; }
+  1%   { transform: rotateX(89deg); opacity: 1; }
   100% { transform: rotateX(0deg); opacity: 1; }
 }
 @keyframes pomoFlipBottomShadow {
@@ -3318,13 +3316,13 @@ body:not([data-motion="off"]) .pomo-flip-card.is-flipping .pomo-flip-leaf-top::a
 }
 body:not([data-motion="off"]) .pomo-flip-card.is-flipping .pomo-flip-leaf-bottom {
   visibility: visible;
-  animation: pomoFlipBottomDown 0.33s cubic-bezier(0.15, 0.55, 0.28, 1) 0.27s both;
+  animation: pomoFlipBottomDown 0.29s cubic-bezier(0.15, 0.45, 0.28, 1) 0.28s both;
 }
 body:not([data-motion="off"]) .pomo-flip-card.is-flipping .pomo-flip-leaf-bottom::after {
-  animation: pomoFlipBottomShadow 0.33s ease-out 0.27s both;
+  animation: pomoFlipBottomShadow 0.29s ease-out 0.28s both;
 }
 body:not([data-motion="off"]) .pomo-flip-card.is-flipping .pomo-flip-bottom::after {
-  animation: pomoFlipCastShadow 0.58s ease-out forwards;
+  animation: pomoFlipCastShadow 0.56s ease-out forwards;
 }
 .pomo-flip-sep {
   font-family: 'JetBrains Mono', ui-monospace, monospace;
