@@ -124,7 +124,11 @@
   backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  max-height: calc(100% - 92px);
+  overflow-y: auto;
+  scrollbar-width: none;
 }
+.pomo-left-rail::-webkit-scrollbar { display: none; }
 
 .pomo-rail-btn {
   width: 38px;
@@ -994,6 +998,8 @@
 .pt-popover {
   position: fixed;
   min-width: 220px;
+  max-height: min(70vh, calc(100dvh - 48px));
+  overflow-y: auto;
   background: rgba(18, 19, 26, 0.96);
   backdrop-filter: blur(16px);
   border: 1px solid var(--border-light);
@@ -1152,6 +1158,7 @@
 /* ===== v3: panel 1 thanh cuộn, lớn hơn; nút trong suốt bo tròn ===== */
 .music-panel {
   width: 400px; max-width: calc(100vw - 24px); max-height: 80vh;
+  max-height: min(80vh, calc(100dvh - 104px));
   overflow: hidden; display: flex; flex-direction: column;
 }
 .music-panel > * { flex-shrink: 0; }
@@ -3823,15 +3830,78 @@ body:not([data-motion="off"]) .pomo-parallel-corner[data-state="flow-sync"] .pom
 }
 
 @media (max-height: 760px) {
+  .pomo-stage {
+    padding: 12px 20px 14px;
+  }
+  .pomo-center-wrap {
+    gap: 10px;
+  }
+  .pomo-ring-box {
+    width: 290px;
+    height: 290px;
+  }
+  .pomo-clock {
+    font-size: 56px;
+  }
+  .pomo-clock.long-fmt {
+    font-size: 40px;
+  }
   #view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-ring-box {
-    width: 280px;
-    height: 280px;
+    width: 268px;
+    height: 268px;
   }
   #view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-center-wrap {
     gap: 10px;
   }
   #view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-quote {
     display: none;
+  }
+}
+
+@media (max-height: 660px) {
+  .pomo-quote {
+    display: none;
+  }
+}
+
+@media (max-height: 640px) {
+  .pomo-stage {
+    padding: 8px 16px 10px;
+  }
+  .pomo-stage-top {
+    gap: 6px;
+  }
+  .pomo-center-wrap {
+    gap: 8px;
+  }
+  .pomo-ring-box {
+    width: 236px;
+    height: 236px;
+  }
+  .pomo-clock {
+    font-size: 46px;
+  }
+  .pomo-clock.long-fmt {
+    font-size: 34px;
+  }
+  .pomo-dock {
+    padding: 6px 10px;
+    gap: 6px;
+  }
+  .pomo-dock-btn {
+    height: 36px;
+  }
+  .pomo-start-btn {
+    height: 38px;
+    min-width: 120px;
+  }
+  #view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-ring-box {
+    width: 220px;
+    height: 220px;
+  }
+  #view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-ring-box[data-clock-style="flip"],
+  #view-pomodoro[data-pomo-appmode="exam"]:not([data-exam-phase="active"]):not(.pomo-zen) .pomo-ring-box[data-clock-style="minimal"] {
+    min-height: 160px;
   }
 }
 

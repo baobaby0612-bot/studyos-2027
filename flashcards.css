@@ -103,6 +103,7 @@
   position: sticky;
   top: 12px;
   max-height: calc(100vh - 104px);
+  max-height: calc(100dvh - 104px);
   min-width: 0;
   overflow: hidden;
 }
@@ -1027,14 +1028,33 @@
 .fc-editor-box {
   width: min(860px, calc(100vw - 24px));
   max-height: min(92vh, 920px);
+  max-height: min(92dvh, calc(100dvh - 24px));
   display: flex;
   flex-direction: column;
 }
 .fc-editor-body {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+.fc-editor-body > .modal-footer,
+.fc-small-modal-box .modal-body > .modal-footer {
+  padding: 12px 20px 14px !important;
+}
+@media (max-height: 760px) {
+  .fc-editor-body > .modal-footer,
+  .fc-small-modal-box .modal-body > .modal-footer {
+    padding: 9px 16px 11px !important;
+  }
+}
+@media (max-width: 960px) {
+  .fc-editor-body > .modal-footer,
+  .fc-small-modal-box .modal-body > .modal-footer {
+    padding: 10px 14px 12px !important;
+  }
 }
 
 .fc-deck-radio-row {
@@ -1476,6 +1496,7 @@
 
 .fc-study-body {
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 14px 16px 16px;
@@ -1483,6 +1504,21 @@
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+}
+
+@media (max-height: 740px) {
+  .fc-study-header {
+    padding: 9px 14px;
+  }
+  .fc-study-body {
+    padding: 10px 14px 12px;
+    gap: 9px;
+  }
+  .fc-flip-face {
+    min-height: 150px;
+    max-height: clamp(160px, 42vh, 320px);
+    padding: 12px 14px;
+  }
 }
 
 /* Meta row above card */
@@ -2372,6 +2408,7 @@ body[data-motion="off"] .fc-flip-card.is-flipped .fc-flip-face.is-back {
 
 .fc-ai-body {
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 14px 16px;
@@ -3143,11 +3180,12 @@ body[data-motion="off"] .fc-flip-card.is-flipped .fc-flip-face.is-back {
   flex-direction: column;
 }
 .fc-md-body {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
   padding-bottom: 10px;
 }
 .fc-md-note {
@@ -3206,8 +3244,8 @@ body[data-motion="off"] .fc-flip-card.is-flipped .fc-flip-face.is-back {
 }
 .fc-md-list {
   flex: 1 1 auto;
-  min-height: 180px;
-  max-height: 44vh;
+  min-height: 110px;
+  max-height: min(44vh, 360px);
   overflow-y: auto;
   overflow-x: hidden;
   border: 1px solid var(--border);
@@ -3217,6 +3255,12 @@ body[data-motion="off"] .fc-flip-card.is-flipped .fc-flip-face.is-back {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+@media (max-height: 700px) {
+  .fc-md-list {
+    min-height: 90px;
+    max-height: 36vh;
+  }
 }
 .fc-md-row {
   display: flex;

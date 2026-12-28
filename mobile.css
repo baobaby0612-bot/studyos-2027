@@ -790,6 +790,15 @@
     flex-wrap: wrap;
     gap: 8px;
   }
+  .modal-backdrop:not(.confirm-backdrop) .modal-body:has(> .modal-footer) {
+    padding-bottom: 0;
+  }
+  .modal-backdrop:not(.confirm-backdrop) .modal-body > .modal-footer {
+    margin: auto -14px 0;
+    padding: 10px 14px 12px;
+    width: calc(100% + 28px);
+    max-width: none;
+  }
   .modal-footer-right {
     display: flex;
     gap: 6px;

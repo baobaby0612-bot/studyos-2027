@@ -396,14 +396,16 @@
 }
 
 .ep-viewer-body {
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 12px;
-  max-height: 78vh;
   overflow-y: auto;
 }
 
 .ep-pdf-viewer-wrap {
   width: 100%;
   height: 72vh;
+  height: min(72vh, calc(100dvh - 130px));
   border-radius: 10px;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -928,10 +930,11 @@
 }
 
 .ep-bm-body {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: 72vh;
   overflow-y: auto;
 }
 

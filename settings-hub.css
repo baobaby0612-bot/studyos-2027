@@ -36,6 +36,8 @@
   width: 100%;
   max-width: 820px;
   max-height: 88vh;
+  max-height: min(92vh, calc(100vh - 24px));
+  max-height: min(92dvh, calc(100dvh - 24px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -74,6 +76,7 @@
   min-height: 0;
   display: grid;
   grid-template-columns: 210px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
 }
 
@@ -84,6 +87,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -126,6 +130,7 @@
 
 .sh-content {
   padding: 16px 20px 20px;
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -341,6 +346,11 @@
 }
 
 /* Unified Schedule Modal Tabs (#modal-smart-schedule) */
+.sched-hub-modal-box {
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+}
+
 .sched-hub-tabs-bar {
   padding: 10px 20px;
   background: var(--bg-sidebar);
@@ -387,6 +397,7 @@
   flex-direction: column;
   min-height: 0;
   flex: 1;
+  overflow: hidden;
 }
 
 .sched-hub-pane.hidden {
@@ -424,9 +435,34 @@
 }
 
 #sched-hub-pane-tenschool .ts-modal-body {
-  flex: 1;
-  min-height: 220px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+}
+
+@media (max-height: 760px) {
+  .sched-hub-modal-box {
+    max-height: calc(100vh - 20px);
+    max-height: calc(100dvh - 20px);
+  }
+  .sched-hub-tabs-bar {
+    padding: 7px 16px;
+  }
+  #sched-hub-pane-tenschool .ts-embedded-meta {
+    padding: 6px 16px;
+  }
+  #sched-hub-pane-tenschool .ts-toolbar {
+    padding: 7px 16px;
+  }
+  #sched-hub-pane-tenschool .ts-tabs-bar {
+    padding: 6px 16px 0;
+  }
+  #sched-hub-pane-tenschool .ts-modal-body {
+    padding: 10px 16px;
+  }
+  #sched-hub-pane-tenschool .ts-modal-footer {
+    padding: 8px 16px;
+  }
 }
 
 /* Responsive Mobile (<= 680px, safe at 360px) */

@@ -8,6 +8,8 @@
   width: 100%;
   max-width: 920px;
   max-height: 90vh;
+  max-height: min(92vh, calc(100vh - 24px));
+  max-height: min(92dvh, calc(100dvh - 24px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
