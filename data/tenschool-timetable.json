@@ -2,13 +2,13 @@
   "title": "Thời khóa biểu — TENS Toán 2K9",
   "weeks": [
     {
-      "label": "Tuần 21/12/2026-27/12/2026",
-      "range": "21/12/2026-27/12/2026",
+      "label": "Tuần 28/12/2026-3/1/2026",
+      "range": "28/12/2026-3/1/2026",
       "subtitle": "THỜI KHÓA BIỂU - THÁNG 12, 12 NĂM 2026 · KHÓA TENS MÔN TOÁN 2K9",
       "days": [
         {
           "day": "Thứ 2",
-          "date": "2026-12-21",
+          "date": "2026-12-28",
           "isRest": false,
           "sessions": [
             {
@@ -29,7 +29,7 @@
         },
         {
           "day": "Thứ 3",
-          "date": "2026-12-22",
+          "date": "2026-12-29",
           "isRest": false,
           "sessions": [
             {
@@ -57,7 +57,7 @@
         },
         {
           "day": "Thứ 4",
-          "date": "2026-12-23",
+          "date": "2026-12-30",
           "isRest": false,
           "sessions": [
             {
@@ -85,7 +85,7 @@
         },
         {
           "day": "Thứ 5",
-          "date": "2026-12-24",
+          "date": "2026-12-31",
           "isRest": false,
           "sessions": [
             {
@@ -115,19 +115,12 @@
               "type": "session",
               "location": null,
               "teacher": null
-            },
-            {
-              "time": "19:00",
-              "title": "TENSA đề 10 | Tư duy toán học",
-              "type": "session",
-              "location": null,
-              "teacher": null
             }
           ]
         },
         {
           "day": "Thứ 6",
-          "date": "2026-12-25",
+          "date": "2027-01-01",
           "isRest": false,
           "sessions": [
             {
@@ -141,9 +134,16 @@
         },
         {
           "day": "CN",
-          "date": "2026-12-27",
+          "date": "2027-01-03",
           "isRest": false,
           "sessions": [
+            {
+              "time": "19:00",
+              "title": "TENSA đề 10 | Tư duy toán học",
+              "type": "session",
+              "location": null,
+              "teacher": null
+            },
             {
               "time": "19:00",
               "title": "54A9 - Xác suất, thống kê",
@@ -161,17 +161,17 @@
           ]
         }
       ],
-      "summary": "Tuần 21/12/2026-27/12/2026 — Thứ 2: 21:30 Tư vấn học tập đầu tuần (có điểm danh); 22:00 T3$12 - Ứng dụng tích phân tính thể tích khối tròn xoay | Thứ 3: 19:00 54A6.1 và 54A6.2 - Lũy thừa, logarit và phương trình, bất phương trình mũ logarit; 21:30 T2E4; 21:30 T3 - Video tổng ôn chủ đề Toán thực tế - sách Chinh Phục Toán Thực Tế (tiếp) | Thứ 4: 19:00 54A6.3 và 54A6.4 - Phương trình, BPT mũ logarit chứa tham số và toán thực tế; 21:30 T2D2; 21:30 T3 - Video tổng ôn chủ đề Toán thực tế - sách Chinh Phục Toán Thực Tế (tiếp) | Thứ 5: 19:00 TENSA đề 9 | Tư duy toán học; 19:00 54A7 - Đạo hàm, hàm hợp; 21:30 T2D3; 21:30 T3 - Video tổng ôn chủ đề Toán thực tế - sách Chinh Phục Toán Thực Tế (tiếp); 19:00 TENSA đề 10 | Tư duy toán học | Thứ 6: 19:00 54A8 - Hình học không gian | CN: 19:00 54A9 - Xác suất, thống kê; 21:30 T2D4"
+      "summary": "Tuần 28/12/2026-3/1/2026 — Thứ 2: 21:30 Tư vấn học tập đầu tuần (có điểm danh); 22:00 T3$12 - Ứng dụng tích phân tính thể tích khối tròn xoay | Thứ 3: 19:00 54A6.1 và 54A6.2 - Lũy thừa, logarit và phương trình, bất phương trình mũ logarit; 21:30 T2E4; 21:30 T3 - Video tổng ôn chủ đề Toán thực tế - sách Chinh Phục Toán Thực Tế (tiếp) | Thứ 4: 19:00 54A6.3 và 54A6.4 - Phương trình, BPT mũ logarit chứa tham số và toán thực tế; 21:30 T2D2; 21:30 T3 - Video tổng ôn chủ đề Toán thực tế - sách Chinh Phục Toán Thực Tế (tiếp) | Thứ 5: 19:00 TENSA đề 9 | Tư duy toán học; 19:00 54A7 - Đạo hàm, hàm hợp; 21:30 T2D3; 21:30 T3 - Video tổng ôn chủ đề Toán thực tế - sách Chinh Phục Toán Thực Tế (tiếp) | Thứ 6: 19:00 54A8 - Hình học không gian | CN: 19:00 TENSA đề 10 | Tư duy toán học; 19:00 54A9 - Xác suất, thống kê; 21:30 T2D4"
     }
   ],
   "currentWeek": {
-    "label": "Tuần 21/12/2026-27/12/2026",
-    "range": "21/12/2026-27/12/2026",
+    "label": "Tuần 28/12/2026-3/1/2026",
+    "range": "28/12/2026-3/1/2026",
     "subtitle": "THỜI KHÓA BIỂU - THÁNG 12, 12 NĂM 2026 · KHÓA TENS MÔN TOÁN 2K9",
     "days": [
       {
         "day": "Thứ 2",
-        "date": "2026-12-21",
+        "date": "2026-12-28",
         "isRest": false,
         "sessions": [
           {
@@ -192,7 +192,7 @@
       },
       {
         "day": "Thứ 3",
-        "date": "2026-12-22",
+        "date": "2026-12-29",
         "isRest": false,
         "sessions": [
           {
@@ -220,7 +220,7 @@
       },
       {
         "day": "Thứ 4",
-        "date": "2026-12-23",
+        "date": "2026-12-30",
         "isRest": false,
         "sessions": [
           {
@@ -248,7 +248,7 @@
       },
       {
         "day": "Thứ 5",
-        "date": "2026-12-24",
+        "date": "2026-12-31",
         "isRest": false,
         "sessions": [
           {
@@ -278,19 +278,12 @@
             "type": "session",
             "location": null,
             "teacher": null
-          },
-          {
-            "time": "19:00",
-            "title": "TENSA đề 10 | Tư duy toán học",
-            "type": "session",
-            "location": null,
-            "teacher": null
           }
         ]
       },
       {
         "day": "Thứ 6",
-        "date": "2026-12-25",
+        "date": "2027-01-01",
         "isRest": false,
         "sessions": [
           {
@@ -304,9 +297,16 @@
       },
       {
         "day": "CN",
-        "date": "2026-12-27",
+        "date": "2027-01-03",
         "isRest": false,
         "sessions": [
+          {
+            "time": "19:00",
+            "title": "TENSA đề 10 | Tư duy toán học",
+            "type": "session",
+            "location": null,
+            "teacher": null
+          },
           {
             "time": "19:00",
             "title": "54A9 - Xác suất, thống kê",
@@ -324,13 +324,41 @@
         ]
       }
     ],
-    "summary": "Tuần 21/12/2026-27/12/2026 — Thứ 2: 21:30 Tư vấn học tập đầu tuần (có điểm danh); 22:00 T3$12 - Ứng dụng tích phân tính thể tích khối tròn xoay | Thứ 3: 19:00 54A6.1 và 54A6.2 - Lũy thừa, logarit và phương trình, bất phương trình mũ logarit; 21:30 T2E4; 21:30 T3 - Video tổng ôn chủ đề Toán thực tế - sách Chinh Phục Toán Thực Tế (tiếp) | Thứ 4: 19:00 54A6.3 và 54A6.4 - Phương trình, BPT mũ logarit chứa tham số và toán thực tế; 21:30 T2D2; 21:30 T3 - Video tổng ôn chủ đề Toán thực tế - sách Chinh Phục Toán Thực Tế (tiếp) | Thứ 5: 19:00 TENSA đề 9 | Tư duy toán học; 19:00 54A7 - Đạo hàm, hàm hợp; 21:30 T2D3; 21:30 T3 - Video tổng ôn chủ đề Toán thực tế - sách Chinh Phục Toán Thực Tế (tiếp); 19:00 TENSA đề 10 | Tư duy toán học | Thứ 6: 19:00 54A8 - Hình học không gian | CN: 19:00 54A9 - Xác suất, thống kê; 21:30 T2D4"
+    "summary": "Tuần 28/12/2026-3/1/2026 — Thứ 2: 21:30 Tư vấn học tập đầu tuần (có điểm danh); 22:00 T3$12 - Ứng dụng tích phân tính thể tích khối tròn xoay | Thứ 3: 19:00 54A6.1 và 54A6.2 - Lũy thừa, logarit và phương trình, bất phương trình mũ logarit; 21:30 T2E4; 21:30 T3 - Video tổng ôn chủ đề Toán thực tế - sách Chinh Phục Toán Thực Tế (tiếp) | Thứ 4: 19:00 54A6.3 và 54A6.4 - Phương trình, BPT mũ logarit chứa tham số và toán thực tế; 21:30 T2D2; 21:30 T3 - Video tổng ôn chủ đề Toán thực tế - sách Chinh Phục Toán Thực Tế (tiếp) | Thứ 5: 19:00 TENSA đề 9 | Tư duy toán học; 19:00 54A7 - Đạo hàm, hàm hợp; 21:30 T2D3; 21:30 T3 - Video tổng ôn chủ đề Toán thực tế - sách Chinh Phục Toán Thực Tế (tiếp) | Thứ 6: 19:00 54A8 - Hình học không gian | CN: 19:00 TENSA đề 10 | Tư duy toán học; 19:00 54A9 - Xác suất, thống kê; 21:30 T2D4"
   },
   "sourceUrl": "https://lotrinh2k9.tenschool.vn/thoi-khoa-bieu",
-  "contentHash": "790bb40e",
+  "contentHash": "2bed15ac",
   "todayAndNext": {
-    "today": null,
-    "next": null
+    "today": {
+      "day": "Thứ 2",
+      "date": "2026-12-28",
+      "isRest": false,
+      "sessions": [
+        {
+          "time": "21:30",
+          "title": "Tư vấn học tập đầu tuần (có điểm danh)",
+          "type": "session",
+          "location": null,
+          "teacher": null
+        },
+        {
+          "time": "22:00",
+          "title": "T3$12 - Ứng dụng tích phân tính thể tích khối tròn xoay",
+          "type": "session",
+          "location": null,
+          "teacher": null
+        }
+      ]
+    },
+    "next": {
+      "date": "2026-12-28",
+      "day": "Thứ 2",
+      "time": "21:30",
+      "title": "Tư vấn học tập đầu tuần (có điểm danh)",
+      "type": "session",
+      "location": null,
+      "teacher": null
+    }
   },
-  "lastChecked": "2026-12-28T03:40:23.424Z"
+  "lastChecked": "2026-12-28T12:37:19.920Z"
 }
