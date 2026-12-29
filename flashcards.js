@@ -3071,6 +3071,20 @@
       return;
     }
 
+    if (isCram) {
+      const totalQueue = Math.max(1, study.queue.length);
+      const currentPos = Math.min(totalQueue, Math.max(1, study.cursor + 1));
+      const extraRequeued = Math.max(0, study.queue.length - study.initialCount);
+      if (counterEl) {
+        counterEl.innerHTML = `${currentPos} / ${totalQueue}` + (extraRequeued > 0 ? ` <span class="fc-requeue-badge" title="Số lượt thẻ Quên đã thêm vào cuối phiên">↻${extraRequeued}</span>` : '');
+      }
+      if (fillEl) {
+        const pct = Math.max(0, Math.min(100, Math.round((currentPos / totalQueue) * 100)));
+        fillEl.style.width = `${pct}%`;
+      }
+      return;
+    }
+
     const total = Math.max(1, study.initialCount);
     const done = isCram ? study.cramPassedIds.size : study.doneIds.size;
     const remainingRequeued = Math.max(0, (study.queue.length - study.cursor) - (total - done));
@@ -3261,6 +3275,23 @@
       : '';
 
     const previews = !isCram ? store.previewIntervals(card) : null;
+    const canGoPrev = isCram && findAdjacentStudyIndex(study.cursor, -1) >= 0;
+    const canGoNext = isCram && findAdjacentStudyIndex(study.cursor, 1) >= 0;
+    const cramNavHtml = isCram
+      ? `
+      <div class="fc-cram-nav-row" aria-label="Chuyển thẻ ôn tự do">
+        <button type="button" class="fc-cram-nav-btn is-prev" id="btn-fc-cram-prev" data-fc-study-act="cram-prev" ${canGoPrev ? '' : 'disabled'} title="Xem lại thẻ trước (←)" aria-label="Thẻ trước">
+          <span class="fc-cram-nav-arrow" aria-hidden="true">←</span>
+          <span class="fc-cram-nav-text">Thẻ trước</span>
+        </button>
+        <span class="fc-cram-nav-pos" id="fc-cram-nav-pos">${Math.min(study.queue.length, study.cursor + 1)} / ${study.queue.length}</span>
+        <button type="button" class="fc-cram-nav-btn is-next" id="btn-fc-cram-next" data-fc-study-act="cram-next" ${canGoNext ? '' : 'disabled'} title="Chuyển sang thẻ tiếp theo (→)" aria-label="Thẻ sau">
+          <span class="fc-cram-nav-text">Thẻ sau</span>
+          <span class="fc-cram-nav-arrow" aria-hidden="true">→</span>
+        </button>
+      </div>
+      `
+      : '';
 
     stage.innerHTML = `
       <div class="fc-study-meta-row">
@@ -3299,12 +3330,15 @@
         </div>
       </div>
 
+      ${cramNavHtml}
+
       <div class="fc-study-actions" id="fc-study-actions">
         ${buildStudyActionsHtml(card, hasHint, isCram, previews)}
       </div>
 
       <div class="fc-study-shortcuts" aria-hidden="true">
-        <span><kbd>Space</kbd> / <kbd>Enter</kbd> ${isCram ? 'Lật / Nhớ' : 'Lật thẻ'}</span>
+        <span><kbd>Space</kbd> / <kbd>Enter</kbd> Lật thẻ</span>
+        ${isCram ? '<span><kbd>←</kbd> / <kbd>→</kbd> Chuyển thẻ</span>' : ''}
         <span><kbd>1</kbd> Quên · <kbd>2</kbd> Nhớ</span>
         ${hasHint ? '<span><kbd>H</kbd> Gợi ý</span>' : ''}
         <span><kbd>E</kbd> Sửa</span>
@@ -3349,7 +3383,7 @@
           <button type="button" class="fc-rate-btn is-good" data-fc-study-act="cram-pass">
             <span class="fc-rate-key">2</span>
             <span class="fc-rate-title">Nhớ</span>
-            <span class="fc-rate-sub">Tiếp theo (Space)</span>
+            <span class="fc-rate-sub">Tiếp theo</span>
           </button>
         </div>
       `;
@@ -3587,6 +3621,43 @@
     }, 90);
     advanceToNextStudyCard();
     return Boolean(res);
+  }
+
+  function findAdjacentStudyIndex(fromIdx, step) {
+    const store = getStore();
+    if (!store || !Array.isArray(study.queue) || !study.queue.length) return -1;
+    let idx = fromIdx + step;
+    while (idx >= 0 && idx < study.queue.length) {
+      if (store.getCard(study.queue[idx])) return idx;
+      idx += step;
+    }
+    return -1;
+  }
+
+  function cramPrevCard() {
+    if (study.stage !== 'study' || study.mode !== 'cram' || study.isAdvancing) return false;
+    const prevIdx = findAdjacentStudyIndex(study.cursor, -1);
+    if (prevIdx < 0) return false;
+    const store = getStore();
+    study.cursor = prevIdx;
+    study.flipped = false;
+    study.hintVisible = Boolean(store?.getSettings?.().showHintByDefault);
+    renderStudyStage();
+    focusStudyBox();
+    return true;
+  }
+
+  function cramNextCard() {
+    if (study.stage !== 'study' || study.mode !== 'cram' || study.isAdvancing) return false;
+    const nextIdx = findAdjacentStudyIndex(study.cursor, 1);
+    if (nextIdx < 0) return false;
+    const store = getStore();
+    study.cursor = nextIdx;
+    study.flipped = false;
+    study.hintVisible = Boolean(store?.getSettings?.().showHintByDefault);
+    renderStudyStage();
+    focusStudyBox();
+    return true;
   }
 
   function cramPassCard() {
@@ -5358,6 +5429,10 @@
             flipStudyCard();
           } else if (act === 'toggle-hint') {
             toggleStudyHint();
+          } else if (act === 'cram-prev') {
+            cramPrevCard();
+          } else if (act === 'cram-next') {
+            cramNextCard();
           } else if (act === 'cram-pass') {
             cramPassCard();
           } else if (act === 'cram-requeue') {
@@ -5447,11 +5522,14 @@
           // Don't double-fire if user pressed Space/Enter while focusing a button/link
           if (target && typeof target.closest === 'function' && target.closest('button, a')) return;
           e.preventDefault();
-          if (study.mode === 'cram' && study.flipped) {
-            cramPassCard();
-          } else {
-            flipStudyCard();
-          }
+          flipStudyCard();
+          return;
+        }
+
+        if (study.mode === 'cram' && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+          e.preventDefault();
+          if (key === 'ArrowLeft') cramPrevCard();
+          else cramNextCard();
           return;
         }
 
@@ -5898,6 +5976,8 @@
     flipStudyCard,
     rateStudyCard,
     toggleStudyHint,
+    cramPrevCard,
+    cramNextCard,
     cramPassCard,
     cramRequeueCard,
     openAiHub,
